@@ -1,0 +1,104 @@
+"""Integration suite for a disposable server, using synthetic data only."""
+import gzip, io, os, secrets, time, zipfile, tarfile
+from instance import login,base
+
+admin=login(os.getenv("ADMIN_USER","admin"),os.environ["ADMIN_PASSWORD"])
+users=[]
+def fresh():
+    name="batch-"+secrets.token_hex(5)
+    password=secrets.token_urlsafe(16)
+    url=base+"/manage/users"
+    admin.post(url,json=dict(login=name,password=password)).raise_for_status()
+    users.append(next(u["id"] for u in admin.get(url).json()["users"] if u["login"]==name))
+    client=login(name,password)
+    for _ in range(60):
+        if client.get(base+"/desktop").ok: return client
+        time.sleep(.5)
+    raise RuntimeError("timeout")
+
+def api(path,body=None):
+    r=s.request("GET" if body is None else "POST",base+"/api/"+path,json=body)
+    assert r.ok,(path,r.status_code,r.text[:220])
+    return r.json()
+
+def done(j,status="done"):
+    for _ in range(150):
+        row=api(f"jobs/{j}")
+        assert row["status"]!="error",row["message"]
+        if row["status"]==status:return row
+        time.sleep(.4)
+    raise AssertionError(row["message"])
+
+def upload(name,data,password=""):
+    meta=api("uploads",dict(name=name,stamp=time.time(),size=len(data),sample="scenario"))
+    key="uploads/"+meta["id"]
+    for i in range(0,len(data),meta["chunk"]):
+        s.put(base+"/api/"+key+"?offset="+str(i),data=data[i:i+meta["chunk"]]).raise_for_status()
+    path=api(key+"/finish",{})["path"]
+    return api("import/path",dict(root="1",path=path,backup_password=password))["job_id"]
+
+try:
+    s=fresh()
+    assert api("accounts/discover",dict(domain="gmail.com"))[0]["host"]=="imap.gmail.com"
+    aid=api("accounts",dict(name="Fake",username="test",password="demo",host="imap.example.test",enabled=False))["id"]
+    api(f"accounts/{aid}/automation",dict(sync_minutes=0,sync_days=-1,retention_days=0,retention_mode="trash"))
+    for name in ("first","second"):
+        fid=api("filters",dict(name=name,criteria=dict(adv=[dict(field="subject",value="Test")])))["id"]
+        api(f"filters/{fid}/actions",dict(type="export",params=dict(format="mbox.gz")))
+    data=io.BytesIO()
+    raw=b"From: a@example.test\r\nSubject: Test %d\r\n\r\nExample\r\n"
+    with zipfile.ZipFile(data,"w") as z:
+        z.writestr("Inbox/cur/one:2,SF",raw%1)
+        z.writestr("Inbox/new/two",raw%2)
+        z.writestr("Inbox/cur/three:2,T",raw%3)
+        z.writestr("Inbox/tmp/partial",raw%4)
+        z.writestr("Clients.sbd/Child.msf",b"index")
+        z.writestr("Clients.sbd/Child",b"From a@test Fri Jan 01 00:00:00 2021\n"+raw%5+b"\r\n")
+    j=upload("mail.zip",data.getvalue())
+    done(j,"waiting")
+    assert api("search",{})["total"]==3
+    assert not api("exports")
+    url=f"jobs/{j}/filters/"
+    time.sleep(6)
+    preview=api(url+"preview",{})
+    assert [i["count"] for i in preview["items"]]==[3,0],preview
+    assert s.post(base+"/api/"+url+"apply",json=dict(token="stale")).status_code==409
+    api(url+"apply",dict(token=preview["token"]))
+    assert s.post(base+"/api/"+url+"apply",json=dict(token=preview["token"])).status_code==409
+    done(next(row["id"] for row in api("jobs") if row["type"]=="filter_run"))
+    file=api("exports")[0]["name"]
+    assert gzip.decompress(s.get(base+"/api/exports/"+file).content).count(b"Subject: Test")==3
+    print("batch, preview, dedup and maildir OK",flush=True)
+    for fmt in ("mbox","mbox.gz","eml-folders","mbox-folders","tgz","backup"):
+        secret=secrets.token_urlsafe(20)
+        jid=api("export",dict(format=fmt,include_credentials=True,password=secret))["job_id"]
+        job=done(jid)
+        fn=job["result"]["file"]
+        blob=s.get(base+"/api/exports/"+fn).content
+        if fmt.endswith("-folders"):
+            with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                assert sum(z.read(n).count(b"Subject: Test") for n in z.namelist())==3
+        if fmt=="backup":
+            with tarfile.open(fileobj=io.BytesIO(blob)) as t:
+                assert "vault.bin" in t.getnames()
+            s=fresh()
+            done(upload("restore.tar.gz",blob,secret))
+            assert api("accounts")[0]["has_password"]
+            assert api("search",{})["total"]==3
+        print(fmt,"OK",flush=True)
+    s=fresh()
+    fid=api("filters",dict(name="pause",criteria=dict(adv=[dict(field="subject",value="Test")])))["id"]
+    api(f"filters/{fid}/actions",dict(type="export",params=dict(format="mbox.gz")))
+    j=upload("pause.mbox",b"".join(b"From a@test Fri Jan 01 00:00:00 2021\n"+raw%i+b"\r\n" for i in range(1200)))
+    done(j,"running")
+    api(f"jobs/{j}/pause",dict(pause=True))
+    done(j,"paused")
+    api(f"jobs/{j}/pause",dict(pause=False))
+    done(j,"waiting")
+    api(f"jobs/{j}/filters/skip",{})
+    done(j)
+    assert api("search",{})["total"]==1200
+    print("pause/resume/skip OK")
+finally:
+    for uid in users:
+        admin.post(base+"/manage/users",json=dict(id=uid,enabled=False)).raise_for_status()

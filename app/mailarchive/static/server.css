@@ -1,5 +1,5 @@
-:root{color-scheme:light dark;--paper:#fff;--ink:#172a38;--soft:#ecf3f5;--line:#d5e0e4;--accent:#00736c;--hint:#506579}
-@media(prefers-color-scheme:dark){:root{--paper:#19252e;--ink:#e7f2f5;--soft:#111b23;--line:#354754;--accent:#6cddd2;--hint:#aec2cf}}
+:root{color-scheme:light;--paper:#fff;--ink:#172a38;--soft:#ecf3f5;--line:#d5e0e4;--accent:#00736c;--hint:#506579}
+:root[data-theme=dark]{color-scheme:dark;--paper:#19252e;--ink:#e7f2f5;--soft:#111b23;--line:#354754;--accent:#6cddd2;--hint:#aec2cf}
 *{box-sizing:border-box}
 body{margin:0;background:var(--soft);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
 main{width:min(960px,100%);margin:auto;padding:20px}
@@ -36,3 +36,5 @@ dialog{margin:auto;max-width:min(95vw,500px);width:100%}dialog::backdrop{backgro
 #read h2{overflow-wrap:anywhere;margin-top:16px}
 #read a{display:inline-block;margin:4px 12px 8px 0;overflow-wrap:anywhere}
 [hidden]{display:none!important}
+
+.preferences{display:flex;gap:6px;justify-content:center}.preferences select{margin:0;width:auto;padding:5px;font-size:14px}

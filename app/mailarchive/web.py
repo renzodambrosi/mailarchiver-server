@@ -13,6 +13,8 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .portable import ticket
+from .formats import FORMATS
 from . import db, jobs, mime_store as ms, oauth
 from .config import settings
 from .imap_client import PROVIDERS, load_account, test_account
@@ -390,6 +392,7 @@ def import_browse(root: str, path: str = ""):
 
 
 class ImportReq(BaseModel):
+    backup_password: str=""
     root: str
     path: str = ""
     vfolder: str | None = None
@@ -413,7 +416,7 @@ def import_from_path(req: ImportReq):
     else:
         vf = f"Import/{base or 'file'}"
     if p.lower().endswith((".tar", ".tar.gz", ".tgz")) and _is_export(p):
-        jid = jobs.enqueue("import_archive", {"path": p, "display": f"{label}/{req.path}"})
+        jid = jobs.enqueue("import_archive", {"ticket":ticket(req.backup_password),"path": p, "display": f"{label}/{req.path}"})
     else:
         jid = jobs.enqueue("import_path", {"path": p, "vfolder": vf, "explicit_vfolder": explicit,
                                            "display": f"{label}/{req.path}"})
@@ -434,7 +437,12 @@ def _is_export(p: str) -> bool:
 # ----------------------------------------------------------------------
 # Account IMAP
 
+from . import connections
+app.include_router(connections.router)
+
 class AccountReq(BaseModel):
+    security: str|None=None
+    p12: str|None=None
     name: str
     provider: str = "generic"
     host: str | None = None
@@ -449,9 +457,10 @@ class AccountReq(BaseModel):
 
 
 def _public_acc(a):
-    keys = ("sync_minutes","sync_days","retention_mode","retention_days","id", "name", "provider", "host", "port", "use_ssl", "tls_verify", "username", "auth_type", "folders_exclude",
+    keys = ("retention_scope","auto_filters","sync_minutes","sync_days","retention_mode","retention_days","id", "name", "provider", "host", "port", "use_ssl", "tls_verify", "username", "auth_type", "folders_exclude",
             "enabled", "last_sync_at", "last_error", "created_at")
     d = {k: a[k] for k in keys}
+    d["security"]="none" if a["plain_imap"] else "tls" if a["use_ssl"] else "starttls"
     d["has_password"] = bool(a.get("secret_enc"))
     d["authorized"] = bool(a.get("oauth_enc"))
     return d
@@ -474,13 +483,16 @@ def _acc_values(req: AccountReq):
 
 @app.post("/api/accounts")
 def create_account(req: AccountReq):
+    plain=connections.validate(req)=="none"
     host, port, auth_type = _acc_values(req)
+    if req.auth_type=="external" and not req.p12:
+        raise HTTPException(400,"Fornisci il certificato client")
     with db.conn() as c:
         row = c.execute(
             """INSERT INTO accounts(name, provider, host, port, use_ssl, tls_verify, username, auth_type, secret_enc,
-                 folders_exclude, enabled) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+                 folders_exclude, enabled,plain_imap) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
             (req.name, req.provider, host, port, req.use_ssl, req.tls_verify, req.username, auth_type,
-             encrypt({"password": req.password}) if req.password else None, req.folders_exclude, req.enabled),
+             encrypt({"password":req.password,"p12":req.p12}) if req.password or req.p12 else None, req.folders_exclude, req.enabled,plain),
         ).fetchone()
         c.commit()
     return _public_acc(row)
@@ -488,16 +500,29 @@ def create_account(req: AccountReq):
 
 @app.put("/api/accounts/{aid}")
 def update_account(aid: int, req: AccountReq):
+    plain=connections.validate(req)=="none"
     host, port, auth_type = _acc_values(req)
     with db.conn() as c:
-        c.execute(
-            """UPDATE accounts SET name=%s, provider=%s, host=%s, port=%s, use_ssl=%s, tls_verify=%s, username=%s,
-                 auth_type=%s, folders_exclude=%s, enabled=%s WHERE id=%s""",
-            (req.name, req.provider, host, port, req.use_ssl, req.tls_verify, req.username, auth_type, req.folders_exclude,
-             req.enabled, aid),
-        )
+        old=c.execute("SELECT * FROM accounts WHERE id=%s FOR UPDATE",(aid,)).fetchone()
+        if not old:
+            raise HTTPException(404)
+        from .util import decrypt
+        changed=(host,port,req.username,auth_type,req.use_ssl,plain,req.tls_verify)!=tuple(old[k] for k in
+            ("host","port","username","auth_type","use_ssl","plain_imap","tls_verify"))
+        secret={} if changed else decrypt(old["secret_enc"]) or {}
         if req.password:
-            c.execute("UPDATE accounts SET secret_enc=%s WHERE id=%s", (encrypt({"password": req.password}), aid))
+            secret["password"]=req.password
+        if req.p12:
+            secret["p12"]=req.p12
+        if auth_type=="external" and not secret.get("p12"):
+            raise HTTPException(400,"Fornisci il certificato client")
+        if changed and auth_type in ("scram","password") and not req.password:
+            raise HTTPException(400,"Connessione modificata. Reinserisci la password")
+        c.execute("""UPDATE accounts SET name=%s,provider=%s,host=%s,port=%s,use_ssl=%s,tls_verify=%s,username=%s,
+            auth_type=%s,folders_exclude=%s,enabled=%s,plain_imap=%s,secret_enc=%s,
+            oauth_enc=CASE WHEN %s THEN NULL ELSE oauth_enc END WHERE id=%s""",
+            (req.name,req.provider,host,port,req.use_ssl,req.tls_verify,req.username,auth_type,req.folders_exclude,
+             req.enabled,plain,encrypt(secret) if secret else None,changed,aid))
         c.commit()
     return {"ok": True}
 
@@ -649,7 +674,7 @@ def account_delete(aid: int, req: DeleteReq):
     params = req.model_dump()
     params["account_id"] = aid
     if req.search:
-        params["selection_count"] = len(resolve_ids(req.search))
+        params["selection_count"] = search_count(req.search)
     return {"job_id": jobs.enqueue("imap_delete", params)}
 
 
@@ -667,7 +692,7 @@ def archive_count(req: ArchiveDeleteReq):
     if req.email_ids:
         return {"count": len(req.email_ids)}
     if req.search is not None:
-        return {"count": len(resolve_ids(req.search))}
+        return {"count": search_count(req.search)}
     return {"count": 0}
 
 
@@ -867,6 +892,8 @@ def filter_delete(fid: int):
 # Server IMAP di deposito: acceso/spento
 
 class Automation(BaseModel):
+    retention_scope: str="automatic"
+    auto_filters: bool=False
     sync_minutes: int
     sync_days: int
     retention_days: int
@@ -875,13 +902,13 @@ class Automation(BaseModel):
 
 @app.post("/api/accounts/{aid}/automation")
 def automate(aid:int, req:Automation):
-    if (not 0<=req.sync_minutes<=525600 or req.sync_days not in (0,1,7,30)
+    if (not 0<=req.sync_minutes<=525600 or req.sync_days not in (-1,0,1,7,30) or req.retention_scope not in ("manual","automatic","all")
         or not 0<=req.retention_days<=36500 or req.retention_mode not in ("permanent","trash")):
         raise HTTPException(400,"Parametri non validi")
     with db.conn() as c:
-        if not c.execute("""UPDATE accounts SET sync_minutes=%s,sync_days=%s,retention_days=%s,
+        if not c.execute("""UPDATE accounts SET retention_scope=%s,auto_filters=%s,sync_minutes=%s,sync_days=%s,retention_days=%s,
                 retention_mode=%s,last_check_at=NULL WHERE id=%s RETURNING id""",
-                (req.sync_minutes,req.sync_days,req.retention_days,req.retention_mode,aid)).fetchone():
+                (req.retention_scope,req.auto_filters,req.sync_minutes,req.sync_days,req.retention_days,req.retention_mode,aid)).fetchone():
             raise HTTPException(404)
         c.commit()
     return {"ok":True}
@@ -933,7 +960,7 @@ class SelExportReq(BaseModel):
 
 @app.post("/api/archive/export")
 def selection_export(req: SelExportReq):
-    if req.format not in ("mbox", "tgz"):
+    if req.format not in FORMATS:
         raise HTTPException(400, "formato non valido")
     if not req.email_ids and req.search is None:
         raise HTTPException(400, "nessuna email selezionata")
@@ -952,8 +979,8 @@ def vacuum():
 def list_jobs(limit: int = 50):
     with db.conn() as c:
         return c.execute(
-            """SELECT id, type, params, status, progress, total, message, result, created_at, started_at, finished_at
-               FROM jobs ORDER BY id DESC LIMIT %s""", (limit,)).fetchall()
+            """SELECT id,type,metrics,pause_requested,(params - 'ticket' - 'email_ids') || jsonb_build_object('count',jsonb_array_length(CASE WHEN jsonb_typeof(params->'email_ids')='array' THEN params->'email_ids' ELSE '[]' END)) AS params,status,progress, total, message, result, created_at, started_at, finished_at
+               FROM jobs ORDER BY (status IN ('waiting','filter_pending','paused','running')) DESC,id DESC LIMIT %s""", (limit,)).fetchall()
 
 
 class JobsClean(BaseModel):
@@ -977,21 +1004,29 @@ def get_job(jid: int):
         j = c.execute("SELECT * FROM jobs WHERE id=%s", (jid,)).fetchone()
     if not j:
         raise HTTPException(404)
+    j["params"].pop("ticket",None)
     return j
 
 
 @app.post("/api/jobs/{jid}/cancel")
 def cancel_job(jid: int):
     with db.conn() as c:
-        c.execute("UPDATE jobs SET status='cancelled', finished_at=now() WHERE id=%s AND status='queued'", (jid,))
-        c.execute("UPDATE jobs SET cancel_requested=true WHERE id=%s AND status='running'", (jid,))
+        c.execute("UPDATE jobs SET params=params-'ticket', status='cancelled', finished_at=now() WHERE id=%s AND status='queued'", (jid,))
+        c.execute("UPDATE jobs SET cancel_requested=true WHERE id=%s AND status IN ('running','paused')", (jid,))
         c.commit()
     return {"ok": True}
 
 
 @app.post("/api/export")
-def start_export(compress: bool = True):
-    return {"job_id": jobs.enqueue("export", {"compress": compress})}
+def start_export(compress: bool = True,data:dict|None=None):
+    data=data or {}
+    fmt=data.get("format","backup")
+    if fmt in FORMATS:
+        return {"job_id":jobs.enqueue("export_selection",{"format":fmt,"search":{}})}
+    if fmt!="backup" or data.get("include_credentials") and not data.get("password"):
+        raise HTTPException(400,"Formato o password non validi")
+    key=ticket(data.get("password")) if data.get("include_credentials") else None
+    return {"job_id": jobs.enqueue("export", {"compress":compress,"ticket":key})}
 
 
 @app.get("/api/exports")
@@ -1028,6 +1063,7 @@ def delete_export(name: str):
 
 
 class ImportExportReq(BaseModel):
+    backup_password: str=""
     name: str
 
 
@@ -1039,7 +1075,7 @@ def import_export_file(req: ImportExportReq):
     p = os.path.join(settings.export_dir, req.name)
     if not os.path.isfile(p):
         raise HTTPException(404)
-    return {"job_id": jobs.enqueue("import_archive", {"path": p})}
+    return {"job_id": jobs.enqueue("import_archive", {"ticket":ticket(req.backup_password),"path": p})}
 
 
 @app.post("/api/reindex")
@@ -1075,3 +1111,7 @@ from .indexing import router as indexing_router
 app.include_router(indexing_router)
 from .addresses import router as address_router
 app.include_router(address_router)
+from .batches import router as batch_router
+app.include_router(batch_router)
+from .deposit_backend import router as deposit_router
+app.include_router(deposit_router)

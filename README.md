@@ -1,6 +1,8 @@
 # Mail Archiver Server
 
-Prima versione per piccoli gruppi e famiglie, con interfaccia italiana. Ogni utente ha un archivio PostgreSQL, un ruolo database, un processo Linux con UID dedicato e cartelle private. Il gateway Python espone una sola porta. L'archivio continua a sincronizzarsi anche quando il browser è chiuso.
+[English](README.en.md) · [Manuale RTF](Manuale.it.rtf) · [Versioni](CHANGELOG.md)
+
+Per piccoli gruppi e famiglie. Il menu permette di scegliere tema e lingua, oppure di seguire il browser. Ogni utente ha un archivio PostgreSQL, un ruolo database, un processo Linux con UID dedicato e cartelle private. Il gateway Python espone una sola porta. L'archivio continua a sincronizzarsi anche quando il browser è chiuso.
 
 ## Avvio
 
@@ -89,9 +91,12 @@ I caricamenti sono divisi in blocchi da 8 MiB. Il limite predefinito per file è
 - Importa EML, EMLX, MSG, mbox, Takeout, PST/OST, ZIP e TAR anche ricorsivamente. L'importazione legge anche mbox senza estensione e file di posta nelle cartelle cur e new. Gli indici MSF non contengono i messaggi completi.
 - In Account IMAP scegli TLS su 993 oppure STARTTLS su 143. Per Gmail usa la [password per le app](https://myaccount.google.com/apppasswords). Microsoft usa OAuth2, separato dal login Keycloak. I valori iniziali di MS_CLIENT_ID e MS_REDIRECT_URI riprendono il profilo Thunderbird di Light. Se il browser si ferma su https://localhost copia l'intero URL nella finestra di autorizzazione. Per uso aziendale configura un client Entra autorizzato con delega IMAP.AccessAsUser.All e il proprio redirect. MS_TENANT accetta organizations per aziende, consumers per account personali, common per entrambi o l'ID del tenant. L'organizzazione può limitare i client ammessi.
 - Microsoft 365 esclude le radici calendario conosciute e le loro sottocartelle prima della sincronizzazione. Per una radice personalizzata indica `Agenda aziendale/*` in Cartelle escluse. `+Calendar` disabilita il rilevamento su quell'account.
-- Per attivare i controlli abilita la pianificazione nell'account e imposta i minuti in **Automazione**. Zero disattiva. Il pianificatore controlla ogni 30 secondi e salta gli account con sincronizzazione in coda o in corso. L'intervallo predefinito riparte dall'ultima sincronizzazione con un'ora di sovrapposizione. Sono disponibili anche 1, 7 e 30 giorni.
-- La pulizia è disattivata finché il numero di giorni è zero. Agisce dopo una sincronizzazione programmata riuscita, anche sulle email fuori dall'intervallo. Verifica cartella, UIDVALIDITY, UID, data di ricezione e hash remoto e locale. Per il cestino serve MOVE. L'eliminazione definitiva automatica richiede UIDPLUS e non è prevista per Gmail. **Una cancellazione definitiva può essere irreversibile.** Prova prima con una casella di test e tieni un backup separato.
-- I filtri abilitati elaborano le nuove email a lotti dopo l'importazione o la sincronizzazione. Vince il primo filtro corrispondente. Una coda può assegnare cartelle, esportare mbox o TGZ di EML, eliminare su IMAP o nell'archivio. Le azioni automatiche vengono eseguite senza chiedere conferma. Non sono transazioni reversibili. Le esportazioni complete dell'utente sono archivi portabili senza password o token.
+- Per attivare i controlli abilita la pianificazione nell'account e imposta i minuti in **Automazione**. Zero disattiva. Il pianificatore controlla ogni 30 secondi e salta gli account con sincronizzazione in coda o in corso. L'intervallo predefinito riparte dall'ultima sincronizzazione con un'ora di sovrapposizione. Sono disponibili anche 1, 7 e 30 giorni e Tutto.
+- La pulizia è disattivata finché il numero di giorni è zero. Agisce dopo una sincronizzazione riuscita, manuale, programmata o entrambe secondo la scelta, anche sulle email fuori dall'intervallo. Verifica cartella, UIDVALIDITY, UID, data di ricezione e hash remoto e locale. Per il cestino serve MOVE. L'eliminazione definitiva automatica richiede UIDPLUS e su Gmail verifica di nuovo identità e contenuto dopo lo spostamento nel cestino. **Una cancellazione definitiva può essere irreversibile.** Prova prima con una casella di test e tieni un backup separato.
+- Con filtri attivi, le attività di importazione dei file e sincronizzazione con nuovi messaggi restano in attesa. In Attività scegli Applica filtri per vedere conteggi e azioni, poi conferma oppure concludi senza filtri. Vince il primo filtro corrispondente anche se privo di azioni. Attendi l'indicizzazione se richiesta. Per le sincronizzazioni pianificate puoi abilitare l'esecuzione automatica per account. Le azioni già eseguite, comprese le cancellazioni, non vengono annullate se un'azione successiva fallisce.
+- Pausa e annullamento hanno effetto al prossimo controllo, anche dopo una lettura lunga. Riprendi nella stessa istanza. Una connessione IMAP può scadere durante la pausa. Velocità e tempo residuo sono stime quando il totale è noto.
+- Il rilevamento propone profili e record DNS. Verifica l'host prima di collegarti. Sono disponibili anche SCRAM-SHA-256 e autenticazione EXTERNAL con certificato PKCS#12. Lascia ALLOW_INSECURE_IMAP=false per richiedere TLS.
+- Per Thunderbird importa la radice con i file mbox e le directory .sbd o Maildir. Un indice .msf da solo non basta. I messaggi marcati come eliminati sono ignorati.
 - Cerca con `fattura & (pagata | saldata)` o usa Regex PostgreSQL. La scheda Indirizzi indicizza in background e conta messaggi distinti per mittente, destinatario, indirizzo e dominio. Il CSV segue la selezione.
 - Il server include Tika, Tesseract, Poppler, Ghostscript, LibreOffice e readpst. Usa OCR anche sulle immagini incorporate nei documenti OOXML e OpenDocument, con limiti OCR_MIN_IMAGE_BYTES e OCR_MAX_OFFICE_IMAGES. In Manutenzione clicca sui conteggi per consultare le pagine e riprovare un tipo MIME.
 
@@ -105,4 +110,22 @@ Su uno stack di prova usa `python3 tests/instance.py` con PUBLIC_URL, ADMIN_USER
 PYTHONPATH=app python3 -m pytest -q tests
 ```
 
-Questa prima versione non copre tutte le opzioni di Light. Mancano tra l'altro il server IMAP di deposito, l'interfaccia inglese, alcuni formati di esportazione, l'autodetect IMAP e la conferma differita dei filtri per singola importazione. La pausa nell'interfaccia riguarda il trasferimento del file.
+## Esportazioni e ripristino
+
+Per archivio, selezione, risultati o azioni dei filtri puoi creare mbox, mbox.gz, TGZ di EML e ZIP di EML o mbox per cartella. I messaggi in più cartelle possono comparire più volte nei formati per cartella. Questi formati perdono gli indici e i testi OCR.
+
+Per migrare un utente usa il backup portabile completo. Se escludi le credenziali dovrai reinserirle. Per includerle scegli una password separata di almeno 12 caratteri, da fornire al ripristino. **Sono cifrate le credenziali. Il contenuto delle email resta leggibile.** Proteggi il file. Ripristina da Importa su un profilo vuoto e controlla account e filtri prima di riattivarli.
+
+## Deposito IMAP facoltativo
+
+Prepara i certificati PEM anche se Nginx gestisce HTTPS. Avvia con il comando seguente anche per gli aggiornamenti.
+
+```sh
+docker compose -f docker-compose.yml -f compose.deposit.yml up -d --build
+```
+
+In Importa attiva il deposito e copia subito la password dedicata. Usa il nome utente indicato e il nome host del certificato. Scegli TLS diretto su 1993 o STARTTLS su 1143. Personalizza DEPOSIT_TLS_PORT, DEPOSIT_STARTTLS_PORT e IMAP_MAX_APPEND_MB (100 di default). Le porte seguono BIND_ADDR. Le cartelle appaiono vuote per evitare la sincronizzazione dell'archivio sul client. Copia prima un messaggio e verificalo sul web. Per revocare la password disattiva il deposito nel profilo.
+
+## Preparare una nuova release
+
+Esegui python3 tools/release.py patch (oppure minor o major). Aggiorna CHANGELOG.md, esegui python3 tools/manuals.py e verifica la nuova immagine. Aggiungi le modifiche all'indice Git. Esegui python3 tools/release.py senza argomenti per generare il pacchetto Compose dai sorgenti in indice e il checksum in dist/vX.Y.Z. Aggiungi la nuova directory al commit. Crea il tag vX.Y.Z e pubblica entrambi i file nella release Gitea. Le versioni precedenti restano in dist.

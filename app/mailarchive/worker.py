@@ -8,7 +8,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
-from . import db, jobs
+from . import db, jobs, batches
 from .config import settings
 from .extract import extract
 from .store import part_content
@@ -28,7 +28,7 @@ def _handlers():
     def reindex(ctx):
         from .indexing import BASE,criteria
         group=ctx.params.get("group") or ("errors" if ctx.params.get("only_errors") else None)
-        where,args=criteria(group,ctx.params.get("mime")) if group else (BASE,())
+        where,args=criteria(group,ctx.params.get("mime"),ctx.params.get("office")) if group else (BASE,())
         with db.conn() as c:
             n=c.execute(f"""UPDATE mime_parts p SET extract_status='pending'
                 WHERE {where} AND extract_status NOT IN ('running','pending')""",args).rowcount
@@ -68,6 +68,8 @@ def job_loop():
             log.info("avvio job %s %s", job["id"], job["type"])
             result, message = fn(ctx)
             ctx.flush(force=True)
+            if batches.stage(ctx,result,message):
+                continue
             jobs.finish(job["id"], "done", message, result)
         except jobs.Cancelled:
             jobs.finish(job["id"], "cancelled", "annullato dall'utente")
@@ -126,13 +128,13 @@ def scheduler_loop():
     while True:
         try:
             with db.conn() as c:
-                due=c.execute("""SELECT id,sync_days FROM accounts a WHERE enabled AND sync_minutes>0
+                due=c.execute("""SELECT id,sync_days,auto_filters FROM accounts a WHERE enabled AND sync_minutes>0
                     AND (last_check_at IS NULL OR last_check_at+sync_minutes*interval '1 minute'<=now())
-                    AND NOT EXISTS (SELECT 1 FROM jobs WHERE type='imap_sync' AND status IN ('queued','running')
+                    AND NOT EXISTS (SELECT 1 FROM jobs WHERE type='imap_sync' AND status IN ('queued','running','paused')
                     AND (params->>'account_id')::int=a.id)""").fetchall()
                 for a in due:
-                    params={"account_id":a["id"],"scheduled":True}
-                    if a["sync_days"]:
+                    params={"account_id":a["id"],"scheduled":True,"auto_filters":a["auto_filters"]}
+                    if a["sync_days"]>0:
                         params["date_from"]=(datetime.now(timezone.utc)-timedelta(days=a["sync_days"])).isoformat()
                     jobs.enqueue("imap_sync",params)
                     c.execute("UPDATE accounts SET last_check_at=now() WHERE id=%s",(a["id"],))
@@ -149,14 +151,14 @@ def main(init=True):
     with db.conn() as c:
         c.execute("UPDATE mime_parts SET extract_status='pending' WHERE extract_status='running'")
         c.execute("UPDATE jobs SET status='error', message='interrotto dal riavvio', finished_at=now() "
-                  "WHERE status='running'")
+                  "WHERE status IN ('running','paused')")
         c.commit()
     for _ in range(int(os.environ.get("JOB_CONCURRENCY", "2"))):
         threading.Thread(target=job_loop, daemon=True).start()
     threading.Thread(target=scheduler_loop, daemon=True).start()
-    from .filters import filters_loop
 
-    threading.Thread(target=filters_loop, daemon=True).start()
+
+    threading.Thread(target=batches.loop, daemon=True).start()
     from .addresses import loop
     threading.Thread(target=loop,daemon=True).start()
     extraction_loop()

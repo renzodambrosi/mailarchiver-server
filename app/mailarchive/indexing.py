@@ -13,19 +13,21 @@ RULES={
 BASE="p.kind='leaf' AND p.extract_method IS DISTINCT FROM 'body'"
 
 
-def criteria(group,mime):
+def criteria(group,mime,office=False):
     if group not in RULES:
         raise HTTPException(400,"Categoria non valida")
     sql=BASE+" AND "+RULES[group]
+    if office:
+        sql+=" AND "+RULES["office"]
     if mime:
         return sql+" AND coalesce(p.content_type,'application/octet-stream')=%s",(mime,)
     return sql,()
 
 
 @router.get("/api/index/list/{group}")
-def listing(group:str,mime:str="",page:int=1):
-    where,args=criteria(group,mime)
-    all_rows,_=criteria(group,"")
+def listing(group:str,mime:str="",page:int=1,office:bool=False):
+    where,args=criteria(group,mime,office)
+    all_rows,_=criteria(group,"",office)
     with db.conn() as c:
         types=c.execute(f"""SELECT coalesce(p.content_type,'application/octet-stream') AS mime,count(*) AS n
             FROM mime_parts p WHERE {all_rows} GROUP BY 1 ORDER BY 2 DESC,1""").fetchall()
@@ -39,6 +41,6 @@ def listing(group:str,mime:str="",page:int=1):
 
 
 @router.post("/api/index/retry/{group}")
-def retry(group:str,mime:str=""):
-    criteria(group,mime)
-    return {"job_id":jobs.enqueue("reindex",{"group":group,"mime":mime})}
+def retry(group:str,mime:str="",office:bool=False):
+    criteria(group,mime,office)
+    return {"job_id":jobs.enqueue("reindex",{"group":group,"mime":mime,"office":office})}

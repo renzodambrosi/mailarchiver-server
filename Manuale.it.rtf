@@ -1,0 +1,79 @@
+{\rtf1\ansi\uc1\deff0{\fonttbl{\f0 Arial;}{\f1 Courier New;}}\margl1200\margr1200
+{\pard\sa100\keepn\sb200\b\cf0\fs36 Mail Archiver Server\par}
+{\pard\sa100\fs22 Per piccoli gruppi e famiglie. Il menu permette di scegliere tema e lingua, oppure di seguire il browser. Ogni utente ha un archivio PostgreSQL, un ruolo database, un processo Linux con UID dedicato e cartelle private. Il gateway Python espone una sola porta. L'archivio continua a sincronizzarsi anche quando il browser \u232? chiuso.\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Avvio\par}
+{\pard\sa100\fs22 Servono Docker Engine, Docker Compose v2 e OpenSSL sul computer che prepara la configurazione.\par}
+{\pard\sa100\f1\fs18 git clone https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-server.git\par}
+{\pard\sa100\f1\fs18 cd mailarchiver-server\par}
+{\pard\sa100\f1\fs18 ./setup.sh\par}
+{\pard\sa100\f1\fs18 docker compose up -d --build\par}
+{\pard\sa100\f1\fs18 docker compose logs -f server\par}
+{\pard\sa100\fs22 Apri localhost (http://localhost:8080) con utente admin e la password mostrata da setup. Il primo avvio pu\u242? richiedere qualche secondo dopo il login. Clicca sul nome per cambiare password. Le credenziali iniziali in .env vengono lette solo alla creazione del registro. Lo script non sovrascrive un file esistente.\par}
+{\pard\sa100\fs22 - / sceglie la vista in base al dispositivo. Usa /desktop per tutte le operazioni e /mobile per ricerca, cartelle, lettura e allegati.\par}
+{\pard\sa100\fs22 - /admin permette di creare utenti, cambiare password e ruolo, collegare identit\u224? Keycloak e disattivare utenti. Disattivando un utente chiudi le sessioni e arresti il processo entro pochi secondi. I dati restano sul server.\par}
+{\pard\sa100\fs22 - Le sessioni locali durano fino a 12 ore. I cookie sono HttpOnly e diventano Secure con PUBLIC_URL HTTPS. Il cambio password revoca le sessioni dell'utente.\par}
+{\pard\sa100\fs22 - In storage/<id>/ ogni utente ha import, export, work e data. Per copiare file dal sistema host usa l'ID indicato in Utenti e assegna i file all'UID e GID 20000 + ID. Per il primo admin sono 20001 su Docker Linux senza rimappatura. Non rendere pubbliche queste directory.\par}
+{\pard\sa100\fs22 - Per aggiornare esegui git pull e docker compose up -d --build. Per arrestare usa docker compose down. Il parametro -v cancellerebbe i database.\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Accesso da remoto\par}
+{\pard\sa100\fs22 La configurazione iniziale ascolta solo su loopback. Imposta sempre PUBLIC_URL con l'origine esatta del browser, senza percorso e senza barra finale. Le scritture da altre origini sono rifiutate. Scegli una delle due modalit\u224? seguenti.\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Certificati gestiti dall'applicazione\par}
+{\pard\sa100\fs22 Monta la catena PEM in certs/fullchain.pem e la chiave PEM in certs/privkey.pem. Proteggi la chiave con permessi restrittivi. Esempio per .env:\par}
+{\pard\sa100\f1\fs18 BIND_ADDR=0.0.0.0\par}
+{\pard\sa100\f1\fs18 WEB_PORT=8443\par}
+{\pard\sa100\f1\fs18 PUBLIC_URL=https://posta.example.org:8443\par}
+{\pard\sa100\f1\fs18 TLS_ENABLED=true\par}
+{\pard\sa100\f1\fs18 CERT_DIR=./certs\par}
+{\pard\sa100\fs22 Dopo le modifiche usa docker compose up -d --force-recreate server. Riavvia il servizio dopo il rinnovo del certificato. Configura il firewall prima di esporlo.\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Nginx esterno\par}
+{\pard\sa100\fs22 Esempio con Nginx sullo stesso host, hostname dedicato, PUBLIC_URL=https://posta.example.org, TLS_ENABLED=false, bind locale e porta 8080. Integra il blocco nel virtual host HTTPS. Inoltra anche API, asset e callback all'origine del sito. Non \u232? previsto un prefisso come /posta/.\par}
+{\pard\sa100\f1\fs18 location / \{\par}
+{\pard\sa100\f1\fs18 proxy_pass http://127.0.0.1:8080;\par}
+{\pard\sa100\f1\fs18 proxy_http_version 1.1;\par}
+{\pard\sa100\f1\fs18 proxy_set_header Host $http_host;\par}
+{\pard\sa100\f1\fs18 client_max_body_size 10m;\par}
+{\pard\sa100\f1\fs18 proxy_request_buffering off;\par}
+{\pard\sa100\f1\fs18 proxy_buffering off;\par}
+{\pard\sa100\f1\fs18 proxy_read_timeout 610s;\par}
+{\pard\sa100\f1\fs18 \}\par}
+{\pard\sa100\fs22 Usa un limite sulle richieste di login e monitora spazio, memoria e accessi. Gli utenti condividono l'host, il container e Tika. Questo modello \u232? pensato per utenti conosciuti, senza quote disco individuali. L'amministratore del sistema host ha accesso ai dati. Il numero di processi e di connessioni cresce con gli utenti abilitati. Controlla DB_POOL_SIZE e EXTRACT_WORKERS prima di aumentare la popolazione.\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Keycloak facoltativo\par}
+{\pard\sa100\fs22 Configura nel realm un client OpenID Connect con autenticazione client attiva, Standard Flow, firma RS256 e PKCE S256. Inserisci l'URI di ritorno preciso https://posta.example.org/auth/callback tra quelli validi. L'issuer \u232? l'URL del realm. Il certificato del provider deve essere attendibile anche dentro al container.\par}
+{\pard\sa100\f1\fs18 PUBLIC_URL=https://posta.example.org\par}
+{\pard\sa100\f1\fs18 OIDC_ISSUER=https://sso.example.org/realms/famiglia\par}
+{\pard\sa100\f1\fs18 OIDC_CLIENT_ID=mailarchiver\par}
+{\pard\sa100\f1\fs18 OIDC_CLIENT_SECRET=sostituisci-con-il-segreto-del-client\par}
+{\pard\sa100\f1\fs18 OIDC_AUTO_CREATE=false\par}
+{\pard\sa100\fs22 Ricrea il servizio server. Il pulsante Accedi con Keycloak affianca il login locale. In Utenti associa il valore esatto di sub del token ID al profilo desiderato. Il collegamento \u232? basato su issuer e soggetto. Non basta avere la stessa email. Puoi mantenere una password locale o scegliere Solo accesso Keycloak. Conserva un amministratore locale di emergenza.\par}
+{\pard\sa100\fs22 Con OIDC_AUTO_CREATE=true ogni identit\u224? accettata dal client pu\u242? creare al primo accesso un archivio senza privilegi amministrativi. Limita prima l'accesso al client in Keycloak. Uscire dall'applicazione chiude la sessione locale. Non revoca la sessione SSO del realm. Per revocare subito l'accesso locale disattiva il profilo nel pannello Utenti.\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Migrazione da Mail Archiver Light\par}
+{\pard\sa100\fs22 1. Da Light esporta una copia SQLite coerente, scegliendo se includere le credenziali. Conserva l'originale. Evita la copia del solo file di un database aperto in modalit\u224? WAL.\par}
+{\pard\sa100\fs22 2. Entra con l'utente di destinazione. In Importa scegli il file SQLite. In alternativa copialo in storage/<id>/import/ e indica il percorso relativo nel riquadro Migrazione.\par}
+{\pard\sa100\fs22 3. Per ripristinare anche i segreti in formato sb1 di Linux e macOS scegli il file binario originale credentials.key di 32 byte nella sezione Migrazione prima di avviare il caricamento. Usa HTTPS. La chiave viene cifrata per il passaggio al worker e rimossa alla presa in carico. Senza chiave, con backup senza segreti o con Windows DPAPI, importa solo SQLite e reinserisci le password o ripeti OAuth.\par}
+{\pard\sa100\fs22 4. Controlla Attivit\u224?. Il worker verifica dimensioni e SHA-256 delle email, ricostruisce le parti e gli indici PostgreSQL e recupera i testi gi\u224? estratti, i riferimenti alle cartelle, i flag, il cestino locale, gli account e le regole. I nuovi account e filtri importati sono disattivati. Rivedi le regole, le modalit\u224? di esportazione e gli intervalli prima di attivarli. I formati di azione specifici di Light potrebbero richiedere di ricreare la regola.\par}
+{\pard\sa100\fs22 5. Il trasferimento lavora a lotti di 100. In caso di interruzione, i lotti gi\u224? salvati restano disponibili. Ripeti l'importazione nello stesso archivio per deduplicare per hash. Usa preferibilmente un profilo vuoto. La cronologia dei lavori, la configurazione INI e i file esterni non vengono trasferiti. Il limite di ricostruzione per singolo messaggio \u232? 512 MiB.\par}
+{\pard\sa100\fs22 I caricamenti sono divisi in blocchi da 8 MiB. Il limite predefinito per file \u232? 150 GiB, configurabile con UPLOAD_MAX_GB. Dopo una pausa o una disconnessione seleziona di nuovo lo stesso file e premi Carica e importa. Evita modifiche al file tra i tentativi. I file caricati restano in import. Rimuovi dall'host quelli non pi\u249? necessari dopo aver controllato l'esito. Servono spazio per i file, il database e gli indici. I TGZ con mbox ed EML si leggono in sequenza. ZIP, PST e formati che richiedono un percorso possono usare spazio temporaneo aggiuntivo.\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Posta e manutenzione\par}
+{\pard\sa100\fs22 - Importa EML, EMLX, MSG, mbox, Takeout, PST/OST, ZIP e TAR anche ricorsivamente. L'importazione legge anche mbox senza estensione e file di posta nelle cartelle cur e new. Gli indici MSF non contengono i messaggi completi.\par}
+{\pard\sa100\fs22 - In Account IMAP scegli TLS su 993 oppure STARTTLS su 143. Per Gmail usa la password per le app (https://myaccount.google.com/apppasswords). Microsoft usa OAuth2, separato dal login Keycloak. I valori iniziali di MS_CLIENT_ID e MS_REDIRECT_URI riprendono il profilo Thunderbird di Light. Se il browser si ferma su https://localhost copia l'intero URL nella finestra di autorizzazione. Per uso aziendale configura un client Entra autorizzato con delega IMAP.AccessAsUser.All e il proprio redirect. MS_TENANT accetta organizations per aziende, consumers per account personali, common per entrambi o l'ID del tenant. L'organizzazione pu\u242? limitare i client ammessi.\par}
+{\pard\sa100\fs22 - Microsoft 365 esclude le radici calendario conosciute e le loro sottocartelle prima della sincronizzazione. Per una radice personalizzata indica Agenda aziendale/* in Cartelle escluse. +Calendar disabilita il rilevamento su quell'account.\par}
+{\pard\sa100\fs22 - Per attivare i controlli abilita la pianificazione nell'account e imposta i minuti in Automazione. Zero disattiva. Il pianificatore controlla ogni 30 secondi e salta gli account con sincronizzazione in coda o in corso. L'intervallo predefinito riparte dall'ultima sincronizzazione con un'ora di sovrapposizione. Sono disponibili anche 1, 7 e 30 giorni e Tutto.\par}
+{\pard\sa100\fs22 - La pulizia \u232? disattivata finch\u233? il numero di giorni \u232? zero. Agisce dopo una sincronizzazione riuscita, manuale, programmata o entrambe secondo la scelta, anche sulle email fuori dall'intervallo. Verifica cartella, UIDVALIDITY, UID, data di ricezione e hash remoto e locale. Per il cestino serve MOVE. L'eliminazione definitiva automatica richiede UIDPLUS e su Gmail verifica di nuovo identit\u224? e contenuto dopo lo spostamento nel cestino. Una cancellazione definitiva pu\u242? essere irreversibile. Prova prima con una casella di test e tieni un backup separato.\par}
+{\pard\sa100\fs22 - Con filtri attivi, le attivit\u224? di importazione dei file e sincronizzazione con nuovi messaggi restano in attesa. In Attivit\u224? scegli Applica filtri per vedere conteggi e azioni, poi conferma oppure concludi senza filtri. Vince il primo filtro corrispondente anche se privo di azioni. Attendi l'indicizzazione se richiesta. Per le sincronizzazioni pianificate puoi abilitare l'esecuzione automatica per account. Le azioni gi\u224? eseguite, comprese le cancellazioni, non vengono annullate se un'azione successiva fallisce.\par}
+{\pard\sa100\fs22 - Pausa e annullamento hanno effetto al prossimo controllo, anche dopo una lettura lunga. Riprendi nella stessa istanza. Una connessione IMAP pu\u242? scadere durante la pausa. Velocit\u224? e tempo residuo sono stime quando il totale \u232? noto.\par}
+{\pard\sa100\fs22 - Il rilevamento propone profili e record DNS. Verifica l'host prima di collegarti. Sono disponibili anche SCRAM-SHA-256 e autenticazione EXTERNAL con certificato PKCS#12. Lascia ALLOW_INSECURE_IMAP=false per richiedere TLS.\par}
+{\pard\sa100\fs22 - Per Thunderbird importa la radice con i file mbox e le directory .sbd o Maildir. Un indice .msf da solo non basta. I messaggi marcati come eliminati sono ignorati.\par}
+{\pard\sa100\fs22 - Cerca con fattura & (pagata | saldata) o usa Regex PostgreSQL. La scheda Indirizzi indicizza in background e conta messaggi distinti per mittente, destinatario, indirizzo e dominio. Il CSV segue la selezione.\par}
+{\pard\sa100\fs22 - Il server include Tika, Tesseract, Poppler, Ghostscript, LibreOffice e readpst. Usa OCR anche sulle immagini incorporate nei documenti OOXML e OpenDocument, con limiti OCR_MIN_IMAGE_BYTES e OCR_MAX_OFFICE_IMAGES. In Manutenzione clicca sui conteggi per consultare le pagine e riprovare un tipo MIME.\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Backup del servizio e prove\par}
+{\pard\sa100\fs22 Conserva in modo riservato .env, la directory STORAGE e il volume PostgreSQL completo. Per una copia a freddo ferma Compose prima di acquisire i volumi. In alternativa usa un backup PostgreSQL che includa ruoli, registro e tutti i database archive_N. Non rigenerare SERVER_SECRET sul database esistente. Determina le chiavi dei profili e le password dei ruoli. Testa il ripristino in una rete isolata, senza connessioni ai server IMAP.\par}
+{\pard\sa100\fs22 Su uno stack di prova usa python3 tests/instance.py con PUBLIC_URL, ADMIN_USER e ADMIN_PASSWORD nell'ambiente e requests installato. Lo script crea un profilo, verifica isolamento, upload, TGZ e revoca e lascia il profilo disabilitato. I test unitari richiedono pytest e le librerie in app/requirements.txt.\par}
+{\pard\sa100\f1\fs18 PYTHONPATH=app python3 -m pytest -q tests\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Esportazioni e ripristino\par}
+{\pard\sa100\fs22 Per archivio, selezione, risultati o azioni dei filtri puoi creare mbox, mbox.gz, TGZ di EML e ZIP di EML o mbox per cartella. I messaggi in pi\u249? cartelle possono comparire pi\u249? volte nei formati per cartella. Questi formati perdono gli indici e i testi OCR.\par}
+{\pard\sa100\fs22 Per migrare un utente usa il backup portabile completo. Se escludi le credenziali dovrai reinserirle. Per includerle scegli una password separata di almeno 12 caratteri, da fornire al ripristino. Sono cifrate le credenziali. Il contenuto delle email resta leggibile. Proteggi il file. Ripristina da Importa su un profilo vuoto e controlla account e filtri prima di riattivarli.\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Deposito IMAP facoltativo\par}
+{\pard\sa100\fs22 Prepara i certificati PEM anche se Nginx gestisce HTTPS. Avvia con il comando seguente anche per gli aggiornamenti.\par}
+{\pard\sa100\f1\fs18 docker compose -f docker-compose.yml -f compose.deposit.yml up -d --build\par}
+{\pard\sa100\fs22 In Importa attiva il deposito e copia subito la password dedicata. Usa il nome utente indicato e il nome host del certificato. Scegli TLS diretto su 1993 o STARTTLS su 1143. Personalizza DEPOSIT_TLS_PORT, DEPOSIT_STARTTLS_PORT e IMAP_MAX_APPEND_MB (100 di default). Le porte seguono BIND_ADDR. Le cartelle appaiono vuote per evitare la sincronizzazione dell'archivio sul client. Copia prima un messaggio e verificalo sul web. Per revocare la password disattiva il deposito nel profilo.\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Preparare una nuova release\par}
+{\pard\sa100\fs22 Esegui python3 tools/release.py patch (oppure minor o major). Aggiorna CHANGELOG.md, esegui python3 tools/manuals.py e verifica la nuova immagine. Aggiungi le modifiche all'indice Git. Esegui python3 tools/release.py senza argomenti per generare il pacchetto Compose dai sorgenti in indice e il checksum in dist/vX.Y.Z. Aggiungi la nuova directory al commit. Crea il tag vX.Y.Z e pubblica entrambi i file nella release Gitea. Le versioni precedenti restano in dist.\par}}

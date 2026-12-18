@@ -252,6 +252,20 @@ def extract(ct: str, filename: str | None, charset: str | None, data: bytes) -> 
                     res.update(text=text,ocr=used,lang=lang,status="done",error=None,method="libreoffice")
             except Exception:
                 log.info("Conversione LibreOffice non riuscita")
+        if settings.ocr_enabled and ext in {".doc",".ppt",".xls",".rtf"}:
+            from pathlib import Path
+            target={".doc":"odt",".rtf":"odt",".xls":"ods",".ppt":"odp"}[ext]
+            try:
+                with tempfile.TemporaryDirectory() as td:
+                    root=Path(td)
+                    src=root/("office"+ext)
+                    src.write_bytes(data)
+                    subprocess.run(["libreoffice","-env:UserInstallation="+(root/"profile").as_uri(),
+                        "--headless","--convert-to",target,"--outdir",td,str(src)],
+                        capture_output=True,timeout=settings.extract_timeout,check=True)
+                    data=src.with_suffix("."+target).read_bytes()
+            except Exception:
+                log.info("Immagini Office legacy non disponibili")
         if settings.ocr_enabled and zipfile.is_zipfile(io.BytesIO(data)):
             try:
                 with zipfile.ZipFile(io.BytesIO(data)) as archive:

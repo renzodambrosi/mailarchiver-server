@@ -2,10 +2,8 @@
   --bg: #f6f7f9; --panel: #fff; --text: #1d2330; --muted: #6b7385; --line: #e3e6ec;
   --accent: #2f5fd0; --accent-weak: #e8eefc; --danger: #c0392b; --row-hover: #f1f4fb; --unread: #1d2330;
 }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #15181e; --panel: #1d2129; --text: #e4e7ee; --muted: #9aa2b4; --line: #2d323d;
+:root[data-theme=dark] { --bg: #15181e; --panel: #1d2129; --text: #e4e7ee; --muted: #9aa2b4; --line: #2d323d;
     --accent: #6d95ff; --accent-weak: #25304a; --row-hover: #232936; }
-}
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
 .hidden { display: none !important; }
@@ -223,3 +221,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 #migration{margin-top:1rem}#migration summary{cursor:pointer;font-weight:bold}
 #auto-box,#password-box{max-width:min(90vw,540px)}
 .topbar nav{flex-wrap:wrap}#addresses td{white-space:normal;height:auto}#addresses td div{padding:4px 16px;line-height:1.75}#addresses td a{color:var(--accent)}
+#jobs-table td{white-space:normal;overflow-wrap:anywhere;height:auto}dialog{max-height:85vh;overflow:auto}
+
+.preferences{display:flex;gap:6px;align-items:center}.topbar{gap:10px}

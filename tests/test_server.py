@@ -69,3 +69,34 @@ def test_cleanup_refuses_uid_change_and_unrelated_expunge():
             _do_delete(remote,{"raw":"INBOX"},None,[(5,1,None)],"permanent",Mock(),uv)
     remote.M.uid.assert_not_called()
     remote.M.expunge.assert_not_called()
+
+
+@pytest.mark.parametrize("changed", ["source","trash",None])
+def test_gmail_retention(monkeypatch,changed):
+    from unittest.mock import MagicMock
+    from datetime import datetime,timezone
+    import hashlib
+    from mailarchive import imap_client as im
+    db=MagicMock()
+    monkeypatch.setattr(im.db,"conn",lambda:db)
+    monkeypatch.setattr(im,"verify_email",lambda *a:True)
+    db.__enter__.return_value.execute.return_value.fetchall.side_effect=[
+        [dict(uid=12,id=3,raw_sha256=hashlib.sha256(b"mail").hexdigest())],[]]
+    remote=MagicMock(is_gmail=True,caps={"MOVE","UIDPLUS"})
+    remote.select.return_value=7
+    remote.uid_search.return_value=[41]
+    remote.M.uid.return_value=("OK",[])
+    remote.fetch.side_effect=[[dict(uid=uid,body=b"x" if changed==name else b"mail",
+        gm_msgid=123,internal_date=datetime(2001,1,1,tzinfo=timezone.utc))]
+        for uid,name in [(12,"source"),(41,"trash")]]
+    account=dict(id=1,retention_scope="all",retention_days=30,retention_mode="permanent")
+    def run():
+        return im.retain(MagicMock(params={}),remote,account,[dict(raw="INBOX")],dict(raw="Trash"))
+    if changed=="trash":
+        with pytest.raises(RuntimeError,match="Verifica cestino"):
+            run()
+    else:
+        assert run()==int(changed is None)
+    calls=[c.args[:2] for c in remote.M.uid.call_args_list]
+    assert calls==([] if changed=="source" else [("MOVE","12")] if changed else
+                   [("MOVE","12"),("STORE","41"),("EXPUNGE","41")])

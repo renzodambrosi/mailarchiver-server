@@ -19,7 +19,8 @@ import tarfile
 import time
 from datetime import datetime
 
-from . import db
+from . import db,portable
+from .util import decrypt
 from .config import settings
 from .jobs import JobCtx
 from .store import load_raw, sha256, store_message
@@ -44,7 +45,7 @@ def export_job(ctx: JobCtx):
 
     ensure_writable(settings.export_dir)
     gz = ctx.params.get("compress", True)
-    name = f"mailarchive-{datetime.now().strftime('%Y%m%d-%H%M%S')}.tar" + (".gz" if gz else "")
+    name = f"mailarchive-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.tar" + (".gz" if gz else "")
     tmp = os.path.join(settings.export_dir, "." + name + ".part")
     final = os.path.join(settings.export_dir, name)
     bad = n = 0
@@ -53,11 +54,18 @@ def export_job(ctx: JobCtx):
         accounts = c.execute(
             "SELECT id, name, provider, host, port, use_ssl, tls_verify, username, auth_type, folders_exclude FROM accounts"
         ).fetchall()
+        keys={}
+        if ctx.params.get("ticket"):
+            for item in c.execute("SELECT id,secret_enc,oauth_enc FROM accounts"):
+                keys[str(item["id"])]=dict(password=decrypt(item["secret_enc"]),oauth=decrypt(item["oauth_enc"]))
     accnames = {a["id"]: a["name"] for a in accounts}
     ctx.update(total=total, progress=0, force=True)
     with tarfile.open(tmp, "w:gz" if gz else "w", compresslevel=5) if gz else tarfile.open(tmp, "w") as tar:
         _add(tar, "manifest.json", _jdump({"format": FORMAT, "version": VERSION, "created": datetime.now(),
                                            "emails": total}))
+        _add(tar,"accounts.json",_jdump(accounts))
+        if keys:
+            _add(tar,"vault.bin",portable.pack(accounts,keys,decrypt(ctx.params["ticket"])))
         last_id = 0
         while True:
             with db.conn() as c:
@@ -108,7 +116,7 @@ def export_job(ctx: JobCtx):
                     _add(tar, f"emails/{eid}.eml", raw)
                     n += 1
             ctx.update(progress=n, message=f"esportate {n}/{total}")
-        _add(tar, "accounts.json", _jdump(accounts))
+
         with db.conn() as c:
             _add(tar, "folders.json", _jdump([r["path"] for r in c.execute("SELECT path FROM folders ORDER BY path")]))
             _add(tar, "folder_moves.json", _jdump(c.execute("SELECT src, dst FROM folder_moves ORDER BY src").fetchall()))
@@ -132,8 +140,24 @@ def import_archive_job(ctx: JobCtx):
     with db.conn() as c:
         accmap = {a["name"]: a["id"] for a in c.execute("SELECT id, name FROM accounts").fetchall()}
     meta = None
+    with open(path,"rb") as source,tarfile.open(fileobj=source,mode="r|*") as archive,db.conn() as conn:
+        accounts,keys=[],{}
+        for member in archive:
+            if member.name not in ("manifest.json","accounts.json","vault.bin"):
+                break
+            if member.size>16*1024**2:
+                raise ValueError("Metadati troppo grandi")
+            content=archive.extractfile(member).read()
+            if member.name=="manifest.json" and json.loads(content).get("format")!=FORMAT:
+                raise ValueError("Backup non valido")
+            if member.name=="accounts.json":
+                accounts=json.loads(content)
+            if member.name=="vault.bin" and ctx.params.get("ticket"):
+                accounts,keys=portable.unpack(content,decrypt(ctx.params["ticket"]))
+        portable.restore(conn,accounts,keys,accmap)
     with open(path, "rb") as fh, tarfile.open(fileobj=fh, mode="r|*") as tar, db.conn() as c:
         for ti in tar:
+            ctx.check_cancel()
             if not ti.isfile():
                 continue
             data = tar.extractfile(ti).read()
@@ -160,7 +184,7 @@ def import_archive_job(ctx: JobCtx):
                                 acts.append(a)
                             c.execute("""INSERT INTO filters(name, position, enabled, criteria, actions)
                                          VALUES (%s,%s,%s,%s,%s)""",
-                                      (f["name"], f.get("position", 0), f.get("enabled", True),
+                                      (f["name"], f.get("position", 0), False,
                                        jsonb(f.get("criteria") or {}), jsonb(acts)))
                 continue
             if ti.name == "folder_moves.json":
@@ -204,7 +228,7 @@ def import_archive_job(ctx: JobCtx):
                     with c.transaction(), c.cursor() as cur:
                         eid_new, is_new = store_message(
                             cur, data, locs, extracted=(meta or {}).get("parts"),
-                            flags={"seen": (meta or {}).get("seen"), "flagged": (meta or {}).get("flagged")},
+                            by_hash=True, flags={"seen": (meta or {}).get("seen"), "flagged": (meta or {}).get("flagged")},
                         )
                         if is_new:  # già filtrata nell'archivio di origine
                             cur.execute("UPDATE emails SET filters_applied = true WHERE id=%s", (eid_new,))

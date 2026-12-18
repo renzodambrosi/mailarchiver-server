@@ -37,7 +37,7 @@ go.onclick=guard(async()=>{
     const {path}=await post("/api/uploads/"+id+"/finish",{});
     result.textContent="Caricato in "+path;
     if(/\.(sqlite3?|db)$/i.test(path)){$("#light-path").value=path;await migrate(path)}
-    else{await post("/api/import/path",{root:"1",path,vfolder:$("#import-vfolder").value});showTab("jobs")}
+    else{await post("/api/import/path",{root:"1",path,backup_password:$("#restore-password").value,vfolder:$("#import-vfolder").value});showTab("jobs")}
   }finally{go.disabled=false;stop.disabled=true}
 });
 const box=$("#auto-box"),form=box.querySelector("form");
@@ -46,14 +46,16 @@ document.addEventListener("click",e=>{
   guard(async()=>{
     const a=(await api("/api/accounts")).find(x=>x.id===Number(id));
     if(!a.enabled)toast("Per attivare la pianificazione abilita anche la casella in Modifica account.",7000);
-    for(const input of form.elements)if(input.name)input.value=a[input.name];
+    for(const input of form.elements)if(input.name){if(input.type==="checkbox")input.checked=!!a[input.name];else input.value=a[input.name]}
     form.dataset.id=id;box.showModal();
   })(e);
 });
 form.onsubmit=guard(async()=>{
   const data=Object.fromEntries(new FormData(form));
-  if(+data.retention_days&&+data.sync_minutes&&!confirm(data.retention_mode==="permanent"?
-    "Attenzione! Le email più vecchie di "+data.retention_days+" giorni verranno eliminate definitivamente dal server IMAP a ogni sincronizzazione automatica. Confermi?":
+  data.auto_filters=form.elements.auto_filters.checked;
+  if(data.auto_filters&&!confirm("Eseguire anche le azioni distruttive dei filtri senza anteprima?"))return;
+  if(+data.retention_days&&!confirm(data.retention_mode==="permanent"?
+    "Attenzione! Le email più vecchie di "+data.retention_days+" giorni verranno eliminate definitivamente dal server IMAP dopo le sincronizzazioni scelte. Confermi?":
     "Spostare automaticamente nel cestino remoto le email archiviate più vecchie di "+data.retention_days+" giorni?"))return;
   await post("/api/accounts/"+form.dataset.id+"/automation",data);box.close();toast("Automazione salvata");
 });
@@ -113,4 +115,28 @@ $("#addr-back").onclick=()=>load(page-1);$("#addr-next").onclick=()=>load(page+1
 for(const button of $$("[data-sort-addr]"))button.onclick=()=>{
   const col=button.dataset.sortAddr;desc=sort===col?!desc:col==="n";sort=col;load();
 };
+})();
+(async()=>{
+ const info=await api("/auth/deposit");
+ const en=document.documentElement.lang==="en";
+ const panel=document.createElement("details");panel.className="card";
+ const label=document.createElement("summary");label.textContent=en?"IMAP deposit":"Deposito IMAP";panel.append(label);
+ $("#tab-import").append(panel);
+ const line=document.createElement("p");panel.append(line);
+ if(!info.available){line.textContent=en?"Disabled by administrator":"Disattivato dall’amministratore";return}
+ line.textContent=(en?"Copy messages here. Folders appear empty. ":"Copia qui le email. Le cartelle appariranno vuote. ")+info.login+" · "+info.host+" · TLS "+info.tls+" · STARTTLS "+info.starttls;
+ const enable=document.createElement("button"),off=document.createElement("button"),pw=document.createElement("input");
+ pw.readOnly=true;pw.hidden=true;
+ const update=on=>{enable.textContent=on?(en?"Replace password":"Sostituisci password"):(en?"Enable":"Attiva");off.hidden=!on};
+ off.textContent=en?"Disable":"Disattiva";update(info.enabled);
+ panel.append(enable,off,pw);
+ async function change(enabled){
+  if(!off.hidden&&!confirm(en?"Revoke the current deposit password?":"Revocare la password di deposito attuale?"))return;
+  try{
+   const result=await api("/auth/deposit",{method:"POST",body:{enabled}});
+   pw.hidden=!enabled;pw.value=result.password||"";update(enabled);
+   if(enabled){pw.select();toast(en?"Copy this password now. It is shown once.":"Copia subito la password. Viene mostrata una sola volta.",9000)}
+  }catch(e){toast(e.message)}
+ }
+ enable.onclick=()=>change(true);off.onclick=()=>change(false);
 })();

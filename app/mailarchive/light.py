@@ -160,6 +160,8 @@ def migrate(ctx):
             for row in src.execute("SELECT * FROM emails ORDER BY id"):
                 added+=int(message(src,cur,dict(row),ids))
                 done+=1
+                ctx.messages=done
+                ctx.bytes+=row["raw_size"]
                 ctx.update(done,total,"Importazione Light e verifica SHA-256")
                 if done%100==0:
                     c.commit()

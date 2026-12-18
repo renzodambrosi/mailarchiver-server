@@ -1,0 +1,9 @@
+services:
+  server:
+    environment:
+      DEPOSIT_ENABLED: 'true'
+      DEPOSIT_TLS_PORT: "${DEPOSIT_TLS_PORT:-1993}"
+      DEPOSIT_STARTTLS_PORT: "${DEPOSIT_STARTTLS_PORT:-1143}"
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${DEPOSIT_TLS_PORT:-1993}:1993"
+      - "${BIND_ADDR:-127.0.0.1}:${DEPOSIT_STARTTLS_PORT:-1143}:1143"

@@ -41,7 +41,7 @@ def validate_action(action: str, params: dict | None) -> dict:
 
         return {"folder": norm_folder(p.get("folder", "")), "exclusive": bool(p.get("exclusive"))}
     if action == "export":
-        if p.get("format") not in ("mbox", "tgz"):
+        if p.get("format") not in ("mbox","tgz","mbox.gz","eml-folders","mbox-folders"):
             raise ValueError("formato non valido")
         return {"format": p["format"]}
     if action == "adel":
@@ -80,7 +80,7 @@ def action_detail(a: dict, accnames: dict) -> str:
     if a["type"] == "assign":
         return p.get("folder", "") + (" (solo questa)" if p.get("exclusive") else "")
     if a["type"] == "export":
-        return "mbox" if p.get("format") == "mbox" else "EML in .tar.gz"
+        return p.get("format","")
     if a["type"] == "adel":
         return "completa" if p.get("mode") == "full" else "solo dati (cestino locale)"
     if a["type"] == "del":
@@ -138,67 +138,6 @@ def uses_content(criteria: dict) -> bool:
     if (criteria.get("q") or "").strip():
         return True
     return any(a.get("field") in ("text", "attachments") for a in criteria.get("adv") or [])
-
-
-def _enqueue_actions(f: dict, ids: list[int]):
-    jobs.enqueue("filter_run", {"filter": f["name"], "filter_id": f["id"], "email_ids": ids,
-                                "actions": f["actions"] or []})
-
-
-def apply_pending() -> int:
-    """Valuta un lotto di email nuove. Ritorna quante email sono state esaminate."""
-    with db.conn() as c:
-        if c.execute("SELECT 1 FROM emails WHERE NOT addresses_indexed AND purged_at IS NULL LIMIT 1").fetchone():
-            return 0
-        if c.execute("SELECT 1 FROM jobs WHERE type IN ('imap_sync','import_path','light') AND status='running' LIMIT 1").fetchone():
-            return 0
-        flts = c.execute(
-            "SELECT * FROM filters WHERE enabled ORDER BY position, id").fetchall()
-        if not flts:
-            # nessun filtro: le email nuove si segnano come già esaminate (i filtri valgono da quando esistono)
-            n = c.execute(
-                """UPDATE emails SET filters_applied = true WHERE id IN
-                   (SELECT id FROM emails WHERE NOT filters_applied LIMIT 20000)""").rowcount
-            c.commit()
-            return n
-        wait_index = any(uses_content(f["criteria"]) for f in flts)
-        cand = [r["id"] for r in c.execute(
-            f"""SELECT e.id FROM emails e WHERE NOT e.filters_applied
-                {"AND NOT EXISTS (SELECT 1 FROM mime_parts p WHERE p.email_id = e.id "
-                 "AND p.extract_status IN ('pending','running'))" if wait_index else ""}
-                ORDER BY e.id LIMIT {BATCH}""").fetchall()]
-        if not cand:
-            return 0
-        remaining = set(cand)
-        for f in flts:
-            if not remaining:
-                break
-            where, args = build_where(f["criteria"] or {})
-            args["_cand"] = sorted(remaining)
-            matched = [r["id"] for r in c.execute(
-                f"SELECT e.id FROM emails e WHERE {where} AND e.id = ANY(%(_cand)s)", args).fetchall()]
-            if not matched:
-                continue
-            remaining.difference_update(matched)
-            c.execute("UPDATE filters SET matched_total = matched_total + %s, last_matched_at = now() WHERE id=%s",
-                      (len(matched), f["id"]))
-            if f["actions"]:
-                _enqueue_actions(f, sorted(matched))
-        c.execute("UPDATE emails SET filters_applied = true WHERE id = ANY(%s)", (cand,))
-        c.commit()
-        return len(cand)
-
-
-def filters_loop():
-    while True:
-        try:
-            n = apply_pending()
-            if n:
-                log.info("filtri: esaminate %s email nuove", n)
-                continue  # c'è altro da fare: subito il lotto successivo
-        except Exception:  # noqa: BLE001
-            log.exception("filtri")
-        time.sleep(15)
 
 
 def describe(criteria: dict) -> str:

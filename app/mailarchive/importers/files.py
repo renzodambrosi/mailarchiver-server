@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+import gzip
+from pathlib import Path
 import os
 import re
 import shutil
@@ -35,6 +37,7 @@ class Importer:
         self.label_root = label_root
         self.new = self.dup = self.errors = 0
         self.bytes_done = 0
+        self.deleted = self.orphans = 0
         self._pending = 0
         self._conn_cm = db.conn()
         self.conn = self._conn_cm.__enter__()
@@ -45,12 +48,30 @@ class Importer:
         finally:
             self._conn_cm.__exit__(None, None, None)
 
+    def mailbox(self,raw,folder,source,filename=""):
+        head=re.split(rb"\r?\n\r?\n",raw,maxsplit=1)[0]
+        m=re.search(rb"(?im)^X-Mozilla-Status:[ \t]*([a-f0-9]{4})[ \t]*\r?$",head)
+        status=int(m[1],16) if m else 0
+        match=re.search(r"[:!]2,([A-Za-z]*)$",filename)
+        flags=match[1] if match else ""
+        if "T" in flags or status&8:
+            self.deleted+=1
+            return
+        if not re.search(rb"(?im)^(from|to|date|subject|message-id|received|return-path|content-type):",head):
+            if filename:
+                self.errors+=1
+                return
+        self.ingest(raw,folder,source,flags={"seen":bool(status&1 or "S" in flags),
+                                          "flagged":bool(status&4 or "F" in flags)})
+
     def ingest(self, raw: bytes, vfolder: str, source_path: str, flags=None, internal_date=None):
         locs = [{"vfolder": v, "source_type": "file", "source_path": source_path} for v in self._vfolders(raw, vfolder)]
         try:
             with self.conn.transaction():
                 with self.conn.cursor() as cur:
-                    _, is_new = store_message(cur, raw, locs, internal_date=internal_date, flags=flags)
+                    mid, is_new = store_message(cur, raw, locs, internal_date=internal_date, flags=flags)
+                    if is_new and self.ctx:
+                        cur.execute('UPDATE emails SET intake=%s WHERE id=%s',(self.ctx.id,mid))
             if is_new:
                 self.new += 1
             else:
@@ -65,6 +86,7 @@ class Importer:
             self.conn.commit()
             self._pending = 0
         if self.ctx:
+            self.ctx.messages+=1
             self.ctx.update(progress=self.bytes_done, message=self.summary())
 
     def _vfolders(self, raw: bytes, vfolder: str) -> list[str]:
@@ -251,24 +273,46 @@ def _walk_size(path):
 
 def import_path(imp: Importer, path: str, vfolder: str):
     """Importa un file o una cartella (ricorsivamente)."""
-    if os.path.isdir(path):
-        for root, dirs, files in os.walk(path):
-            dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(root,d)))
-            if "cur" in dirs and "new" in dirs and "tmp" in dirs:
-                dirs.remove("tmp")
-            rel = os.path.relpath(root, path)
-            vf = vfolder if rel == "." else f"{vfolder}/{rel}"
-            vf = "/".join(x.removesuffix(".sbd") for x in vf.split("/"))
-            if os.path.basename(root) in ("cur","new") and os.path.isdir(os.path.join(os.path.dirname(root),"cur")):
-                vf=vf.rsplit("/",1)[0]
-            for fn in sorted(files):
-                if fn.lower().endswith((".msf",".sqlite",".sqlite3",".db")) or os.path.islink(os.path.join(root,fn)):
+    src=Path(path)
+    if src.suffix.lower()==".msf" and src.is_file():
+        src=src.with_suffix("")
+        if not src.exists() or src.is_symlink():
+            raise ValueError("Indice MSF senza archivio offline")
+    if src.is_file():
+        import_file(imp,str(src),vfolder)
+        return
+    for root,dirs,files in os.walk(src):
+        root=Path(root)
+        dirs[:]=sorted(d for d in dirs if not (root/d).is_symlink())
+        rel=root.relative_to(src)
+        vf="/".join([vfolder]+[x.removesuffix(".sbd") for x in rel.parts])
+        if "cur" in dirs:
+            for bucket in ("cur","new","tmp"):
+                if bucket not in dirs:
                     continue
-                if imp.ctx:
-                    imp.ctx.check_cancel()
-                import_file(imp, os.path.join(root, fn), vf)
-    else:
-        import_file(imp, path, vfolder)
+                dirs.remove(bucket)
+                if bucket=="tmp":
+                    continue
+                for item in (root/bucket).iterdir():
+                    if item.name.startswith(".") or item.is_symlink() or not item.is_file():
+                        continue
+                    if imp.ctx:
+                        imp.ctx.check_cancel()
+                    imp.bytes_done+=item.stat().st_size
+                    imp.mailbox(item.read_bytes(),vf,str(item),item.name)
+        for fn in sorted(files):
+            file=root/fn
+            if file.is_symlink() or not file.is_file():
+                continue
+            if fn.lower().endswith(".msf"):
+                if not file.with_suffix("").exists():
+                    imp.orphans+=1
+                continue
+            if fn.lower().endswith((".sqlite",".sqlite3",".db")) or fn.startswith("."):
+                continue
+            if imp.ctx:
+                imp.ctx.check_cancel()
+            import_file(imp,str(file),vf)
 
 
 def import_tar(imp, fp, vfolder):
@@ -285,10 +329,14 @@ def import_tar(imp, fp, vfolder):
             folder="/".join([vfolder]+[x.removesuffix(".sbd") for x in path.parts[:-1]])
             with archive.extractfile(entry) as stream:
                 ext=path.suffix.lower()
-                if ext in MBOX_EXT or stream.peek(5).startswith(b"From "):
+                if path.parent.name=="tmp" or path.name.startswith("."):
+                    continue
+                if path.parent.name in ("cur","new"):
+                    imp.mailbox(stream.read(),folder.rsplit("/",1)[0],entry.name,path.name)
+                elif ext in MBOX_EXT or stream.peek(5).startswith(b"From "):
                     for raw in iter_mbox(stream):
                         imp.bytes_done=base+source.tell()
-                        imp.ingest(raw,folder+"/"+path.stem,entry.name)
+                        imp.mailbox(raw,folder+"/"+path.stem,entry.name)
                 elif ext in EML_EXT or (not ext and HDR_RE.match(stream.peek(100))):
                     imp.ingest(stream.read(),folder,entry.name)
                 elif ext in (".pst",".ost",".msg",".emlx",".zip",".tgz",".tar",".gz"):
@@ -309,6 +357,14 @@ def import_file(imp: Importer, fp: str, vfolder: str):
     ext = os.path.splitext(low)[1]
     size = os.path.getsize(fp) if os.path.exists(fp) else 0
     try:
+        if low.endswith((".mbox.gz",".mbx.gz")):
+            base=imp.bytes_done
+            with open(fp,"rb") as source,gzip.GzipFile(fileobj=source) as stream:
+                for raw in iter_mbox(stream):
+                    imp.bytes_done=base+source.tell()
+                    imp.mailbox(raw,vfolder+"/"+Path(fp).stem,fp)
+            imp.bytes_done=base
+            return
         if low.endswith(ARCH_EXT[1:]):
             import_tar(imp,fp,vfolder)
             return
@@ -341,7 +397,7 @@ def import_file(imp: Importer, fp: str, vfolder: str):
             with open(fp, "rb") as f:
                 for raw in iter_mbox(f):
                     imp.bytes_done = base + f.tell()
-                    imp.ingest(raw, vf, fp)
+                    imp.mailbox(raw, vf, fp)
                     if imp.ctx:
                         imp.ctx.check_cancel()
             imp.bytes_done = base
@@ -384,7 +440,7 @@ def import_pst(imp: Importer, fp: str, vfolder: str):
                     data = f.read()
                 if data.startswith(b"From "):
                     for raw in iter_mbox(iter(data.splitlines(keepends=True))):
-                        imp.ingest(raw, vf, fp)
+                        imp.mailbox(raw, vf, fp)
                 else:
                     imp.ingest(data, vf, fp)
                 if imp.ctx:
@@ -408,4 +464,4 @@ def run_import_job(ctx: JobCtx):
     if ctx.params.get("delete_after"):
         shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else os.remove(path)
     ctx.update(progress=ctx.total, force=True)
-    return {"new": imp.new, "duplicates": imp.dup, "errors": imp.errors}, imp.summary()
+    return {"new": imp.new, "duplicates": imp.dup, "errors": imp.errors,"deleted":imp.deleted,"orphans":imp.orphans}, imp.summary()+f" · eliminati ignorati {imp.deleted} · MSF senza posta {imp.orphans}"

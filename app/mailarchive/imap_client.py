@@ -57,18 +57,30 @@ class Remote:
     # ------------------------------------------------------------------
     def connect(self):
         a = self.acc
-        if a["auth_type"] not in ("password","oauth2_ms"):
+        if a["auth_type"] not in ("password","oauth2_ms","scram","external"):
             raise ValueError("Scegli password oppure OAuth2 Microsoft")
         ctx = ssl.create_default_context()
         if not a.get("tls_verify", True):
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
-        if a["use_ssl"]:
+        from .connections import load_certificate,scram
+        if a["auth_type"]=="external":
+            load_certificate(ctx,a["secret"])
+        if a.get("plain_imap"):
+            import os
+            if os.environ.get("ALLOW_INSECURE_IMAP")!="true" or a["auth_type"] not in ("password","scram"):
+                raise ValueError("Connessione senza TLS non consentita")
+            M=imaplib.IMAP4(a["host"],a["port"],timeout=300)
+        elif a["use_ssl"]:
             M = imaplib.IMAP4_SSL(a["host"], a["port"], ssl_context=ctx, timeout=300)
         else:
             M = imaplib.IMAP4(a["host"], a["port"], timeout=300)
             M.starttls(ssl_context=ctx)
-        if a["auth_type"] == "oauth2_ms":
+        if a["auth_type"]=="external":
+            M.authenticate("EXTERNAL",lambda _:a["username"].encode())
+        elif a["auth_type"]=="scram":
+            scram(M,a["username"],a["secret"].get("password",""))
+        elif a["auth_type"] == "oauth2_ms":
             token = self._access_token()
             auth = f"user={a['username']}\x01auth=Bearer {token}\x01\x01".encode()
             M.authenticate("XOAUTH2", lambda _: auth)
@@ -274,13 +286,13 @@ def sync_job(ctx: JobCtx):
     from .config import settings
 
     acc = load_account(ctx.params["account_id"])
-    if acc["auth_type"] not in ("password","oauth2_ms"):
+    if acc["auth_type"] not in ("password","oauth2_ms","scram","external"):
         raise ValueError("Scegli un metodo di autenticazione supportato prima di collegarti")
     if ctx.params.get("scheduled") and not (acc["enabled"] and acc["sync_minutes"]):
         return {}, "Pianificazione disattivata"
     dt_from = _parse_local_dt(ctx.params.get("date_from"), settings.tz)
     dt_to = _parse_local_dt(ctx.params.get("date_to"), settings.tz)
-    if ctx.params.get("scheduled") and not dt_from and acc["last_sync_at"]:
+    if ctx.params.get("scheduled") and acc["sync_days"]==0 and not dt_from and acc["last_sync_at"]:
         dt_from=acc["last_sync_at"]-timedelta(hours=1)
     if dt_to:
         dt_to = dt_to + timedelta(seconds=59)  # "fino a 18:30" include tutto il minuto 18:30
@@ -372,8 +384,10 @@ def sync_job(ctx: JobCtx):
                         flags = {"seen": "\\Seen" in it["flags"], "flagged": "\\Flagged" in it["flags"]}
                         try:
                             with c.transaction(), c.cursor() as cur:
-                                _, is_new = store_message(cur, it["body"], locs, internal_date=it["internal_date"],
+                                mid, is_new = store_message(cur, it["body"], locs, internal_date=it["internal_date"],
                                                           flags=flags)
+                                if is_new:
+                                    cur.execute('UPDATE emails SET intake=%s WHERE id=%s',(ctx.id,mid))
                             new += is_new
                             dup += not is_new
                         except Exception as e:  # noqa: BLE001
@@ -387,9 +401,12 @@ def sync_job(ctx: JobCtx):
                         (acc["id"], f["raw"], uv, max(chunk)),
                     )
                     c.commit()
+                ctx.bytes+=sum(len(it["body"] or b"") for it in fetched)
                 processed += len(chunk)
+                ctx.messages=processed
                 ctx.update(progress=processed, message=f"nuove {new}, già presenti {dup}, errori {err}")
-        if ctx.params.get("scheduled") and not err and acc["retention_days"]:
+        scope="automatic" if ctx.params.get("scheduled") else "manual"
+        if not err and acc["retention_days"] and acc["retention_scope"] in ("all",scope):
             cleaned = retain(ctx, r, acc, targets, r.trash_folder(folders))
         with db.conn() as c:
             if not err and not dt_to and (not ranged or ctx.params.get("scheduled")):
@@ -598,7 +615,7 @@ def _do_delete(r, f, trash, matches, mode, ctx, expected_uv):
     if mode not in ("trash","permanent"):
         raise ValueError("Modalità non valida")
     move = mode=="trash" or r.is_gmail
-    if move and (not trash or "MOVE" not in r.caps):
+    if (move or r.is_gmail) and (not trash or "MOVE" not in r.caps):
         raise RuntimeError("Servono IMAP MOVE e un cestino")
     if mode=="permanent" and "UIDPLUS" not in r.caps:
         raise RuntimeError("Cancellazione mirata non disponibile senza UIDPLUS")
@@ -639,10 +656,10 @@ def _do_delete(r, f, trash, matches, mode, ctx, expected_uv):
 def retain(ctx, r, acc, targets, trash):
     """Only act on a matching UID, server age and two identical verified message bodies."""
     move = acc["retention_mode"] == "trash"
-    if move and (not trash or "MOVE" not in r.caps):
+    if (move or r.is_gmail) and (not trash or "MOVE" not in r.caps):
         raise RuntimeError("Pulizia sospesa, serve MOVE e una cartella cestino")
-    if not move and ("UIDPLUS" not in r.caps or r.is_gmail):
-        raise RuntimeError("Per questo account usa il cestino. Eliminazione diretta riservata a UIDPLUS senza Gmail.")
+    if not move and "UIDPLUS" not in r.caps:
+        raise RuntimeError("Per questo account usa il cestino. Eliminazione definitiva non disponibile senza UIDPLUS.")
     limit = datetime.now(timezone.utc) - timedelta(days=acc["retention_days"])
     count = 0
     for folder in targets:
@@ -666,15 +683,15 @@ def retain(ctx, r, acc, targets, trash):
             last = rows[-1]["uid"]
             for row in rows:
                 uid = row["uid"]
-                got = r.fetch([uid], "(UID INTERNALDATE BODY.PEEK[])")
+                got = r.fetch([uid], "(UID INTERNALDATE BODY.PEEK[] X-GM-MSGID)" if r.is_gmail else "(UID INTERNALDATE BODY.PEEK[])")
                 if len(got)!=1 or got[0]["uid"]!=uid or not got[0]["body"] or not got[0]["internal_date"]:
                     continue
                 if got[0]["internal_date"] >= limit or hashlib.sha256(got[0]["body"]).hexdigest()!=row["raw_sha256"]:
                     continue
                 with db.conn() as c,c.cursor() as cur:
-                    if not cur.execute("""SELECT id FROM accounts WHERE id=%s AND enabled AND sync_minutes>0
+                    if not cur.execute("""SELECT id FROM accounts WHERE id=%s AND retention_scope=%s AND (%s OR (enabled AND sync_minutes>0))
                         AND retention_days=%s AND retention_mode=%s FOR SHARE""",
-                        (acc["id"],acc["retention_days"],acc["retention_mode"])).fetchone():
+                        (acc["id"],acc["retention_scope"],not ctx.params.get("scheduled"),acc["retention_days"],acc["retention_mode"])).fetchone():
                         return count
                     cur.execute("SELECT id FROM emails WHERE id=%s FOR UPDATE",(row["id"],))
                     if not verify_email(cur,row["id"]):
@@ -682,7 +699,24 @@ def retain(ctx, r, acc, targets, trash):
                     def command(*args):
                         if r.M.uid(*args)[0]!="OK":
                             raise RuntimeError("Errore IMAP "+args[0])
-                    if move:
+                    if r.is_gmail and not move:
+                        gm=got[0]["gm_msgid"]
+                        if not gm:
+                            continue
+                        command("MOVE",str(uid),imap_quote(trash["raw"]))
+                        r.select(trash["raw"],readonly=False)
+                        mapped=r.uid_search(None,"X-GM-MSGID",str(gm))
+                        if len(mapped)!=1:
+                            raise RuntimeError("Copia nel cestino Gmail non identificabile")
+                        check=r.fetch(mapped,"(UID X-GM-MSGID BODY.PEEK[])")
+                        if (len(check)!=1 or check[0]["uid"]!=mapped[0] or check[0]["gm_msgid"]!=gm
+                                or check[0]["body"]!=got[0]["body"]):
+                            raise RuntimeError("Verifica cestino Gmail fallita")
+                        command("STORE",str(mapped[0]),"+FLAGS.SILENT",r"(\Deleted)")
+                        command("EXPUNGE",str(mapped[0]))
+                        if r.select(name,readonly=False)!=uv:
+                            raise RuntimeError("UIDVALIDITY cambiata")
+                    elif move:
                         command("MOVE",str(uid),imap_quote(trash["raw"]))
                     else:
                         command("STORE",str(uid),"+FLAGS.SILENT",r"(\Deleted)")

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mail Archiver Server</title>
+<script src="/assets/preferences.js"></script><title>Mail Archiver Server</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -119,7 +119,7 @@
   <h2>Carica nel tuo archivio</h2>
   <div class="card">
   <p>Scegli un file oppure seleziona di nuovo lo stesso file per riprendere il trasferimento.</p>
-  <input id="upload-file" type="file"><button id="upload-go" class="primary">Carica e importa</button>
+  <label>Password backup Server facoltativa <input type="password" autocomplete="off" id="restore-password"></label><input id="upload-file" type="file"><button id="upload-go" class="primary">Carica e importa</button>
   <button id="upload-stop" disabled>Pausa</button>
   <progress id="up-progress" value="0" max="1"></progress> <output id="up-result"></output>
   <details id="migration"><summary>Migrazione da Mail Archiver Light</summary>
@@ -129,7 +129,7 @@
   <input id="light-path" placeholder="archivio.sqlite"><button id="light-go">Importa SQLite già sul server</button>
   </details></div>
   <h2>Cartella personale sul server</h2>
-  <p class="hint">EML, EMLX, MSG, mbox, Takeout, PST, OST, ZIP, TAR, TGZ e sottocartelle.</p>
+  <p class="hint">Thunderbird (.msf con archivio, .sbd), Maildir, EML, EMLX, MSG, mbox, mbox.gz, Takeout, PST, OST, ZIP, TAR, TGZ e sottocartelle.</p>
   <div class="import-roots" id="import-roots"></div>
   <div id="browser" class="browser hidden">
     <div class="crumbs" id="crumbs"></div>
@@ -158,12 +158,15 @@
       </select></label>
     <label>Server <input name="host" placeholder="automatico per Gmail/Office365"></label>
     <label>Porta <input name="port" type="number" placeholder="993"></label>
-    <label class="chk"><input type="checkbox" name="use_ssl" checked> SSL/TLS (se disattivato richiede STARTTLS)</label>
+    <label>Sicurezza<select name="security"><option value="tls">SSL/TLS</option><option value="starttls">STARTTLS</option><option value="none">Nessuna (richiede abilitazione amministrativa)</option></select></label>
+<button type="button" id="discover">Rileva impostazioni</button><div id="detected"></div>
     <label class="chk"><input type="checkbox" name="tls_verify" checked> verifica certificato TLS</label>
     <label>Utente <input name="username" required></label>
     <label>Autenticazione
-      <select name="auth_type"><option value="password">Password / password per le app</option><option value="oauth2_ms">OAuth2 Microsoft</option></select></label>
-    <label>Password <input name="password" type="password" autocomplete="new-password" placeholder="vuota = invariata"></label>
+      <select name="auth_type"><option value="password">Password / password per le app</option><option value="scram">SCRAM-SHA-256</option><option value="external">Certificato TLS (SASL EXTERNAL)</option><option value="oauth2_ms">OAuth2 Microsoft</option></select></label>
+    <label id="cert-field" hidden>Certificato client PKCS#12<input type="file" accept=".p12,.pfx" name="p12"></label>
+<div id="auth-info"></div>
+<label>Password <input name="password" type="password" autocomplete="new-password" placeholder="vuota = invariata"></label>
     <label>Cartelle escluse <input name="folders_exclude" placeholder="es. Spam, \Junk (oltre a IMAP_EXCLUDE_FOLDERS)"></label>
     <label class="chk"><input type="checkbox" name="enabled" checked> Abilita la pianificazione configurata in Automazione</label>
     <div class="form-actions"><button class="primary" type="submit">Salva</button> <button type="button" id="acc-new">Nuovo</button></div>
@@ -214,10 +217,13 @@
 <!-- ============ EXPORT ============ -->
 <section id="tab-export" class="tab">
   <h2>Esporta l'intero archivio</h2>
-  <p class="hint">Crea un file .tar.gz con tutte le email (EML originali, verificati con hash), cartelle, flag e testo già estratto/OCR:
-    si importa in una nuova istanza senza ripetere l'indicizzazione. Il file viene salvato in <code>EXPORT_DIR</code>.</p>
+  <label>Formato <select id="full-format"><option value="backup">Backup completo TAR.GZ con indici e OCR</option><option value="mbox">Mbox unico</option><option value="mbox.gz">Mbox compresso</option><option value="eml-folders">ZIP di EML per cartella</option><option value="mbox-folders">ZIP di mbox per cartella</option></select></label>
+  <div id="vault"><label><input id="secrets" type="checkbox"> Includi credenziali cifrate</label>
+  <input id="backup-password" type="password" autocomplete="new-password" placeholder="Password di almeno 12 caratteri" hidden>
+  <p id="vault-warning">Senza le credenziali dovrai reinserire le password e ripetere OAuth. La posta resta in chiaro nel backup.</p></div>
+  <p>Solo il backup completo conserva indici, testi estratti e OCR. Nei file ZIP ogni assegnazione a una cartella genera una copia.</p>
   <button id="do-export" class="primary">Avvia esportazione</button>
-  <table class="grid" id="exports"><thead><tr><th>File</th><th>Dimensione</th><th></th></tr></thead><tbody></tbody></table>
+  <label>Password per ripristinare credenziali <input type="password" id="restore-file-password" autocomplete="off"></label><table class="grid" id="exports"><thead><tr><th>File</th><th>Dimensione</th><th></th></tr></thead><tbody></tbody></table>
   <h2>Indicizzazione</h2>
   <div id="index-stats" class="card"></div>
   <div class="card index-card">
@@ -351,7 +357,7 @@
       <label class="chk"><input type="checkbox" id="fa-excl"> Togli l'assegnazione alle altre cartelle, lasciando solo questa</label>
     </div>
     <div data-fa="export">
-      <label class="radio"><input type="radio" name="fa-fmt" value="mbox" checked><span><b>mbox</b></span></label>
+      <label class="radio"><input type="radio" name="fa-fmt" value="eml-folders"><span>ZIP di EML per cartella</span></label><label class="radio"><input type="radio" name="fa-fmt" value="mbox-folders"><span>ZIP di mbox per cartella</span></label><label class="radio"><input type="radio" name="fa-fmt" value="mbox.gz"><span>Mbox compresso</span></label><label class="radio"><input type="radio" name="fa-fmt" value="mbox" checked><span><b>mbox</b></span></label>
       <label class="radio"><input type="radio" name="fa-fmt" value="tgz"><span><b>.tar.gz con i file EML</b></span></label>
       <p class="hint">Ad ogni gruppo di email nuove che corrispondono viene creato un file <code>filtro-…</code> in EXPORT_DIR.</p>
     </div>
@@ -403,7 +409,7 @@
   <div class="dialog">
     <h3>Esporta in un file</h3>
     <p id="exp-desc"></p>
-    <label class="radio"><input type="radio" name="exp-fmt" value="mbox" checked>
+    <label class="radio"><input type="radio" name="exp-fmt" value="eml-folders"><span>ZIP di EML per cartella</span></label><label class="radio"><input type="radio" name="exp-fmt" value="mbox-folders"><span>ZIP di mbox per cartella</span></label><label class="radio"><input type="radio" name="exp-fmt" value="mbox.gz"><span>Mbox compresso</span></label><label class="radio"><input type="radio" name="exp-fmt" value="mbox" checked>
       <span><b>mbox</b> (un unico file)<br><small>Si apre con Thunderbird (estensione ImportExportTools NG), Apple Mail,
       e si reimporta in questo archivio.</small></span></label>
     <label class="radio"><input type="radio" name="exp-fmt" value="tgz">
@@ -486,8 +492,10 @@
 <button>Salva ed esci</button><button type="button" onclick="this.closest('dialog').close()">Annulla</button></form></dialog>
 <dialog id="auto-box"><form class="form"><h2>Sincronizzazione automatica</h2>
 <label>Ogni quanti minuti (0 per disattivare)<input type="number" min="0" max="525600" name="sync_minutes" required></label>
-<label>Intervallo<select name="sync_days"><option value="0">Dall’ultima sincronizzazione</option><option value="1">Ultime 24 ore</option><option value="7">Ultimi 7 giorni</option><option value="30">Ultimi 30 giorni</option></select></label>
+<label>Intervallo<select name="sync_days"><option value="-1">Tutto</option><option value="0">Dall’ultima sincronizzazione</option><option value="1">Ultime 24 ore</option><option value="7">Ultimi 7 giorni</option><option value="30">Ultimi 30 giorni</option></select></label>
+<label><input type="checkbox" name="auto_filters"> Applica automaticamente i filtri in blocco senza conferma, comprese le cancellazioni</label>
 <label>Pulisci sul server le email archiviate più vecchie di questi giorni (0 per conservarle)<input type="number" name="retention_days" min="0" max="36500" required></label>
+<label>Quando pulire<select name="retention_scope"><option value="automatic">Solo sincronizzazioni automatiche</option><option value="manual">Solo sincronizzazioni manuali</option><option value="all">Entrambe</option></select></label>
 <label>Operazione<select name="retention_mode"><option value="trash">Sposta nel cestino</option><option value="permanent">Elimina definitivamente dal server</option></select></label>
 <p>La pulizia riguarda anche i messaggi precedenti all’intervallo di sincronizzazione. La copia locale viene conservata.</p>
 <button>Salva</button><button type="button" onclick="this.closest('dialog').close()">Annulla</button></form></dialog>

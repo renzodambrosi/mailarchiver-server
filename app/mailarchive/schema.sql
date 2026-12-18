@@ -248,3 +248,27 @@ CREATE TABLE IF NOT EXISTS address_book (
 );
 CREATE INDEX IF NOT EXISTS addr_by_name ON address_book(role,address,email_id);
 CREATE INDEX IF NOT EXISTS addr_by_domain ON address_book(role,domain,email_id);
+
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS auto_filters boolean NOT NULL DEFAULT false;
+ALTER TABLE emails ADD COLUMN IF NOT EXISTS intake bigint REFERENCES jobs(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS emails_intake ON emails(intake) WHERE intake IS NOT NULL;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS pause_requested boolean NOT NULL DEFAULT false;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS metrics jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS retention_scope text NOT NULL DEFAULT 'automatic';
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS plain_imap boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS address_dirty (id bigint PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS address_counts (
+    role text NOT NULL, domains boolean NOT NULL, value text NOT NULL,
+    domain text NOT NULL, n bigint NOT NULL, PRIMARY KEY(role,domains,value)
+);
+CREATE INDEX IF NOT EXISTS addr_rank ON address_counts(role,domains,n DESC,value);
+CREATE INDEX IF NOT EXISTS addr_domain_lookup ON address_counts(role,domain,value);
+CREATE OR REPLACE FUNCTION invalidate_address_counts() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO address_dirty VALUES (txid_current()) ON CONFLICT DO NOTHING;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER addr_delete AFTER DELETE ON address_book FOR EACH STATEMENT EXECUTE FUNCTION invalidate_address_counts();
+CREATE OR REPLACE TRIGGER addr_purge AFTER UPDATE OF purged_at ON emails FOR EACH STATEMENT EXECUTE FUNCTION invalidate_address_counts();
+INSERT INTO address_dirty VALUES (0) ON CONFLICT DO NOTHING;

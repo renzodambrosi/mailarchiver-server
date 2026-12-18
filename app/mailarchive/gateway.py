@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
+from .localization import template
 import jwt
 import psycopg
 import uvicorn
@@ -80,6 +81,7 @@ def init():
         CREATE TABLE IF NOT EXISTS members(
           id serial PRIMARY KEY, login text UNIQUE NOT NULL, pw text, admin boolean DEFAULT false,
           enabled boolean DEFAULT true, issuer text, sub text, UNIQUE(issuer,sub));
+        ALTER TABLE members ADD COLUMN IF NOT EXISTS deposit_hash text;
         CREATE TABLE IF NOT EXISTS sessions(
           token text PRIMARY KEY, member int REFERENCES members(id), expires timestamptz NOT NULL);
         """)
@@ -113,8 +115,8 @@ def provision(uid):
     os.chown(sock,user,user)
     (sock/"api").unlink(missing_ok=True)
     config={k:v for k,v in os.environ.items() if k.startswith(("OCR_","MS_","EXTRACT_","TIKA_","IMAP_EXCLUDE_","MAX_","PDF_"))
-            or k in ("PATH","LANG","TZ","LANG_PRIORITY","DB_POOL_SIZE","UPLOAD_MAX_GB","DEDUP_MODE","SSL_CERT_FILE")}
-    config.update(HOME=str(home),TMPDIR=str(home/"work"),TENANT_HOME=str(home),
+            or k in ("PATH","LANG","TZ","LANG_PRIORITY","DB_POOL_SIZE","UPLOAD_MAX_GB","DEDUP_MODE","ALLOW_INSECURE_IMAP","SSL_CERT_FILE")}
+    config.update(DEPOSIT_KEY=derive(uid,"deposit"),HOME=str(home),TMPDIR=str(home/"work"),TENANT_HOME=str(home),
                   EXPORT_DIR_INTERNAL=str(home/"export"),WORK_DIR=str(home/"work"),DATA_DIR=str(home/"data"),
                   DATABASE_URL=f"postgresql://{role}:{pwd}@db/{role}",SECRET_KEY=derive(uid,"credentials"),
                   PYTHONDONTWRITEBYTECODE="1",PYTHONUNBUFFERED="1",ARCHIVE_SOCKET=str(sock/"api"),
@@ -158,7 +160,14 @@ async def lifespan(app):
     Path("/run/archives").mkdir(exist_ok=True)
     init()
     task=asyncio.create_task(supervisor())
+    servers=[]
+    if env("DEPOSIT_ENABLED")=="true":
+        from .deposit import start
+        servers=await start(registry,digest,derive)
     yield
+    for listener in servers:
+        listener.close()
+        await listener.wait_closed()
     task.cancel()
     for proc in list(children.values()):
         if proc.poll() is None:
@@ -180,7 +189,7 @@ async def protect(req,call_next):
     path=req.url.path
     if req.method not in ("GET","HEAD") and (req.headers.get("origin")!=PUBLIC or req.headers.get("sec-fetch-site")=="cross-site"):
         return JSONResponse({"detail":"Origine non valida, controlla PUBLIC_URL"},403)
-    public=path in ("/login","/auth/local","/auth/keycloak","/auth/callback","/health","/assets/server.css","/assets/login.js")
+    public=path in ("/login","/auth/local","/auth/keycloak","/auth/callback","/health","/assets/server.css","/assets/login.js","/assets/preferences.js")
     if not public:
         token=req.cookies.get(COOKIE,"")
         user=await run_in_threadpool(current,token) if token else None
@@ -217,19 +226,21 @@ def icon():
 
 @app.get("/health")
 def health():
-    return {"ok":True,"keycloak":bool(ISSUER)}
+    return {"ok":True,"keycloak":bool(ISSUER),"version":Path(__file__).with_name("VERSION").read_text().strip()}
 
 
 @app.get("/login")
-def login():
-    return FileResponse(STATIC/"login.html")
+def login(req:Request):
+    return template(req,"login.html")
 
 
 @app.get("/assets/{name}")
-def assets(name:str):
+def assets(name:str,req:Request):
+    if name=="preferences.js":
+        return FileResponse(STATIC/name)
     if name not in ("server.css","login.js","mobile.js","admin.js","client.js"):
         raise HTTPException(404)
-    return FileResponse(STATIC/name)
+    return template(req,name) if name.endswith(".js") else FileResponse(STATIC/name)
 
 
 @app.get("/auth/keycloak")
@@ -344,6 +355,25 @@ def change(req:Request,data:dict):
     return {"ok":True}
 
 
+@app.get("/auth/deposit")
+def deposit_status(req:Request):
+    with registry() as c:
+        user=c.execute("SELECT login,deposit_hash IS NOT NULL AS enabled FROM members WHERE id=%s",
+                       (req.state.user["id"],)).fetchone()
+    return dict(**user,available=env("DEPOSIT_ENABLED")=="true",host=urlsplit(PUBLIC).hostname,
+                tls=env("DEPOSIT_TLS_PORT","1993"),starttls=env("DEPOSIT_STARTTLS_PORT","1143"))
+
+
+@app.post("/auth/deposit")
+def deposit_change(req:Request,data:dict):
+    if env("DEPOSIT_ENABLED")!="true":
+        raise HTTPException(409,"Deposito disabilitato")
+    pw=secrets.token_urlsafe(27) if data.get("enabled") is True else None
+    with registry() as c:
+        c.execute("UPDATE members SET deposit_hash=%s WHERE id=%s",(digest(pw) if pw else None,req.state.user["id"]))
+    return {"password":pw}
+
+
 @app.get("/manage/users")
 def users():
     with registry() as c:
@@ -381,7 +411,7 @@ def save_user(req:Request,data:dict):
                 raise HTTPException(400,"Indica una password o un ID Keycloak")
             admin=data.get("admin") is True
             if uid:
-                c.execute("UPDATE members SET pw=%s,admin=%s,enabled=%s,issuer=%s,sub=%s WHERE id=%s",
+                c.execute("UPDATE members SET deposit_hash=NULL,pw=%s,admin=%s,enabled=%s,issuer=%s,sub=%s WHERE id=%s",
                           (pw,admin,data.get("enabled") is True,ISSUER if sub else None,sub,uid))
                 c.execute("DELETE FROM sessions WHERE member=%s",(uid,))
             else:
@@ -401,13 +431,13 @@ def landing(req:Request):
 
 
 @app.get("/admin")
-def admin():
-    return FileResponse(STATIC/"admin.html")
+def admin(req:Request):
+    return template(req,"admin.html")
 
 
 @app.get("/mobile")
-def mobile():
-    return FileResponse(STATIC/"mobile.html")
+def mobile(req:Request):
+    return template(req,"mobile.html")
 
 
 @app.api_route("/{path:path}",methods=["GET","POST","PUT","DELETE","PATCH","HEAD"])
@@ -419,7 +449,9 @@ async def forward(req:Request,path:str):
     uid=req.state.user["id"]
     sock=f"/run/archives/{uid}/api"
     if uid not in children or not Path(sock).is_socket():
-        return FileResponse(STATIC/"starting.html",status_code=503)
+        return template(req,"starting.html",503)
+    if path in ("","static/app.js"):
+        return template(req,"index.html" if not path else "app.js")
     client=httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=sock),timeout=600)
     headers={k:v for k,v in req.headers.items() if k in ("content-type","accept","accept-language","range","content-length")}
     url="http://archive/"+quote(path,safe="/")+"?"+req.url.query

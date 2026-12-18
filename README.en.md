@@ -1,0 +1,89 @@
+# Mail Archiver Server
+
+[Italiano](README.md) · [English manual](Manual.en.rtf) · [Releases](CHANGELOG.md)
+
+A multi-user mail archive for trusted groups. Each profile has a PostgreSQL database and role, a Linux process with its own UID and private storage. Background jobs run while the browser is closed. Users share the host, containers and Tika. There are no disk quotas. Host administrators have access to the data.
+
+## Start and update
+
+Install Docker Engine, Compose v2 and OpenSSL. Run from a clone or unpacked release directory.
+
+```sh
+git clone https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-server.git
+cd mailarchiver-server
+./setup.sh
+docker compose up -d --build
+docker compose logs -f server
+```
+
+Open http://localhost:8080 with admin and the password printed by setup. Click the username to change it. Initial credentials apply only when the registry is created. Password changes revoke sessions. The default bind address is loopback. Update a clone with git pull --ff-only and repeat the Compose command. Stop with docker compose down. Adding -v removes databases. Keep the same Compose project name and storage paths when upgrading a release.
+
+The root page chooses a layout by device. Use /desktop for full management, /mobile for folders, search and reading, /admin to manage users, roles and identity links. Disabling users closes sessions and stops their processes while retaining data. Language and theme follow the browser unless overridden in the menu. Some diagnostic messages are in Italian.
+
+## HTTPS and reverse proxy
+
+Set PUBLIC_URL to the exact browser origin without a trailing slash or path. The default rejects writes from other origins. For direct TLS put the certificate chain and private key in certs/fullchain.pem and certs/privkey.pem. Restrict key permissions and set the following values in .env before recreating the server. Restart after certificate renewal.
+
+```ini
+BIND_ADDR=0.0.0.0
+WEB_PORT=8443
+PUBLIC_URL=https://mail.example.org:8443
+TLS_ENABLED=true
+CERT_DIR=./certs
+```
+
+With Nginx on the same host, keep loopback port 8080, set TLS_ENABLED=false and use PUBLIC_URL=https://mail.example.org. Forward the entire virtual host including APIs and callbacks. Configure login rate limits, firewall and monitoring.
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    client_max_body_size 10m;
+    proxy_request_buffering off;
+    proxy_buffering off;
+    proxy_read_timeout 610s;
+}
+```
+
+## Optional Keycloak
+
+Create a confidential OpenID Connect client using Standard Flow, RS256 and S256 PKCE. Register https://mail.example.org/auth/callback exactly. Set OIDC_ISSUER to the realm URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET to the client settings. Recreate the server. Keep OIDC_AUTO_CREATE=false to link users manually in /admin. Setting it to true lets each admitted identity create a regular user archive. Restrict client access first. Local logout leaves the SSO session active.
+
+## Import and migration
+
+Upload in 8 MiB blocks, up to 150 GiB by default (UPLOAD_MAX_GB). Select the unchanged file again to resume. Uploaded files remain under storage/<id>/import. On standard Linux Docker the owner UID and GID are 20000 plus the profile ID. Allow space for indexes, exports and temporary files. TGZ mail streams are read sequentially. ZIP and PST extraction may need more space.
+
+Import EML, EMLX, MSG, mbox, Takeout, PST/OST, ZIP, TAR, Thunderbird profiles with extensionless mailboxes and .sbd trees or Maildir cur/new. MSF indexes alone cannot restore mail. Deleted messages are skipped.
+
+Export a consistent SQLite backup from Light. In an empty profile choose the SQLite file in Import. For Linux or macOS sb1 credentials select the original 32-byte credentials.key first over HTTPS. For Windows DPAPI, backups without secrets or a missing key, enter credentials again. Message size is limited to 512 MiB for migration. Committed batches survive interruptions. The importer verifies hashes and restores messages, folders, flags, extracted text and supported settings. Review disabled accounts and filters before enabling them. Job history, INI files and external files stay behind.
+
+## Mail and automation
+
+Check the detected DNS or provider settings before connecting. Use TLS on 993 or STARTTLS on 143. Keep ALLOW_INSECURE_IMAP=false. SCRAM-SHA-256 and EXTERNAL with a PKCS#12 client certificate are available. For Gmail generate an app password at https://myaccount.google.com/apppasswords. Microsoft OAuth is separate from Keycloak. The default client ID and redirect follow the Thunderbird profile. If redirected to https://localhost paste the entire URL in the authorization dialog. For an organizational app register a permitted Entra client with delegated IMAP.AccessAsUser.All and configure MS_CLIENT_ID and MS_REDIRECT_URI. MS_TENANT accepts organizations, consumers, common or a tenant ID. Known Microsoft calendar trees are skipped. Exclude custom trees with a pattern like Agenda/*.
+
+Choose a schedule in Automation. Zero minutes disables polling. Select since last sync (one hour overlap), 1, 7 or 30 days or all mail. Retention uses server receipt time and can include older messages outside that window. Choose manual runs, scheduled runs or both. Zero days disables deletion. Trash needs MOVE, permanent removal needs UIDPLUS. Gmail retention verifies the message again in Trash. Back up first. Permanent deletion can be irreversible.
+
+When new messages arrive and filters have actions, preview matches in Jobs and confirm or finish without applying. The first matching rule wins. Actions run in order and earlier actions cannot be rolled back. Scheduled runs can opt into automatic batch processing including deletions. Pause and cancel take effect at checkpoints. Long pauses may time out an IMAP session. Rates and remaining time are estimates.
+
+Search with invoice & (paid | settled) or PostgreSQL regex. Addresses and domains count distinct messages and support CSV. Maintenance lists errors, empty text and OCR by MIME type. Reindex Office files to include embedded images. Tools include Tika, LibreOffice, Poppler, Ghostscript, Tesseract and readpst.
+
+## Export and recovery
+
+Select mbox, mbox.gz, EML TGZ or folder ZIP with EML or mbox for searches, selections, filters or all mail. Multiple folders can repeat messages. These formats omit indexing and OCR. To migrate a profile choose the portable backup. Without credentials you must re-enter them. To include credentials provide a separate password of at least 12 characters and supply it when importing. Only credentials are encrypted. Protect the entire backup.
+
+For server recovery keep .env including SERVER_SECRET, storage and the complete PostgreSQL volume together. Stop Compose before a cold copy and test restores offline. Check DB_POOL_SIZE and EXTRACT_WORKERS as the user count grows.
+
+## Optional IMAP deposit
+
+Supply PEM certificates even with an HTTPS proxy. Use this command for startup and updates.
+
+```sh
+docker compose -f docker-compose.yml -f compose.deposit.yml up -d --build
+```
+
+Enable deposit in Import and copy the dedicated password immediately. Connect to the certificate hostname using the indicated username, TLS on 1993 or STARTTLS on 1143. Configure DEPOSIT_TLS_PORT, DEPOSIT_STARTTLS_PORT and IMAP_MAX_APPEND_MB (default 100). Ports follow BIND_ADDR. Folders appear empty to avoid downloading archived messages. Copy a sample and check it on the web before moving any mail. Disable deposit to revoke the password.
+
+## Release process
+
+Run python3 tools/release.py patch (or minor or major). Update CHANGELOG.md, run python3 tools/manuals.py and test the image. Stage the sources. Run python3 tools/release.py without arguments to package the staged Compose sources and checksum in dist/vX.Y.Z. Stage the new directory, commit, tag vX.Y.Z and attach both files to the Gitea release. Previous versions remain in dist.

@@ -17,6 +17,14 @@ def batch():
         rows=cur.execute("""SELECT id,from_addr,to_addrs,cc_addrs,bcc_addrs FROM emails
             WHERE NOT addresses_indexed AND purged_at IS NULL ORDER BY id LIMIT 250 FOR UPDATE SKIP LOCKED""").fetchall()
         if not rows:
+            cur.execute("DELETE FROM address_dirty")
+            if cur.rowcount:
+                cur.execute("DELETE FROM address_counts")
+                cur.execute("""INSERT INTO address_counts(role,domains,value,domain,n)
+                    SELECT coalesce(a.role,'all'),GROUPING(a.address)=1,coalesce(a.address,a.domain),a.domain,
+                      count(DISTINCT email_id)
+                    FROM address_book a JOIN emails e ON e.id=a.email_id WHERE e.purged_at IS NULL
+                    GROUP BY GROUPING SETS ((a.role,a.address,a.domain),(a.address,a.domain),(a.role,a.domain),(a.domain))""")
             return False
         entries=set()
         for row in rows:
@@ -27,6 +35,7 @@ def batch():
                     if local and sep and domain and len(address)<=320 and not any(x.isspace() for x in address):
                         entries.add((row["id"],role,address,domain))
         if entries:
+            cur.execute("INSERT INTO address_dirty VALUES (txid_current()) ON CONFLICT DO NOTHING")
             cur.executemany("INSERT INTO address_book VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING",entries)
         cur.execute("UPDATE emails SET addresses_indexed=true WHERE id=ANY(%s)",([r["id"] for r in rows],))
     return True
@@ -47,21 +56,16 @@ def addresses(role:str="all",domains:bool=False,domain:str="",q:str="",sort:str=
               page:int=1,download:bool=False):
     if role not in ("all","sender","recipient") or sort not in ("n","value"):
         raise HTTPException(400)
-    col="a.domain" if domains else "a.address"
-    filters=["e.purged_at IS NULL"]
-    args=[]
-    if role!="all":
-        filters.append("a.role=%s")
-        args.append(role)
+    filters=["role=%s","domains=%s"]
+    args=[role,domains]
     if domain:
-        filters.append("a.domain=%s")
+        filters.append("domain=%s")
         args.append(domain.lower())
     if q:
-        filters.append(f"strpos({col},lower(%s))>0")
+        filters.append("strpos(value,lower(%s))>0")
         args.append(q)
-    sql=f"""SELECT {col} AS value,count(DISTINCT email_id) AS n
-        FROM address_book a JOIN emails e ON e.id=a.email_id WHERE {" AND ".join(filters)}
-        GROUP BY 1 ORDER BY {sort} {"DESC" if desc else "ASC"},1"""
+    sql=f"""SELECT value,n FROM address_counts WHERE {" AND ".join(filters)}
+        ORDER BY {sort} {"DESC" if desc else "ASC"},value"""
     if download:
         def output():
             buf=io.StringIO()

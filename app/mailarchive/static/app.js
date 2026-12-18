@@ -4,7 +4,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtBytes = (n) => { if (n == null) return ""; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; };
 // istanti del server (ISO con fuso) mostrati nell'ora locale del browser
-const STATUS_IT = { queued: "In coda", running: "In corso", done: "Completato", error: "Errore", cancelled: "Annullato" };
+const STATUS_IT = { waiting:"In attesa di conferma",filter_pending:"In attesa di indicizzazione",paused:"In pausa", queued: "In coda", running: "In corso", done: "Completato", error: "Errore", cancelled: "Annullato" };
 const statusLabel = (st) => STATUS_IT[st] || st;
 const fmtTs = (s) => { if (!s) return ""; const d = new Date(s); if (isNaN(d)) return s.replace("T", " ").slice(0, 16); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
@@ -775,7 +775,7 @@ async function loadBrowse() {
 $("#import-here").addEventListener("click", () => startImport(browse.path));
 async function startImport(path) {
   try {
-    const { job_id } = await api("/api/import/path", { method: "POST", body: { root: browse.root, path, vfolder: $("#import-vfolder").value || null } });
+    const { job_id } = await api("/api/import/path", { method: "POST", body: { backup_password:$("#restore-password").value, root: browse.root, path, vfolder: $("#import-vfolder").value || null } });
     toast(`Importazione avviata (attività #${job_id})`);
     refreshBadge();
   } catch (e) { toast(e.message); }
@@ -927,7 +927,7 @@ function fillAccForm(a) {
   $("#acc-form-title").textContent = a ? `Modifica account ${a.name}` : "Nuovo account";
   if (!a) { f.id.value = ""; return; }
   for (const k of ["id", "name", "provider", "host", "port", "username", "auth_type", "folders_exclude"]) f[k].value = a[k] ?? "";
-  f.use_ssl.checked = a.use_ssl; f.tls_verify.checked = a.tls_verify; f.enabled.checked = a.enabled;
+  f.security.value = a.security; authHint(); f.tls_verify.checked = a.tls_verify; f.enabled.checked = a.enabled;
 }
 $("#acc-new").addEventListener("click", () => fillAccForm(null));
 $("#acc-form").provider.addEventListener("change", (e) => { $("#acc-form").auth_type.value = e.target.value === "office365" ? "oauth2_ms" : "password"; });
@@ -935,9 +935,16 @@ $("#acc-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
   const body = { name: f.name.value, provider: f.provider.value, host: f.host.value || null, port: f.port.value ? +f.port.value : null,
-    use_ssl: f.use_ssl.checked, tls_verify: f.tls_verify.checked, username: f.username.value, auth_type: f.auth_type.value, password: f.password.value || null,
+    security:f.security.value, tls_verify: f.tls_verify.checked, username: f.username.value, auth_type: f.auth_type.value, password: f.password.value || null,
     folders_exclude: f.folders_exclude.value, enabled: f.enabled.checked };
   try {
+    if(body.security==="none"&&!confirm("Senza TLS il contenuto e la password normale viaggiano in chiaro. Continuare?"))return;
+    if(body.auth_type==="external"&&f.p12.files.length){
+      const file=f.p12.files[0];if(file.size>1048576)throw Error("Certificato oltre 1 MiB");
+      const bytes=new Uint8Array(await file.arrayBuffer());let binary="";
+      for(const byte of bytes)binary+=String.fromCharCode(byte);
+      body.p12=btoa(binary);
+    }
     if (f.id.value) await api(`/api/accounts/${f.id.value}`, { method: "PUT", body });
     else await api("/api/accounts", { method: "POST", body });
     toast("Account salvato"); fillAccForm(null); loadAccounts();
@@ -952,19 +959,19 @@ $("#range-form").addEventListener("submit", (e) => {
 });
 
 // ---------------------------------------------------------------- attività
-const JOB_NAMES = { filter_run: "Azioni del filtro", move_folder: "Spostamento cartella", assign_folder: "Assegnazione cartella", export_selection: "Esportazione selezione", archive_delete: "Eliminazione dall'archivio", vacuum: "Compattazione database", import_path: "Importazione", imap_sync: "Sincronizzazione IMAP", imap_delete: "Cancellazione dal server", export: "Esportazione", import_archive: "Import esportazione", reindex: "Reindicizzazione" };
+const JOB_NAMES = { light:"Importazione Light", filter_run: "Azioni del filtro", move_folder: "Spostamento cartella", assign_folder: "Assegnazione cartella", export_selection: "Esportazione selezione", archive_delete: "Eliminazione dall'archivio", vacuum: "Compattazione database", import_path: "Importazione", imap_sync: "Sincronizzazione IMAP", imap_delete: "Cancellazione dal server", export: "Esportazione", import_archive: "Import esportazione", reindex: "Reindicizzazione" };
 function jobDetail(j) {
   const d = jobDetail0(j) || "";
   return j.params && j.params.filter ? `filtro «${j.params.filter}»${d ? " · " + d : ""}` : d;
 }
 function jobDetail0(j) {
   const p = j.params || {};
-  if (j.type === "filter_run") return (p.apply_now ? "applica adesso" : `${(p.email_ids || []).length} email nuove`) + ` · ${(p.actions || []).length} azioni`;
+  if (j.type === "filter_run") return (p.apply_now ? "applica adesso" : `${p.count??(p.email_ids || []).length} email nuove`) + ` · ${(p.actions || []).length} azioni`;
   if (j.type === "import_path") return p.display || p.path;
   if (j.type === "imap_sync" && (p.date_from || p.date_to)) return `${p.date_from ? fmtTs(p.date_from) : "…"} → ${p.date_to ? fmtTs(p.date_to) : "…"}`;
   if (j.type === "move_folder") return `${p.src} → ${p.dst}`;
   if (j.type === "assign_folder") return `${p.folder}${p.exclusive ? " (solo questa)" : ""}` + (p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca");
-  if (j.type === "export_selection") return (p.format === "mbox" ? "mbox" : "EML in .tar.gz") + (p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca");
+  if (j.type === "export_selection") return (p.format) + (p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca");
   if (j.type === "archive_delete") return (p.mode === "purge" ? "solo dati → cestino locale" : "completa") + (p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca");
   if (j.type === "imap_delete") return (p.dry_run ? "simulazione · " : "") + (p.mode === "permanent" ? "definitiva" : "cestino") + (p.date_from || p.date_to ? ` · ${p.date_from || "…"} → ${p.date_to || "…"}` : p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca") + (p.delete_local ? " · anche dall'archivio locale" : "");
   if (j.type === "import_archive") return p.path;
@@ -990,8 +997,8 @@ async function loadJobs() {
     return `<tr><td>${j.id}</td><td>${esc(JOB_NAMES[j.type] || j.type)}</td><td>${esc(jobDetail(j))}</td>
       <td class="status-${esc(j.status)}">${statusLabel(j.status)}</td>
       <td><span class="progress"><div style="width:${pct}%"></div></span> ${pct}%</td>
-      <td>${esc(j.message || "")}</td>
-      <td><button data-log="${j.id}">Log</button>${["queued", "running"].includes(j.status) ? ` <button data-cancel="${j.id}">Annulla</button>` : ""}</td></tr>`;
+      <td>${esc(j.message || "")}${jobControls(j)}</td>
+      <td><button data-log="${j.id}">Log</button>${["queued", "running","paused"].includes(j.status) ? ` <button data-cancel="${j.id}">Annulla</button>` : ""}</td></tr>`;
   }).join("");
   $$("#jobs-table [data-log]").forEach((b) => b.addEventListener("click", async () => { const j = await api(`/api/jobs/${b.dataset.log}`); const el = $("#job-log"); el.textContent = j.log || "(vuoto)"; el.classList.remove("hidden"); }));
   $$("#jobs-table [data-cancel]").forEach((b) => b.addEventListener("click", async () => { await api(`/api/jobs/${b.dataset.cancel}/cancel`, { method: "POST" }); loadJobs(); }));
@@ -999,7 +1006,7 @@ async function loadJobs() {
 async function refreshBadge() {
   try {
     const jobs = await api("/api/jobs?limit=30");
-    const n = jobs.filter((j) => ["queued", "running"].includes(j.status)).length;
+    const n = jobs.filter((j) => ["queued", "running","paused","waiting","filter_pending"].includes(j.status)).length;
     const b = $("#jobs-badge"); b.textContent = n; b.classList.toggle("hidden", !n);
   } catch (_) { /* ignore */ }
 }
@@ -1018,7 +1025,7 @@ async function loadExport() {
   }));
   $$("#exports [data-impx]").forEach((b) => b.addEventListener("click", async () => {
     if (!confirm("Importare questo file? Le email già presenti verranno saltate.")) return;
-    const r = await api("/api/exports/import", { method: "POST", body: { name: b.dataset.impx } }); toast(`Import avviato (#${r.job_id})`);
+    const r = await api("/api/exports/import", { method: "POST", body: { name: b.dataset.impx,backup_password:$("#restore-file-password").value } }); toast(`Import avviato (#${r.job_id})`);
   }));
   const s = await api("/api/stats");
   $("#index-stats").innerHTML = `Email: <b>${s.emails.toLocaleString("it-IT")}</b> (${fmtBytes(s.raw_bytes)} originali) ·
@@ -1059,30 +1066,32 @@ async function loadIndexProgress() {
     : "";
   $$("[data-idx]").forEach(b=>b.onclick=()=>loadIndexErrors(b.dataset.idx));
 }
-async function retryGroup(group,mime=""){
+async function retryGroup(group,mime="",office=false){
   if(!confirm("Rimettere in coda tutte le parti del gruppo "+(mime||"selezionato")+"? Il lavoro comprende tutte le pagine."))return;
-  await api("/api/index/retry/"+group+"?"+new URLSearchParams({mime}),{method:"POST"});
+  await api("/api/index/retry/"+group+"?"+new URLSearchParams({mime,office}),{method:"POST"});
   $("#idx-errors").classList.add("hidden");toast("Reindicizzazione in coda");
 }
 $$("[data-retry]").forEach(b=>b.onclick=()=>retryGroup(b.dataset.retry));
 let listSequence=0;
-async function loadIndexErrors(group="errors",mime="",page=1) {
+async function loadIndexErrors(group="errors",mime="",page=1,office=false) {
   const request=++listSequence;
-  const data=await api("/api/index/list/"+group+"?"+new URLSearchParams({mime,page}));
+  const data=await api("/api/index/list/"+group+"?"+new URLSearchParams({mime,page,office}));
   if(request!==listSequence)return;
   const rows=data.items.map(r=>({...r,category:r.extract_method||"—"}));
   $("#idx-errors h3").textContent=({ocr:"Con OCR",errors:"In errore",empty:"Senza testo"})[group]+" · "+nf(data.total);
-  $("#idx-err-summary").innerHTML=`<select id="mime-choice"><option value="">Tutti i tipi MIME</option>
+  $("#idx-err-summary").innerHTML=`<label><input id="office-only" type="checkbox"> Solo Office e OpenDocument</label><select id="mime-choice"><option value="">Tutti i tipi MIME</option>
     ${data.types.map(t=>`<option value="${esc(t.mime)}">${esc(t.mime)} (${nf(t.n)})</option>`).join("")}</select>
     <button id="mime-retry">Riprova solo questo tipo MIME</button>
     <button id="mime-prev">←</button> ${data.page} / ${data.pages} <button id="mime-next">→</button>`;
+  $("#office-only").checked=office;
+  $("#office-only").onchange=e=>loadIndexErrors(group,"",1,e.target.checked);
   $("#mime-choice").value=mime;
-  $("#mime-choice").onchange=e=>loadIndexErrors(group,e.target.value);
+  $("#mime-choice").onchange=e=>loadIndexErrors(group,e.target.value,1,office);
   $("#mime-retry").disabled=!mime||!data.total;
-  $("#mime-retry").onclick=()=>retryGroup(group,mime);
+  $("#mime-retry").onclick=()=>retryGroup(group,mime,office);
   $("#mime-prev").disabled=data.page<=1; $("#mime-next").disabled=data.page>=data.pages;
-  $("#mime-prev").onclick=()=>loadIndexErrors(group,mime,data.page-1);
-  $("#mime-next").onclick=()=>loadIndexErrors(group,mime,data.page+1);
+  $("#mime-prev").onclick=()=>loadIndexErrors(group,mime,data.page-1,office);
+  $("#mime-next").onclick=()=>loadIndexErrors(group,mime,data.page+1,office);
   $("#idx-err-table tbody").innerHTML = rows.map((r) => `
     <tr><td><a href="#" data-open="${r.email_id}">${esc(r.subject) || "(senza oggetto)"}</a><br><small class="hint">${esc(r.from_addr)} · ${esc(fmtTs(r.date))}</small></td>
       <td>${esc(r.filename) || "—"}</td><td>${esc(r.content_type)}</td><td>${fmtBytes(r.size || 0)}</td>
@@ -1095,7 +1104,19 @@ $("#vacuum").addEventListener("click", async () => {
   if (!confirm("Compattare il database? Durante l'operazione archivio e importazioni restano bloccati.")) return;
   const r = await api("/api/vacuum", { method: "POST" }); toast(`Compattazione avviata (#${r.job_id})`); refreshBadge();
 });
-$("#do-export").addEventListener("click", async () => { const r = await api("/api/export", { method: "POST" }); toast(`Esportazione avviata (#${r.job_id})`); refreshBadge(); });
+$("#full-format").onchange=()=>{$("#vault").hidden=$("#full-format").value!=="backup"};
+$("#secrets").onchange=()=>{
+  $("#backup-password").hidden=!$("#secrets").checked;
+  $("#vault-warning").textContent=$("#secrets").checked?"Conserva la password separatamente. La cifratura protegge solo le credenziali.":"Dovrai reinserire le password e ripetere OAuth.";
+};
+$("#do-export").onclick=async()=>{
+  try{
+    const format=$("#full-format").value,include_credentials=format==="backup" && $("#secrets").checked;
+    const r=await api("/api/export",{method:"POST",body:{format,include_credentials,password:include_credentials?$("#backup-password").value:""}});
+    $("#backup-password").value="";
+    toast("Esportazione avviata #"+r.job_id);refreshBadge();
+  }catch(err){toast(err.message)}
+};
 $("#reindex-errors").addEventListener("click", async () => { await api("/api/reindex?only_errors=true", { method: "POST" }); toast("Parti in errore rimesse in coda"); $("#idx-errors").classList.add("hidden"); setTimeout(loadIndexProgress, 1500); });
 $("#reindex-all").addEventListener("click", async () => { if (confirm("Reindicizzare tutti gli allegati (OCR incluso)? Può richiedere molto tempo.")) { await api("/api/reindex", { method: "POST" }); toast("Reindicizzazione avviata"); } });
 
@@ -1114,3 +1135,65 @@ setInterval(() => {
 }, 4000);
 $("#stats").addEventListener("click", () => showTab("export"));
 refreshStats(); refreshBadge(); loadFolders(); doSearch();
+
+function jobControls(j){
+  if(j.status==="waiting")return `<div><button data-batch="preview" data-id="${j.id}">Applica filtri</button> <button data-batch="skip" data-id="${j.id}">Concludi senza filtri</button></div>`;
+  if(!["running","paused"].includes(j.status)||!["light","import_path","import_archive","imap_sync"].includes(j.type))return "";
+  const m=j.metrics||{};
+  return `<div><button data-id="${j.id}" data-batch="${j.pause_requested?"resume":"pause"}">${j.pause_requested?"Riprendi":"Pausa"}</button> ${m.mbps||0} MB/s · ${m.eps||0} email/s · ${m.eta==null?"…":fmtEta(m.eta/60)}</div>`;
+}
+$("#jobs-table").addEventListener("click",async e=>{
+  const b=e.target.closest("[data-batch]");if(!b)return;
+  const mode=b.dataset.batch,base="/api/jobs/"+b.dataset.id;
+  const request=(suffix,body={})=>api(base+suffix,{method:"POST",body});
+  try{
+    b.disabled=true;
+    if(mode==="skip"){
+      if(confirm("Concludere senza applicare alcun filtro?"))await request("/filters/skip");
+    }else if(mode==="preview"){
+      const preview=await request("/filters/preview"),dlg=document.createElement("dialog");
+      const labels={assign:"Assegna cartella",adel:"Elimina dall’archivio",del:"Elimina dal server",export:"Esporta"};
+      dlg.innerHTML='<h2>Anteprima filtri</h2><p>Ogni email è contata solo nel primo filtro corrispondente.</p>';
+      for(const row of preview.items){
+        const line=document.createElement("p");
+        line.textContent=row.name+" · "+row.count+" email — "+(row.actions.map(a=>labels[a.type]+" "+JSON.stringify(a.params)).join(" → ")||"Nessuna azione");
+        dlg.append(line);
+      }
+      const danger=preview.items.some(x=>x.count&&x.actions.some(a=>["adel","del"].includes(a.type)));
+      dlg.insertAdjacentHTML("beforeend",(danger?"<p><b>Attenzione! Sono previste cancellazioni anche irreversibili.</b></p>":"")+'<button class="primary">Conferma azioni</button> <button>Annulla</button>');
+      const [ok,no]=dlg.querySelectorAll("button");no.onclick=()=>dlg.close();
+      dlg.onclose=()=>dlg.remove();
+      ok.onclick=async()=>{ok.disabled=true;try{await request("/filters/apply",{token:preview.token});loadJobs()}catch(err){toast(err.message)}finally{dlg.close()}};
+      document.body.append(dlg);dlg.showModal();
+    }else await request("/pause",{pause:mode==="pause"});
+    loadJobs();
+  }catch(err){toast(err.message,8000)}finally{b.disabled=false}
+});
+function authHint(){
+  const f=$("#acc-form"),auth=f.auth_type.value;
+  $("#cert-field").hidden=auth!=="external";
+  $("#auth-info").innerHTML=auth==="external"?"Indica la password del certificato.":auth==="oauth2_ms"?
+    "Non serve una password. Dopo il salvataggio autorizza Microsoft e, se il browser si ferma su localhost, incolla l’URL completo con il codice.":
+    f.provider.value==="gmail"&&auth==="password"?'<a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">Genera una password per le app Gmail</a>':"";
+}
+$("#acc-form").onchange=authHint;
+$("#acc-form").onreset=()=>setTimeout(authHint);
+authHint();
+$("#discover").onclick=async()=>{
+  const f=$("#acc-form"),box=$("#detected");
+  box.textContent="Ricerca…";
+  try{
+    const domain=f.username.value.split("@")[1];
+    const results=await api("/api/accounts/discover",{method:"POST",body:{domain}});
+    box.replaceChildren();
+    for(const r of results){
+      const b=document.createElement("button");b.type="button";b.textContent=r.host+" · "+r.port+" · "+r.security+" ("+r.source+")";
+      b.onclick=()=>{
+        f.host.value=r.host;f.port.value=r.port;f.security.value=r.security;
+        f.provider.value=r.host==="outlook.office365.com"?"office365":r.host==="imap.gmail.com"?"gmail":"generic";
+        f.provider.dispatchEvent(new Event("change",{bubbles:true}));
+      };
+      box.append(b);
+    }
+  }catch(e){box.textContent=e.message}
+};

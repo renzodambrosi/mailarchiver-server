@@ -141,8 +141,9 @@ def search(params: dict, with_count: bool = True) -> dict:
     return {"total": total, "page": page, "size": size, "items": rows}
 
 
-def resolve_ids(params: dict, limit: int = 2_000_000) -> list[int]:
+def resolve_ids(params: dict) -> list[int]:
     where, args = build_where(params)
     with db.conn() as c:
-        rows = c.execute(f"SELECT e.id FROM emails e WHERE {where} LIMIT {int(limit)}", args).fetchall()
-    return [r["id"] for r in rows]
+        with c.cursor(name="target_ids") as cur:
+            cur.execute(f"SELECT e.id FROM emails e WHERE {where}",args)
+            return [r["id"] for r in cur]
