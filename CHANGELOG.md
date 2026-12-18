@@ -1,5 +1,14 @@
 # Mail Archiver Server
 
+## 1.3.0
+
+- Barra mobile compatta con pulsanti per tema, lingua, desktop e uscita.
+- Sincronizzazione IMAP dopo l’intervallo configurato, verifica delle credenziali disponibili e rimozione dei controlli automatici senza novità.
+- Rilevamento dei metodi di autenticazione, indicazioni di accesso e controlli aggiuntivi sulla pulizia remota. Conteggi separati per spostamenti, eliminazioni e messaggi saltati.
+- Filtri automatici facoltativi per il deposito IMAP, disattivati per impostazione predefinita. Compatibilità con i filtri storici di Light e percorso del file corrente durante le importazioni TAR e TGZ.
+- SQLite per Light con deduplicazione degli allegati e credenziali cifrate facoltative per Linux e macOS. Conserva credentials.key separatamente. Su Windows autorizza di nuovo gli account.
+- Compact mobile controls, IMAP scheduling and authentication improvements, safer cleanup, optional automatic deposit filters, legacy filter support, TAR progress and deduplicated SQLite exports with optional encrypted credentials for Light on Linux and macOS.
+
 ## 1.2.0
 
 - Esportazione SQLite per Light senza segreti, ricerca RE2, lettura diretta di EMLX, MSG e mbox.gz nei TAR e riepilogo delle azioni. Conversione locale facoltativa delle credenziali Windows.
