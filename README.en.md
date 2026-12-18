@@ -112,6 +112,14 @@ Import EML, EMLX, MSG, mbox, Takeout, PST/OST, ZIP, TAR, Thunderbird profiles wi
 
 Export a consistent SQLite backup from Light. In an empty profile choose the SQLite file in Import. For Linux or macOS sb1 credentials select the original 32-byte credentials.key first over HTTPS. For Windows DPAPI, backups without secrets or a missing key, enter credentials again. Message size is limited to 512 MiB for migration. Committed batches survive interruptions. The importer verifies hashes and restores messages, folders, flags, extracted text and supported settings. Review disabled accounts and filters before enabling them. Job history, INI files and external files stay behind.
 
+## Synchronization and migration in 1.1.0
+
+Discovery checks known providers, domain HTTPS Autoconfig, Thunderbird ISPDB and DNS SRV/MX. It can verify IMAPS on 993 and STARTTLS on 143 for public hosts. An explicit hostname limits the check to that host. Lookups use the domain without sending email addresses or passwords. Configure private hosts manually and use Test.
+
+One sync at a time is allowed per account. Incremental sync starts one hour before the previous successful run began. The original job runs the entire batch of filters. Automatic runs freeze the rules before waiting for indexing. Manual runs use a confirmed preview. Failures stop the batch without rolling back earlier actions.
+
+Light migration and portable backups preserve schedules, retention settings, automatic filter preferences and folder UID state. Imported profiles and rules remain disabled. Review permanent deletion settings and provide any external Light client certificates before enabling accounts.
+
 ## Mail and automation
 
 Check the detected DNS or provider settings before connecting. Use TLS on 993 or STARTTLS on 143. Keep ALLOW_INSECURE_IMAP=false. SCRAM-SHA-256 and EXTERNAL with a PKCS#12 client certificate are available. For Gmail generate an app password at https://myaccount.google.com/apppasswords. Microsoft OAuth is separate from Keycloak. The default client ID and redirect follow the Thunderbird profile. If redirected to https://localhost paste the entire URL in the authorization dialog. For an organizational app register a permitted Entra client with delegated IMAP.AccessAsUser.All and configure MS_CLIENT_ID and MS_REDIRECT_URI. MS_TENANT accepts organizations, consumers, common or a tenant ID. Known Microsoft calendar trees are skipped. Exclude custom trees with a pattern like Agenda/*.

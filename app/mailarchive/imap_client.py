@@ -290,10 +290,12 @@ def sync_job(ctx: JobCtx):
         raise ValueError("Scegli un metodo di autenticazione supportato prima di collegarti")
     if ctx.params.get("scheduled") and not (acc["enabled"] and acc["sync_minutes"]):
         return {}, "Pianificazione disattivata"
+    sync_start=datetime.now(timezone.utc)
+    cursor=acc.get("sync_cursor") or acc["last_sync_at"]
     dt_from = _parse_local_dt(ctx.params.get("date_from"), settings.tz)
     dt_to = _parse_local_dt(ctx.params.get("date_to"), settings.tz)
-    if ctx.params.get("scheduled") and acc["sync_days"]==0 and not dt_from and acc["last_sync_at"]:
-        dt_from=acc["last_sync_at"]-timedelta(hours=1)
+    if ctx.params.get("scheduled") and acc["sync_days"]==0 and not dt_from and cursor:
+        dt_from=cursor-timedelta(hours=1)
     if dt_to:
         dt_to = dt_to + timedelta(seconds=59)  # "fino a 18:30" include tutto il minuto 18:30
     if dt_from and dt_to and dt_from > dt_to:
@@ -406,11 +408,11 @@ def sync_job(ctx: JobCtx):
                 ctx.messages=processed
                 ctx.update(progress=processed, message=f"nuove {new}, già presenti {dup}, errori {err}")
         scope="automatic" if ctx.params.get("scheduled") else "manual"
-        if not err and acc["retention_days"] and acc["retention_scope"] in ("all",scope):
+        if not err and acc["enabled"] and acc["retention_days"] and acc["retention_scope"] in ("all",scope):
             cleaned = retain(ctx, r, acc, targets, r.trash_folder(folders))
         with db.conn() as c:
             if not err and not dt_to and (not ranged or ctx.params.get("scheduled")):
-                c.execute("UPDATE accounts SET last_sync_at=now(), last_error=NULL WHERE id=%s",(acc["id"],))
+                c.execute("UPDATE accounts SET sync_cursor=%s,last_sync_at=now(),last_error=NULL WHERE id=%s",(sync_start,acc["id"]))
             c.commit()
     except Exception as e:
         with db.conn() as c:

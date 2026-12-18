@@ -62,13 +62,13 @@ def job_loop():
                 time.sleep(2)
                 continue
             ctx = jobs.JobCtx(job)
-            fn = handlers.get(job["type"])
+            fn = batches.run if job["batch"] else handlers.get(job["type"])
             if not fn:
                 raise ValueError(f"tipo di lavoro sconosciuto: {job['type']}")
             log.info("Starting job %s %s", job["id"], job["type"])
             result, message = fn(ctx)
             ctx.flush(force=True)
-            if batches.stage(ctx,result,message):
+            if not job["batch"] and batches.stage(ctx,result,message):
                 continue
             jobs.finish(job["id"], "done", message, result)
         except jobs.Cancelled:
@@ -136,7 +136,8 @@ def scheduler_loop():
                     params={"account_id":a["id"],"scheduled":True,"auto_filters":a["auto_filters"]}
                     if a["sync_days"]>0:
                         params["date_from"]=(datetime.now(timezone.utc)-timedelta(days=a["sync_days"])).isoformat()
-                    jobs.enqueue("imap_sync",params)
+                    if not jobs.enqueue_sync(c,params):
+                        continue
                     c.execute("UPDATE accounts SET last_check_at=now() WHERE id=%s",(a["id"],))
                 c.commit()
         except Exception:

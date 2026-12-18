@@ -24,10 +24,12 @@ def enqueue(type_: str, params: dict | None = None) -> int:
 def claim():
     with db.conn() as c:
         row = c.execute(
-            """UPDATE jobs SET status='running', started_at=now()
+            """UPDATE jobs SET status='running', started_at=coalesce(started_at,now())
                WHERE id = (SELECT id FROM jobs WHERE status='queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
                RETURNING *"""
         ).fetchone()
+        if row:
+            row["batch"]=bool(c.execute("SELECT 1 FROM batch_work WHERE job_id=%s AND planned IS NOT NULL",(row["id"],)).fetchone())
         c.commit()
         return row
 
@@ -102,4 +104,20 @@ def finish(job_id: int, status: str, message: str = "", result=None, log_tail: s
                  log = right(log || %s, 200000) WHERE id=%s""",
             (status, message[:2000], Jsonb(result) if result is not None else None, log_tail, job_id),
         )
+        c.execute("DELETE FROM batch_work WHERE job_id=%s",(job_id,))
         c.commit()
+
+
+def enqueue_sync(c, params):
+    """Serialize checks and insertion on the same account, even across processes."""
+    aid=params["account_id"]
+    account=c.execute("SELECT id FROM accounts WHERE id=%s FOR UPDATE",(aid,)).fetchone()
+    if not account:
+        raise KeyError(f"account {aid} inesistente")
+    existing=c.execute("""SELECT id FROM jobs WHERE type='imap_sync'
+        AND status IN ('queued','running','paused','filter_pending')
+        AND params->>'account_id'=%s LIMIT 1""",(str(aid),)).fetchone()
+    if existing:
+        return None
+    return c.execute("INSERT INTO jobs(type,params) VALUES('imap_sync',%s) RETURNING id",
+                     (Jsonb(params),)).fetchone()["id"]

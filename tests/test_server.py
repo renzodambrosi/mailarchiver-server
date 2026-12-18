@@ -128,3 +128,25 @@ def test_templates_prefix(monkeypatch,prefix):
                 assert "__APP__" not in script and prefix+"/" in script
     finally:
         loc.render.cache_clear()
+
+
+def test_autoconfig_xml(monkeypatch):
+    from mailarchive import discovery, connections
+    from lxml import etree
+    urls=[]
+    def config(host,path):
+        urls.append((host,path))
+        if host=="autoconfig.thunderbird.net":
+            return etree.fromstring(b"""<clientConfig><emailProvider><incomingServer type="imap">
+                <hostname>imap.%EMAILDOMAIN%</hostname><port>143</port><socketType>STARTTLS</socketType>
+                <username>%EMAILLOCALPART%</username></incomingServer></emailProvider></clientConfig>""")
+    monkeypatch.setattr(discovery,"read_config",config)
+    choice=connections.discover({"domain":"example.test"})[0]
+    assert len(urls)==3 and choice["host"]=="imap.example.test"
+    assert choice["security"]=="starttls" and choice["localpart"]
+
+
+def test_private_discovery_blocked():
+    from mailarchive.discovery import connect
+    with pytest.raises((ValueError,OSError)):
+        connect("127.0.0.1",993)

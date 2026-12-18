@@ -52,8 +52,13 @@ def export_job(ctx: JobCtx):
     with db.conn() as c:
         total = c.execute("SELECT count(*) AS n FROM emails").fetchone()["n"]
         accounts = c.execute(
-            "SELECT id, name, provider, host, port, use_ssl, tls_verify, username, auth_type, folders_exclude FROM accounts"
+            "SELECT id, name, provider, host, port, use_ssl, tls_verify, username, auth_type, folders_exclude,"
+            "sync_minutes,sync_days,auto_filters,retention_mode,retention_days,retention_scope,"
+            "plain_imap,sync_cursor,last_sync_at,last_check_at FROM accounts"
         ).fetchall()
+        for account in accounts:
+            account["folder_state"]=c.execute("SELECT name,uidvalidity,last_uid FROM account_folders WHERE account_id=%s",
+                                              (account["id"],)).fetchall()
         keys={}
         if ctx.params.get("ticket"):
             for item in c.execute("SELECT id,secret_enc,oauth_enc FROM accounts"):

@@ -1,5 +1,12 @@
 # Mail Archiver Server
 
+## 1.1.0
+
+- Rilevamento Autoconfig e Thunderbird ISPDB, controllo IMAP e sincronizzazione esclusiva per account.
+- Cursore incrementale riferito all’avvio, filtri nella stessa attività e regole automatiche fissate prima dell’indicizzazione.
+- Ripristino della pianificazione, pulizia e stato UID da Light e backup portabili.
+- Provider discovery, serialized syncs, single-job filter batches and portable automation settings.
+
 ## 1.0.2
 
 - Supporto ai sottopercorsi Nginx tramite PUBLIC_URL, inclusi cookie, reindirizzamenti, callback e immagini incorporate.

@@ -129,6 +129,10 @@ def job(row):
             row["log"] = "\n".join(lines)
         result = row.get("result")
         if isinstance(result, dict):
+            for group in result.get("filters", []):
+                group["message"]=tr(group.get("message"))
+                for item in group["result"].get("steps", []):
+                    item["message"]=tr(item.get("message"))
             for step in result.get("steps", []):
                 step["message"] = tr(step.get("message"))
     return row

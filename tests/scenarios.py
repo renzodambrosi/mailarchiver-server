@@ -41,7 +41,7 @@ try:
     s=fresh()
     assert api("accounts/discover",dict(domain="gmail.com"))[0]["host"]=="imap.gmail.com"
     aid=api("accounts",dict(name="Fake",username="test",password="demo",host="imap.example.test",enabled=False))["id"]
-    api(f"accounts/{aid}/automation",dict(sync_minutes=0,sync_days=-1,retention_days=0,retention_mode="trash"))
+    api(f"accounts/{aid}/automation",dict(sync_minutes=45,sync_days=7,retention_days=120,retention_mode="trash",retention_scope="all",auto_filters=True))
     for name in ("first","second"):
         fid=api("filters",dict(name=name,criteria=dict(adv=[dict(field="subject",value="Test")])))["id"]
         api(f"filters/{fid}/actions",dict(type="export",params=dict(format="mbox.gz")))
@@ -65,7 +65,8 @@ try:
     assert s.post(base+"/api/"+url+"apply",json=dict(token="stale")).status_code==409
     api(url+"apply",dict(token=preview["token"]))
     assert s.post(base+"/api/"+url+"apply",json=dict(token=preview["token"])).status_code==409
-    done(next(row["id"] for row in api("jobs") if row["type"]=="filter_run"))
+    assert done(j)["result"]["filters"][0]["name"]=="first"
+    assert not any(row["type"]=="filter_run" for row in api("jobs"))
     file=api("exports")[0]["name"]
     assert gzip.decompress(s.get(base+"/api/exports/"+file).content).count(b"Subject: Test")==3
     print("batch, preview, dedup and maildir OK",flush=True)
@@ -83,7 +84,10 @@ try:
                 assert "vault.bin" in t.getnames()
             s=fresh()
             done(upload("restore.tar.gz",blob,secret))
-            assert api("accounts")[0]["has_password"]
+            restored=api("accounts")[0]
+            assert restored["has_password"] and not restored["enabled"]
+            assert restored["sync_minutes"]==45 and restored["sync_days"]==7 and restored["retention_days"]==120
+            assert restored["auto_filters"] and restored["retention_scope"]=="all"
             assert api("search",{})["total"]==3
         print(fmt,"OK",flush=True)
     s=fresh()

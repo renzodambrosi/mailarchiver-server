@@ -1184,11 +1184,13 @@ $("#discover").onclick=async()=>{
   box.textContent="Ricerca…";
   try{
     const domain=f.username.value.split("@")[1];
-    const results=await api("__APP__/api/accounts/discover",{method:"POST",body:{domain}});
+    const results=await api("__APP__/api/accounts/discover",{method:"POST",body:{domain,host:f.host.value.trim()}});
     box.replaceChildren();
+    if(!results.length)box.textContent=document.documentElement.lang==="en"?"No verified IMAP settings":"Nessuna configurazione IMAP verificata";
     for(const r of results){
       const b=document.createElement("button");b.type="button";b.textContent=r.host+" · "+r.port+" · "+r.security+" ("+r.source+")";
       b.onclick=()=>{
+        if(r.localpart)f.username.value=f.username.value.split("@")[0];
         f.host.value=r.host;f.port.value=r.port;f.security.value=r.security;
         f.provider.value=r.host==="outlook.office365.com"?"office365":r.host==="imap.gmail.com"?"gmail":"generic";
         f.provider.dispatchEvent(new Event("change",{bubbles:true}));

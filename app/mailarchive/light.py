@@ -9,7 +9,7 @@ from datetime import datetime,timezone
 
 from nacl.secret import SecretBox
 from psycopg.types.json import Jsonb
-from . import db,store
+from . import db,store,portable
 from .config import settings
 from .util import encrypt,decrypt
 
@@ -83,6 +83,10 @@ def setup(src,c,box):
           (a["name"],a["provider"],a["host"],a["port"],bool(a["use_ssl"]),a["username"],a["auth_type"],
            encrypt({"password":pwd}) if pwd else None,encrypt(json.loads(tok)) if tok else None,
            a["folders_exclude"],bool(a["tls_verify"]),timestamp(a["last_sync_at"]))).fetchone()
+        if saved:
+            for field in ("last_sync_at","sync_cursor"):
+                a[field]=timestamp(a.get(field))
+            portable.restore_automation(c,saved["id"],a)
         if not saved:
             saved=c.execute("SELECT id FROM accounts WHERE name=%s AND host=%s AND username=%s",
                             (a["name"],a["host"],a["username"])).fetchone()

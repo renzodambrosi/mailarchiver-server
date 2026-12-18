@@ -568,7 +568,11 @@ def account_sync(aid: int, req: SyncReq | None = None):
                 except ValueError as e:
                     raise HTTPException(400, f"data non valida: {v}") from e
                 params[k] = v
-    return {"job_id": jobs.enqueue("imap_sync", params)}
+    with db.conn() as c:
+        jid=jobs.enqueue_sync(c,params)
+        if jid is None:
+            raise HTTPException(409,"Sincronizzazione già in corso per questo account")
+        return {"job_id":jid}
 
 
 def _save_tokens(aid: int, tok: dict):

@@ -6,6 +6,7 @@ import ssl
 import tempfile
 from pathlib import Path
 import dns.resolver
+from . import discovery
 from .diagnostics import tr
 from fastapi import APIRouter, HTTPException
 from scramp import ScramClient
@@ -22,16 +23,23 @@ PRESETS={
 
 @router.post("/api/accounts/discover")
 def discover(data:dict):
-    domain=str(data.get("domain") or "").lower().strip().encode("idna").decode()
-    if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+",domain) or len(domain)>253:
+    host=str(data.get("host") or "").strip().lower()
+    try:
+        domain=(host or str(data.get("domain") or "").lower().strip()).encode("idna").decode()
+    except UnicodeError:
+        domain=""
+    if not discovery.HOST.fullmatch(domain) or len(domain)>253:
         raise HTTPException(400,"Indica un dominio valido")
     results=[]
-    def add(host,port=993,security="tls",source="Provider"):
+    def add(host,port=993,security="tls",source="Provider",localpart=False):
         if not any(r["host"]==host and r["port"]==port for r in results):
-            results.append(dict(host=host,port=port,security=security,source=tr(source)))
+            results.append(dict(host=host,port=port,security=security,source=tr(source),localpart=localpart))
+    if host:
+        discovery.imap_settings(domain,add)
+        return results
     if domain in PRESETS:
         add(PRESETS[domain])
-    else:
+    elif not discovery.autoconfig(domain,add):
         for service,security in (("_imaps","tls"),("_imap","starttls")):
             try:
                 records=dns.resolver.resolve(service+"._tcp."+domain+".","SRV",lifetime=3)
@@ -43,10 +51,19 @@ def discover(data:dict):
                 continue
         if not results:
             try:
-                if any(str(mx.exchange).endswith(".mail.protection.outlook.com.") for mx in dns.resolver.resolve(domain+".","MX",lifetime=3)):
-                    add("outlook.office365.com",source="MX Microsoft")
+                for mx in dns.resolver.resolve(domain+".","MX",lifetime=3):
+                    name=str(mx.exchange).lower().rstrip(".")
+                    if name.endswith(".protection.outlook.com"):
+                        add("outlook.office365.com",source="MX Microsoft")
+                    elif name.endswith((".google.com",".googlemail.com")):
+                        add("imap.gmail.com",source="MX Google")
             except dns.exception.DNSException:
                 pass
+    if not results:
+        for name in ("imap.","mail."):
+            discovery.imap_settings(name+domain,add)
+            if results:
+                break
     if not results:
         add("imap."+domain,source="Da verificare")
         add("imap."+domain,143,"starttls","Da verificare")

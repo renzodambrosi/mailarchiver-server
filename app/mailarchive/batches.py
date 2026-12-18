@@ -21,13 +21,16 @@ def stage(ctx, result, summary):
             c.execute("UPDATE emails SET filters_applied=true WHERE intake=%s",(ctx.id,))
             return False
         auto=ctx.params.get("scheduled") and ctx.params.get("auto_filters") and not result.get("errors")
+        if auto:
+            c.execute("INSERT INTO batch_work(job_id,snapshot) VALUES(%s,%s)",(ctx.id,Jsonb(rules)))
         c.execute("""UPDATE jobs SET status=%s,result=%s,message=%s WHERE id=%s""",
             ("filter_pending" if auto else "waiting",Jsonb(result),summary,ctx.id))
     return True
 
 
-def plan(c,jid):
-    rules=c.execute("SELECT id,position,name,criteria,actions FROM filters WHERE enabled ORDER BY position,id").fetchall()
+def plan(c,jid,rules=None):
+    if rules is None:
+        rules=c.execute("SELECT id,position,name,criteria,actions FROM filters WHERE enabled ORDER BY position,id").fetchall()
     if any(filters.uses_content(r["criteria"]) for r in rules):
         if c.execute("""SELECT 1 FROM mime_parts p JOIN emails e ON e.id=p.email_id
             WHERE e.intake=%s AND p.extract_status IN ('pending','running') LIMIT 1""",(jid,)).fetchone():
@@ -60,21 +63,27 @@ def decide(jid,mode,token=None):
                 c.execute("UPDATE jobs SET status='waiting' WHERE id=%s",(jid,))
                 return
         if mode!="skip":
-            groups,digest=plan(c,jid)
+            snapshot=None
+            if mode=="automatic":
+                saved=c.execute("SELECT snapshot FROM batch_work WHERE job_id=%s",(jid,)).fetchone()
+                if not saved:
+                    c.execute("UPDATE jobs SET status='waiting' WHERE id=%s",(jid,))
+                    return
+                snapshot=saved["snapshot"]
+            groups,digest=plan(c,jid,snapshot)
             if mode=="preview":
                 return dict(token=digest,items=[dict(name=g["rule"]["name"],count=len(g["ids"]),
                             actions=g["rule"]["actions"]) for g in groups])
             if mode!="automatic" and token!=digest:
                 raise HTTPException(409,"Risultati o filtri cambiati. Ripeti l’anteprima.")
             for group in groups:
-                ids,r=group["ids"],group["rule"]
-                if not ids:
-                    continue
-                c.execute("UPDATE filters SET matched_total=matched_total+%s,last_matched_at=now() WHERE id=%s",(len(ids),r["id"]))
-                if r["actions"]:
-                    actions=filters.validate_actions(r["actions"])
-                    c.execute("INSERT INTO jobs(type,params) VALUES('filter_run',%s)",
-                              (Jsonb(dict(filter=r["name"],filter_id=r["id"],email_ids=ids,actions=actions,source=jid)),))
+                if group["ids"]:
+                    filters.validate_actions(group["rule"]["actions"])
+            c.execute("""INSERT INTO batch_work(job_id,planned) VALUES(%s,%s)
+                ON CONFLICT(job_id) DO UPDATE SET planned=excluded.planned""",(jid,Jsonb(groups)))
+            c.execute("""UPDATE jobs SET status='queued',pause_requested=false,
+                         cancel_requested=false WHERE id=%s""",(jid,))
+            return {"ok":True}
         c.execute("UPDATE emails SET filters_applied=true WHERE intake=%s",(jid,))
         c.execute("UPDATE jobs SET status='done',finished_at=now(),message=message||%s WHERE id=%s",
                   (" · senza filtri" if mode=="skip" else " · filtri elaborati",jid))
@@ -116,3 +125,30 @@ def pause(jid:int,data:dict):
                 (data.get("pause") is True,jid)).fetchone():
             raise HTTPException(409,"Attività non sospendibile")
     return {"ok":True}
+
+def run(ctx):
+    """Continue the same job. Never replay intake when actions fail or are cancelled."""
+    with db.conn() as c:
+        groups=c.execute("SELECT planned FROM batch_work WHERE job_id=%s",(ctx.id,)).fetchone()["planned"]
+    result=ctx.job["result"] or {}
+    result["filters"]=[]
+    for group in groups:
+        ids,rule=group["ids"],group["rule"]
+        if not ids:
+            continue
+        ctx.check_cancel()
+        with db.conn() as c:
+            count=c.execute("SELECT count(*) n FROM emails WHERE intake=%s AND id=ANY(%s) AND purged_at IS NULL",
+                            (ctx.id,ids)).fetchone()["n"]
+            if count!=len(ids):
+                raise ValueError("Risultati o filtri cambiati. Ripeti l’anteprima.")
+            c.execute("UPDATE filters SET matched_total=matched_total+%s,last_matched_at=now() WHERE id=%s",
+                      (count,rule["id"]))
+        ctx.log(f"{rule['name']} · {count}")
+        if rule["actions"]:
+            ctx.params=dict(filter=rule["name"],filter_id=rule["id"],email_ids=ids,actions=rule["actions"])
+            step,message=filters.filter_run_job(ctx)
+            result["filters"].append(dict(name=rule["name"],result=step,message=message))
+    with db.conn() as c:
+        c.execute("UPDATE emails SET filters_applied=true WHERE intake=%s",(ctx.id,))
+    return result,ctx.job["message"]+" · filtri elaborati"

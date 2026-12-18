@@ -138,6 +138,14 @@ Con `OIDC_AUTO_CREATE=true` ogni identità accettata dal client può creare al p
 
 I caricamenti sono divisi in blocchi da 8 MiB. Il limite predefinito per file è 150 GiB, configurabile con `UPLOAD_MAX_GB`. Dopo una pausa o una disconnessione seleziona di nuovo lo stesso file e premi Carica e importa. Evita modifiche al file tra i tentativi. I file caricati restano in import. Rimuovi dall'host quelli non più necessari dopo aver controllato l'esito. Servono spazio per i file, il database e gli indici. I TGZ con mbox ed EML si leggono in sequenza. ZIP, PST e formati che richiedono un percorso possono usare spazio temporaneo aggiuntivo.
 
+## Sincronizzazione e migrazione dalla 1.1.0
+
+Il rilevamento prova i profili noti, Autoconfig HTTPS del dominio, Thunderbird ISPDB e DNS SRV/MX. Per i servizi pubblici può verificare IMAPS su 993 e STARTTLS su 143. Con un host esplicito controlla solo quello. Le richieste automatiche usano il dominio senza indirizzo completo o password. Per host locali compila i campi a mano e usa Prova.
+
+Ogni account ammette una sincronizzazione alla volta. Il controllo incrementale riparte un’ora prima dell’inizio dell’ultima sincronizzazione riuscita. L’attività mantiene lo stesso identificativo durante i filtri. Le sincronizzazioni automatiche memorizzano le regole prima dell’attesa per l’indicizzazione. Con esecuzione manuale controlla l’anteprima. Un errore interrompe il lotto senza annullare le azioni già svolte.
+
+Migrazione Light e backup portabile conservano intervalli, regole di pulizia, impostazioni dei filtri automatici e stato UID delle cartelle. Gli account nuovi e i filtri importati restano disattivati. Controlla in particolare le eliminazioni definitive e ricarica eventuali certificati esterni di Light. L’aggiornamento non modifica le impostazioni degli account già presenti.
+
 ## Posta e manutenzione
 
 - Importa EML, EMLX, MSG, mbox, Takeout, PST/OST, ZIP e TAR anche ricorsivamente. L'importazione legge anche mbox senza estensione e file di posta nelle cartelle cur e new. Gli indici MSF non contengono i messaggi completi.

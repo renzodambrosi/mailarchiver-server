@@ -272,3 +272,10 @@ END $$;
 CREATE OR REPLACE TRIGGER addr_delete AFTER DELETE ON address_book FOR EACH STATEMENT EXECUTE FUNCTION invalidate_address_counts();
 CREATE OR REPLACE TRIGGER addr_purge AFTER UPDATE OF purged_at ON emails FOR EACH STATEMENT EXECUTE FUNCTION invalidate_address_counts();
 INSERT INTO address_dirty VALUES (0) ON CONFLICT DO NOTHING;
+
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS sync_cursor timestamptz;
+CREATE TABLE IF NOT EXISTS batch_work (
+  job_id bigint PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  snapshot jsonb,
+  planned jsonb
+);
