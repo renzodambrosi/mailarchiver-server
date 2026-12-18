@@ -1,5 +1,6 @@
 """Translate templates only. Never pass mail, user data or API responses through substitutions."""
 import re
+from .public_url import LANG_COOKIE, PREFIX
 import json
 from pathlib import Path
 from functools import lru_cache
@@ -14,8 +15,13 @@ html_tokens=re.compile(r'(?<=>)[^<>]+(?=<)|(?<=title=")[^"]+|(?<=placeholder=")[
 
 @lru_cache(maxsize=32)
 def render(name,en):
+    text = _localized(name, en)
+    return text.replace("__APP__", PREFIX).replace("__LANG_COOKIE__", LANG_COOKIE)
+
+
+def _localized(name,en):
     text=(ROOT/"static"/name).read_text()
-    if not en:
+    if not en or name == "preferences.js":
         return text
     if name.endswith(".html"):
         def replace(m):
@@ -30,7 +36,7 @@ def render(name,en):
 
 
 def english(req):
-    locale=req.cookies.get("archive_lang","auto")
+    locale=req.cookies.get(LANG_COOKIE,"auto")
     if locale not in ("it","en"):
         locale=req.headers.get("accept-language","en").lower().split(",")[0].split("-")[0].split(";")[0]
     return locale != "it"

@@ -15,7 +15,7 @@
 {\pard\sa100\fs22 - In storage/<id>/ ogni utente ha import, export, work e data. Per copiare file dal sistema host usa l'ID indicato in Utenti e assegna i file all'UID e GID 20000 + ID. Per il primo admin sono 20001 su Docker Linux senza rimappatura. Non rendere pubbliche queste directory.\par}
 {\pard\sa100\fs22 - Per aggiornare esegui git pull e docker compose up -d --build. Per arrestare usa docker compose down. Il parametro -v cancellerebbe i database.\par}
 {\pard\sa100\keepn\sb200\b\cf0\fs27 Accesso da remoto\par}
-{\pard\sa100\fs22 La configurazione iniziale ascolta solo su loopback. Imposta sempre PUBLIC_URL con l'origine esatta del browser, senza percorso e senza barra finale. Le scritture da altre origini sono rifiutate. Scegli una delle due modalit\u224? seguenti.\par}
+{\pard\sa100\fs22 La configurazione iniziale ascolta solo su loopback. Imposta sempre PUBLIC_URL con l'URL pubblico esatto, compresi eventuale porta e sottopercorso, senza barra finale. Le scritture da altre origini sono rifiutate. Scegli una delle due modalit\u224? seguenti.\par}
 {\pard\sa100\keepn\sb200\b\cf0\fs27 Certificati gestiti dall'applicazione\par}
 {\pard\sa100\fs22 Monta la catena PEM in certs/fullchain.pem e la chiave PEM in certs/privkey.pem. Proteggi la chiave con permessi restrittivi. Esempio per .env:\par}
 {\pard\sa100\f1\fs18 BIND_ADDR=0.0.0.0\par}
@@ -24,20 +24,52 @@
 {\pard\sa100\f1\fs18 TLS_ENABLED=true\par}
 {\pard\sa100\f1\fs18 CERT_DIR=./certs\par}
 {\pard\sa100\fs22 Dopo le modifiche usa docker compose up -d --force-recreate server. Riavvia il servizio dopo il rinnovo del certificato. Configura il firewall prima di esporlo.\par}
-{\pard\sa100\keepn\sb200\b\cf0\fs27 Nginx esterno\par}
-{\pard\sa100\fs22 Esempio con Nginx sullo stesso host, hostname dedicato, PUBLIC_URL=https://posta.example.org, TLS_ENABLED=false, bind locale e porta 8080. Integra il blocco nel virtual host HTTPS. Inoltra anche API, asset e callback all'origine del sito. Non \u232? previsto un prefisso come /posta/.\par}
-{\pard\sa100\f1\fs18 location / \{\par}
-{\pard\sa100\f1\fs18 proxy_pass http://127.0.0.1:8080;\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Nginx senza sottopercorso\par}
+{\pard\sa100\fs22 Gli esempi presuppongono Nginx sullo stesso host del server Docker e un virtual host HTTPS gi\u224? configurato. Scegli un solo esempio. Copia il primo blocco in .env e il secondo dentro il blocco server di Nginx. Adatta il dominio e la porta pubblica. Il limite di 10 MiB vale per ogni richiesta. Anche i file molto grandi vengono caricati in blocchi da 8 MiB.\par}
+{\pard\sa100\fs22 Per aprire https://posta.example.org/ usa la radice del dominio.\par}
+{\pard\sa100\f1\fs18 BIND_ADDR=127.0.0.1\par}
+{\pard\sa100\f1\fs18 WEB_PORT=8080\par}
+{\pard\sa100\f1\fs18 TLS_ENABLED=false\par}
+{\pard\sa100\f1\fs18 PUBLIC_URL=https://posta.example.org\par}
+{\pard\sa100\f1\fs18 location ^~ / \{\par}
+{\pard\sa100\f1\fs18 proxy_pass http://127.0.0.1:8080/;\par}
 {\pard\sa100\f1\fs18 proxy_http_version 1.1;\par}
 {\pard\sa100\f1\fs18 proxy_set_header Host $http_host;\par}
+{\pard\sa100\f1\fs18 proxy_set_header X-Forwarded-Proto $scheme;\par}
 {\pard\sa100\f1\fs18 client_max_body_size 10m;\par}
 {\pard\sa100\f1\fs18 proxy_request_buffering off;\par}
 {\pard\sa100\f1\fs18 proxy_buffering off;\par}
 {\pard\sa100\f1\fs18 proxy_read_timeout 610s;\par}
 {\pard\sa100\f1\fs18 \}\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Nginx con sottopercorso\par}
+{\pard\sa100\fs22 Per aprire https://posta.example.org/mailarchiver/ usa questi valori. La barra finale in proxy_pass permette a Nginx di rimuovere /mailarchiver/ prima di inoltrare la richiesta. L'applicazione ricava il prefisso da PUBLIC_URL e lo aggiunge a link, cookie e reindirizzamenti. Non serve X-Forwarded-Prefix. Il primo blocco location conserva anche i parametri quando aggiunge la barra finale.\par}
+{\pard\sa100\f1\fs18 BIND_ADDR=127.0.0.1\par}
+{\pard\sa100\f1\fs18 WEB_PORT=8080\par}
+{\pard\sa100\f1\fs18 TLS_ENABLED=false\par}
+{\pard\sa100\f1\fs18 PUBLIC_URL=https://posta.example.org/mailarchiver\par}
+{\pard\sa100\f1\fs18 location = /mailarchiver \{\par}
+{\pard\sa100\f1\fs18 absolute_redirect off;\par}
+{\pard\sa100\f1\fs18 return 308 /mailarchiver/$is_args$args;\par}
+{\pard\sa100\f1\fs18 \}\par}
+{\pard\sa100\f1\fs18 location ^~ /mailarchiver/ \{\par}
+{\pard\sa100\f1\fs18 proxy_pass http://127.0.0.1:8080/;\par}
+{\pard\sa100\f1\fs18 proxy_http_version 1.1;\par}
+{\pard\sa100\f1\fs18 proxy_set_header Host $http_host;\par}
+{\pard\sa100\f1\fs18 proxy_set_header X-Forwarded-Proto $scheme;\par}
+{\pard\sa100\f1\fs18 client_max_body_size 10m;\par}
+{\pard\sa100\f1\fs18 proxy_request_buffering off;\par}
+{\pard\sa100\f1\fs18 proxy_buffering off;\par}
+{\pard\sa100\f1\fs18 proxy_read_timeout 610s;\par}
+{\pard\sa100\f1\fs18 \}\par}
+{\pard\sa100\fs22 Sono disponibili /mailarchiver/desktop, /mailarchiver/mobile e /mailarchiver/admin. La pagina /mailarchiver/ sceglie la vista in base al dispositivo. Usa soltanto applicazioni fidate sullo stesso dominio. I sottopercorsi condividono l'origine del browser. Se cambi percorso accedi nuovamente.\par}
+{\pard\sa100\fs22 Con Keycloak registra https://posta.example.org/mailarchiver/auth/callback. Se usi una tua app Entra con ritorno automatico, registra https://posta.example.org/mailarchiver/api/oauth/ms/callback e imposta MS_REDIRECT_URI allo stesso valore. Senza sottopercorso ometti /mailarchiver in entrambi gli indirizzi. Il profilo Thunderbird mantiene https://localhost per il ritorno manuale.\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Applicare e verificare\par}
+{\pard\sa100\f1\fs18 docker compose up -d --build --force-recreate server\par}
+{\pard\sa100\f1\fs18 sudo nginx -t && sudo systemctl reload nginx\par}
+{\pard\sa100\fs22 Apri /health oppure /mailarchiver/health sul sito HTTPS e controlla che il JSON riporti ok e la versione. Se Nginx gira in un container sulla stessa rete Docker usa http://server:8080/ come destinazione e ricarica Nginx dopo la ricreazione del server. Se ricevi un errore di origine controlla schema, hostname e porta pubblica in PUBLIC_URL.\par}
 {\pard\sa100\fs22 Usa un limite sulle richieste di login e monitora spazio, memoria e accessi. Gli utenti condividono l'host, il container e Tika. Questo modello \u232? pensato per utenti conosciuti, senza quote disco individuali. L'amministratore del sistema host ha accesso ai dati. Il numero di processi e di connessioni cresce con gli utenti abilitati. Controlla DB_POOL_SIZE e EXTRACT_WORKERS prima di aumentare la popolazione.\par}
 {\pard\sa100\keepn\sb200\b\cf0\fs27 Keycloak facoltativo\par}
-{\pard\sa100\fs22 Configura nel realm un client OpenID Connect con autenticazione client attiva, Standard Flow, firma RS256 e PKCE S256. Inserisci l'URI di ritorno preciso https://posta.example.org/auth/callback tra quelli validi. L'issuer \u232? l'URL del realm. Il certificato del provider deve essere attendibile anche dentro al container.\par}
+{\pard\sa100\fs22 L'esempio seguente usa la radice del dominio. Con un sottopercorso mantieni PUBLIC_URL e callback dell'esempio precedente. Configura nel realm un client OpenID Connect con autenticazione client attiva, Standard Flow, firma RS256 e PKCE S256. Inserisci l'URI di ritorno preciso https://posta.example.org/auth/callback tra quelli validi. L'issuer \u232? l'URL del realm. Il certificato del provider deve essere attendibile anche dentro al container.\par}
 {\pard\sa100\f1\fs18 PUBLIC_URL=https://posta.example.org\par}
 {\pard\sa100\f1\fs18 OIDC_ISSUER=https://sso.example.org/realms/famiglia\par}
 {\pard\sa100\f1\fs18 OIDC_CLIENT_ID=mailarchiver\par}

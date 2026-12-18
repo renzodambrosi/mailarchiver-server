@@ -100,3 +100,31 @@ def test_gmail_retention(monkeypatch,changed):
     calls=[c.args[:2] for c in remote.M.uid.call_args_list]
     assert calls==([] if changed=="source" else [("MOVE","12")] if changed else
                    [("MOVE","12"),("STORE","41"),("EXPUNGE","41")])
+
+
+def test_public_address():
+    from mailarchive.public_url import split_public
+    assert split_public("https://Mail.Example.org:443/")==("https://mail.example.org","")
+    assert split_public("https://localhost:8443/team/mail/")==("https://localhost:8443","/team/mail")
+    for invalid in ("//host/mail", "https://u@host/mail", "https://host/../mail",
+                    "https://host/f//a", "https://host/foo?x", "https://host/a#b",
+                    "https://host/%2f", "https://host/unsafe'", "https://host/a;b"):
+        with pytest.raises(ValueError):
+            split_public(invalid)
+
+
+@pytest.mark.parametrize("prefix",["","/mailarchiver","/team/Mobile"])
+def test_templates_prefix(monkeypatch,prefix):
+    from mailarchive import localization as loc
+    monkeypatch.setattr(loc,"PREFIX",prefix)
+    loc.render.cache_clear()
+    try:
+        for en in (True,False):
+            for name in ("index.html","admin.html","mobile.html","login.html","starting.html"):
+                html=loc.render(name,en)
+                assert "__APP__" not in html and f'href="{prefix}/' in html
+            for name in ("admin.js","mobile.js","app.js","client.js","login.js","preferences.js"):
+                script=loc.render(name,en)
+                assert "__APP__" not in script and prefix+"/" in script
+    finally:
+        loc.render.cache_clear()

@@ -22,7 +22,7 @@ The root page chooses a layout by device. Use /desktop for full management, /mob
 
 ## HTTPS and reverse proxy
 
-Set PUBLIC_URL to the exact browser origin without a trailing slash or path. The default rejects writes from other origins. For direct TLS put the certificate chain and private key in certs/fullchain.pem and certs/privkey.pem. Restrict key permissions and set the following values in .env before recreating the server. Restart after certificate renewal.
+Set PUBLIC_URL to the exact public URL including any port and path, without a trailing slash. The default rejects writes from other origins. For direct TLS put the certificate chain and private key in certs/fullchain.pem and certs/privkey.pem. Restrict key permissions and set the following values in .env before recreating the server. Restart after certificate renewal.
 
 ```ini
 BIND_ADDR=0.0.0.0
@@ -32,13 +32,25 @@ TLS_ENABLED=true
 CERT_DIR=./certs
 ```
 
-With Nginx on the same host, keep loopback port 8080, set TLS_ENABLED=false and use PUBLIC_URL=https://mail.example.org. Forward the entire virtual host including APIs and callbacks. Configure login rate limits, firewall and monitoring.
+### Nginx at the domain root
+
+Use one of these examples with Nginx on the Docker host and an existing HTTPS virtual host. Put the first block in .env and the second inside the Nginx server block. Replace the example hostname and include the public port if needed. The 10 MiB limit applies per request. Large files are uploaded in 8 MiB chunks.
+
+For https://mail.example.org/ use the domain root.
+
+```ini
+BIND_ADDR=127.0.0.1
+WEB_PORT=8080
+TLS_ENABLED=false
+PUBLIC_URL=https://mail.example.org
+```
 
 ```nginx
-location / {
-    proxy_pass http://127.0.0.1:8080;
+location ^~ / {
+    proxy_pass http://127.0.0.1:8080/;
     proxy_http_version 1.1;
     proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
     client_max_body_size 10m;
     proxy_request_buffering off;
     proxy_buffering off;
@@ -46,9 +58,51 @@ location / {
 }
 ```
 
+### Nginx under a subpath
+
+For https://mail.example.org/mailarchiver/ keep the trailing slash on proxy_pass so Nginx strips the prefix. The application uses PUBLIC_URL for links, cookie paths and redirects. X-Forwarded-Prefix is unnecessary. The exact location adds a trailing slash and preserves query parameters.
+
+```ini
+BIND_ADDR=127.0.0.1
+WEB_PORT=8080
+TLS_ENABLED=false
+PUBLIC_URL=https://mail.example.org/mailarchiver
+```
+
+```nginx
+location = /mailarchiver {
+    absolute_redirect off;
+    return 308 /mailarchiver/$is_args$args;
+}
+
+location ^~ /mailarchiver/ {
+    proxy_pass http://127.0.0.1:8080/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 10m;
+    proxy_request_buffering off;
+    proxy_buffering off;
+    proxy_read_timeout 610s;
+}
+```
+
+Use /mailarchiver/desktop, /mailarchiver/mobile or /mailarchiver/admin. The /mailarchiver/ landing page selects the layout by device. Only host trusted applications on the same domain. Subpaths share a browser origin. Sign in again after changing paths.
+
+Register https://mail.example.org/mailarchiver/auth/callback for Keycloak. For your own Entra client with an automatic callback register https://mail.example.org/mailarchiver/api/oauth/ms/callback and set MS_REDIRECT_URI to that value. Omit /mailarchiver at the domain root. The Thunderbird profile keeps https://localhost for manual completion.
+
+### Apply and verify
+
+```sh
+docker compose up -d --build --force-recreate server
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Visit /health or /mailarchiver/health on the HTTPS host. Check the JSON response for ok and the version. For Nginx in a container on the same Docker network use http://server:8080/ as the upstream and reload Nginx after recreating the server. If origin checks fail, compare the public scheme, hostname and port with PUBLIC_URL. Configure login rate limits, firewall and monitoring.
+
 ## Optional Keycloak
 
-Create a confidential OpenID Connect client using Standard Flow, RS256 and S256 PKCE. Register https://mail.example.org/auth/callback exactly. Set OIDC_ISSUER to the realm URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET to the client settings. Recreate the server. Keep OIDC_AUTO_CREATE=false to link users manually in /admin. Setting it to true lets each admitted identity create a regular user archive. Restrict client access first. Local logout leaves the SSO session active.
+For a subpath use the callback shown above. The following example uses the domain root. Create a confidential OpenID Connect client using Standard Flow, RS256 and S256 PKCE. Register https://mail.example.org/auth/callback exactly. Set OIDC_ISSUER to the realm URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET to the client settings. Recreate the server. Keep OIDC_AUTO_CREATE=false to link users manually in /admin. Setting it to true lets each admitted identity create a regular user archive. Restrict client access first. Local logout leaves the SSO session active.
 
 ## Import and migration
 

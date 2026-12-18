@@ -13,14 +13,14 @@ form.onsubmit=async e=>{
   e.preventDefault();
   const data={id,login:fields.login.value,password:fields.password.value,sub:fields.sub.value};
   for(const name of ["admin","enabled","sso_only"]) data[name]=fields[name].checked;
-  const r=await fetch("/manage/users",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+  const r=await fetch("__APP__/manage/users",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
   if(!r.ok){$("output").textContent=(await r.json()).detail;return}
   $("#edit").close();form.reset();refresh();
 };
 async function refresh(){
-  const r=await fetch("/manage/users");if(!r.ok){location.replace("/");return}
+  const r=await fetch("__APP__/manage/users");if(!r.ok){location.replace("__APP__/");return}
   const data=await r.json(); sso=data.keycloak;
-  me=await (await fetch("/auth/me")).json();
+  me=await (await fetch("__APP__/auth/me")).json();
   $("#status").textContent=data.users.length+" utenti · Keycloak "+(sso?"configurato":"non configurato");
   $("#list").replaceChildren();
   for(const u of data.users){

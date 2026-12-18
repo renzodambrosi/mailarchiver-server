@@ -1,3 +1,4 @@
+from .public_url import PUBLIC
 import base64
 import hashlib
 import os
@@ -74,7 +75,7 @@ class Settings:
         self.ms_tenant = e("MS_TENANT", "common")
         # Deve coincidere con un Redirect URI registrato nell'app Entra (piattaforma "Mobile and desktop")
         self.ms_redirect_uri = e("MS_REDIRECT_URI", "") or \
-            f"http://localhost:{e('WEB_PORT', '8080')}/api/oauth/ms/callback"
+            PUBLIC + "/api/oauth/ms/callback"
         self.imap_exclude_folders = [x.strip() for x in e("IMAP_EXCLUDE_FOLDERS", "\\Trash,\\Junk").split(",") if x.strip()]
 
         secret = e("SECRET_KEY", "") or "insecure-default-change-me"

@@ -26,7 +26,7 @@ Apri [localhost](http://localhost:8080) con utente `admin` e la password mostrat
 
 ## Accesso da remoto
 
-La configurazione iniziale ascolta solo su loopback. Imposta sempre `PUBLIC_URL` con l'origine esatta del browser, senza percorso e senza barra finale. Le scritture da altre origini sono rifiutate. Scegli una delle due modalità seguenti.
+La configurazione iniziale ascolta solo su loopback. Imposta sempre `PUBLIC_URL` con l'URL pubblico esatto, compresi eventuale porta e sottopercorso, senza barra finale. Le scritture da altre origini sono rifiutate. Scegli una delle due modalità seguenti.
 
 ### Certificati gestiti dall'applicazione
 
@@ -42,15 +42,25 @@ CERT_DIR=./certs
 
 Dopo le modifiche usa `docker compose up -d --force-recreate server`. Riavvia il servizio dopo il rinnovo del certificato. Configura il firewall prima di esporlo.
 
-### Nginx esterno
+### Nginx senza sottopercorso
 
-Esempio con Nginx sullo stesso host, hostname dedicato, `PUBLIC_URL=https://posta.example.org`, `TLS_ENABLED=false`, bind locale e porta 8080. Integra il blocco nel virtual host HTTPS. Inoltra anche API, asset e callback all'origine del sito. Non è previsto un prefisso come /posta/.
+Gli esempi presuppongono Nginx sullo stesso host del server Docker e un virtual host HTTPS già configurato. Scegli un solo esempio. Copia il primo blocco in .env e il secondo dentro il blocco server di Nginx. Adatta il dominio e la porta pubblica. Il limite di 10 MiB vale per ogni richiesta. Anche i file molto grandi vengono caricati in blocchi da 8 MiB.
+
+Per aprire https://posta.example.org/ usa la radice del dominio.
+
+```ini
+BIND_ADDR=127.0.0.1
+WEB_PORT=8080
+TLS_ENABLED=false
+PUBLIC_URL=https://posta.example.org
+```
 
 ```nginx
-location / {
-    proxy_pass http://127.0.0.1:8080;
+location ^~ / {
+    proxy_pass http://127.0.0.1:8080/;
     proxy_http_version 1.1;
     proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
     client_max_body_size 10m;
     proxy_request_buffering off;
     proxy_buffering off;
@@ -58,11 +68,53 @@ location / {
 }
 ```
 
+### Nginx con sottopercorso
+
+Per aprire https://posta.example.org/mailarchiver/ usa questi valori. La barra finale in proxy_pass permette a Nginx di rimuovere /mailarchiver/ prima di inoltrare la richiesta. L'applicazione ricava il prefisso da PUBLIC_URL e lo aggiunge a link, cookie e reindirizzamenti. Non serve X-Forwarded-Prefix. Il primo blocco location conserva anche i parametri quando aggiunge la barra finale.
+
+```ini
+BIND_ADDR=127.0.0.1
+WEB_PORT=8080
+TLS_ENABLED=false
+PUBLIC_URL=https://posta.example.org/mailarchiver
+```
+
+```nginx
+location = /mailarchiver {
+    absolute_redirect off;
+    return 308 /mailarchiver/$is_args$args;
+}
+
+location ^~ /mailarchiver/ {
+    proxy_pass http://127.0.0.1:8080/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 10m;
+    proxy_request_buffering off;
+    proxy_buffering off;
+    proxy_read_timeout 610s;
+}
+```
+
+Sono disponibili /mailarchiver/desktop, /mailarchiver/mobile e /mailarchiver/admin. La pagina /mailarchiver/ sceglie la vista in base al dispositivo. Usa soltanto applicazioni fidate sullo stesso dominio. I sottopercorsi condividono l'origine del browser. Se cambi percorso accedi nuovamente.
+
+Con Keycloak registra https://posta.example.org/mailarchiver/auth/callback. Se usi una tua app Entra con ritorno automatico, registra https://posta.example.org/mailarchiver/api/oauth/ms/callback e imposta MS_REDIRECT_URI allo stesso valore. Senza sottopercorso ometti /mailarchiver in entrambi gli indirizzi. Il profilo Thunderbird mantiene https://localhost per il ritorno manuale.
+
+### Applicare e verificare
+
+```sh
+docker compose up -d --build --force-recreate server
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Apri /health oppure /mailarchiver/health sul sito HTTPS e controlla che il JSON riporti ok e la versione. Se Nginx gira in un container sulla stessa rete Docker usa http://server:8080/ come destinazione e ricarica Nginx dopo la ricreazione del server. Se ricevi un errore di origine controlla schema, hostname e porta pubblica in PUBLIC_URL.
+
 Usa un limite sulle richieste di login e monitora spazio, memoria e accessi. Gli utenti condividono l'host, il container e Tika. Questo modello è pensato per utenti conosciuti, senza quote disco individuali. L'amministratore del sistema host ha accesso ai dati. Il numero di processi e di connessioni cresce con gli utenti abilitati. Controlla `DB_POOL_SIZE` e `EXTRACT_WORKERS` prima di aumentare la popolazione.
 
 ## Keycloak facoltativo
 
-Configura nel realm un client OpenID Connect con autenticazione client attiva, Standard Flow, firma RS256 e PKCE S256. Inserisci l'URI di ritorno preciso `https://posta.example.org/auth/callback` tra quelli validi. L'issuer è l'URL del realm. Il certificato del provider deve essere attendibile anche dentro al container.
+L'esempio seguente usa la radice del dominio. Con un sottopercorso mantieni PUBLIC_URL e callback dell'esempio precedente. Configura nel realm un client OpenID Connect con autenticazione client attiva, Standard Flow, firma RS256 e PKCE S256. Inserisci l'URI di ritorno preciso `https://posta.example.org/auth/callback` tra quelli validi. L'issuer è l'URL del realm. Il certificato del provider deve essere attendibile anche dentro al container.
 
 ```ini
 PUBLIC_URL=https://posta.example.org

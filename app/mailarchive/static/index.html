@@ -1,10 +1,10 @@
 <!DOCTYPE html>
 <html lang="it">
 <head>
-<meta charset="utf-8">
+<meta charset="utf-8"><link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script src="/assets/preferences.js"></script><title>Mail Archiver Server</title>
-<link rel="stylesheet" href="/static/style.css">
+<script src="__APP__/assets/preferences.js"></script><title>Mail Archiver Server</title>
+<link rel="stylesheet" href="__APP__/static/style.css">
 </head>
 <body>
 <header class="topbar">
@@ -18,8 +18,8 @@
     <button data-tab="jobs">Attività <span id="jobs-badge" class="badge hidden"></span></button>
     <button data-tab="export">Esporta / Manutenzione</button>
   </nav>
-  <a href="/mobile">Mobile</a><a href="/admin" id="admin-link" hidden>Utenti</a>
-  <button id="profile"></button><form action="/auth/logout" method="post"><button>Esci</button></form>
+  <a href="__APP__/mobile">Mobile</a><a href="__APP__/admin" id="admin-link" hidden>Utenti</a>
+  <button id="profile"></button><form action="__APP__/auth/logout" method="post"><button>Esci</button></form>
   <div id="stats" class="stats" title="Clic per i dettagli dell'indicizzazione"></div>
 </header>
 
@@ -485,7 +485,7 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script src="/static/app.js"></script>
+<script src="__APP__/static/app.js"></script>
 <dialog id="password-box"><form class="form"><h2>Cambia password</h2>
 <label>Attuale <input type="password" name="old" required></label>
 <label>Nuova <input type="password" name="password" minlength="12" required></label>
@@ -499,5 +499,5 @@
 <label>Operazione<select name="retention_mode"><option value="trash">Sposta nel cestino</option><option value="permanent">Elimina definitivamente dal server</option></select></label>
 <p>La pulizia riguarda anche i messaggi precedenti all’intervallo di sincronizzazione. La copia locale viene conservata.</p>
 <button>Salva</button><button type="button" onclick="this.closest('dialog').close()">Annulla</button></form></dialog>
-<script src="/assets/client.js"></script></body>
+<script src="__APP__/assets/client.js"></script></body>
 </html>

@@ -1,8 +1,8 @@
 const $=q=>document.querySelector(q), list=$("#items"), reader=$("#read");
 let page=1,seq=0;
 async function api(url,body){
-  const r=await fetch("/api/"+url,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});
-  if(r.status===401) location.replace("/login?view=mobile");
+  const r=await fetch("__APP__/api/"+url,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});
+  if(r.status===401) location.replace("__APP__/login?view=mobile");
   if(!r.ok) throw Error("Archivio non disponibile. Riprova tra poco.");
   return r.json();
 }
@@ -35,12 +35,12 @@ async function read(){
     $("#read p").textContent=msg.from_addr+" → "+msg.to_addrs+" · "+(msg.date||"");
     for(const part of msg.parts.filter(x=>x.is_attachment)){
       const a=el("a","📎 "+(part.filename||part.content_type));
-      a.href="/api/emails/"+id+"/parts/"+encodeURIComponent(part.path||"1");if(/^image\/(jpeg|png|gif|webp|bmp|avif|x-icon)$/i.test(part.content_type)){
+      a.href="__APP__/api/emails/"+id+"/parts/"+encodeURIComponent(part.path||"1");if(/^image\/(jpeg|png|gif|webp|bmp|avif|x-icon)$/i.test(part.content_type)){
         const img=el("img","");img.src=a.href+"?inline=1";img.style="max-width:100%;max-height:35vh;display:block";a.prepend(img);
       }
       $("#files").append(a);
     }
-    frame.src="/api/emails/"+id+"/html";
+    frame.src="__APP__/api/emails/"+id+"/html";
   }catch(e){$("#read h2").textContent=e.message}
 }
 $("#search").onsubmit=e=>{e.preventDefault();search()};

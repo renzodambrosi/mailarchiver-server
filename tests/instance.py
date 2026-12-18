@@ -6,13 +6,24 @@ import tarfile
 import time
 
 import requests
+import hashlib
+import re
+from email.message import EmailMessage
+from email.policy import SMTP
+from urllib.parse import urlsplit, parse_qs
 
 base=os.environ["PUBLIC_URL"].rstrip("/")
 
+public=urlsplit(base)
+prefix=public.path
+origin=f"{public.scheme}://{public.netloc}"
+lang_cookie="archive_lang"+("-"+hashlib.sha256(prefix.encode()).hexdigest()[:16] if prefix else "")
+
 def login(name,password):
     s=requests.Session()
-    s.headers.update(Origin=base)
+    s.headers.update(Origin=origin)
     assert s.post(base+"/auth/local",json=dict(login=name,password=password),allow_redirects=False).status_code==303
+    assert all(c.path == prefix+"/" for c in s.cookies)
     return s
 
 
@@ -21,6 +32,13 @@ def main():
     username="test-"+secrets.token_hex(6)
     pw=secrets.token_urlsafe(20)
     manage=base+"/manage/users"
+    if prefix:
+        landing=requests.get(base+"/desktop",allow_redirects=False)
+        assert landing.headers["location"]==prefix+"/login?view=desktop"
+    if requests.get(base+"/health").json()["keycloak"]:
+        start=requests.get(base+"/auth/keycloak",allow_redirects=False)
+        assert parse_qs(urlsplit(start.headers["location"]).query)["redirect_uri"]==[base+"/auth/callback"]
+        assert all(c.path == prefix+"/" for c in start.cookies)
     assert requests.get(base+"/api/folders").status_code==401
     assert admin.post(manage,headers={"Origin":"https://other.invalid"},json={}).status_code==403
     assert admin.post(manage,json=dict(login=username,password=pw)).ok
@@ -29,7 +47,7 @@ def main():
     try:
         assert client.get(manage).status_code==403
         assert client.get(base+"/admin").status_code==403
-        assert client.get(base+"/",headers={"User-Agent":"iPhone"},allow_redirects=False).headers["Location"]=="/mobile"
+        assert client.get(base+"/",headers={"User-Agent":"iPhone"},allow_redirects=False).headers["Location"]==prefix+"/mobile"
         for _ in range(40):
             if client.get(base+"/desktop").ok: break
             time.sleep(.5)
@@ -39,7 +57,12 @@ def main():
             return r.json()
         assert post("search",q="")["total"]==0
         assert client.post(base+"/api/import/path",json=dict(root="1",path="../export")).status_code==400
-        raw=f"From: a@example.test\r\nSubject: {username}\r\n\r\nTest\r\n".encode()
+        mail=EmailMessage(policy=SMTP)
+        mail["Subject"]=username
+        mail["From"]="a@example.test"
+        mail.set_content('<img src="cid:test-image">',subtype="html")
+        mail.add_related(b"synthetic-image",maintype="image",subtype="png",cid="<test-image>")
+        raw=mail.as_bytes()
         archive=io.BytesIO()
         with tarfile.open(fileobj=archive,mode="w:gz") as t:
             content=b"From a@example.test Mon Jan 01 00:00:00 2024\n"+raw+b"\r\n"
@@ -66,7 +89,7 @@ def main():
             ("en", "Restricted access", "New 1", "Enter a valid domain"),
             ("it", "Accesso riservato", "nuove 1", "Indica un dominio valido"),
         ):
-            client.cookies.set("archive_lang",lang)
+            client.cookies.set(lang_cookie,lang,path=prefix+"/")
             client.headers["Accept-Language"]="it" if lang=="en" else "en"
             assert client.get(manage).json()["detail"]==access
             err=client.post(base+"/api/accounts/discover",json={"domain":"invalid!"})
@@ -74,9 +97,25 @@ def main():
             assert client.get(base+f"/api/jobs/{jid}").json()["message"].startswith(count)
             assert client.get(base+"/api/jobs").json()[0]["message"].startswith(count)
         print("OK gateway and worker language switching on the same job")
-        assert post("search",q=username)["total"]==1
+        found=post("search",q=username)
+        assert found["total"]==1
+        mid=found["items"][0]["id"]
+        html=client.get(base+f"/api/emails/{mid}/html").text
+        src=re.search(r'src="([^"]+)"',html)[1]
+        assert src.startswith(prefix+f"/api/emails/{mid}/parts/"),src
+        assert client.get(origin+src).content==b"synthetic-image"
+        prefs=client.get(base+"/assets/preferences.js").text
+        assert lang_cookie+"=" in prefs and "Path="+prefix+"/;" in prefs
+        assert "__APP__" not in prefs
+        if os.getenv("MS_REDIRECT_URI") == "":
+            assert client.get(base+"/api/config").json()["ms_redirect_uri"]==base+"/api/oauth/ms/callback"
         assert admin.post(base+"/api/search",json={"q":username}).json()["total"]==0
-        print("OK mobile, permissions, resume, TGZ, isolation")
+        assert client.get(base+"/desktop").headers.get("content-type","").startswith("text/html")
+        assert prefix+"/assets/preferences.js" in client.get(base+"/desktop").text
+        assert admin.post(base+"/auth/logout",allow_redirects=False).headers["location"]==prefix+"/login"
+        assert admin.get(base+"/api/jobs").status_code==401
+        admin=login(os.getenv("ADMIN_USER","admin"),os.environ["ADMIN_PASSWORD"])
+        print("OK mobile, permissions, resume, TGZ, isolation, logout",prefix)
     finally:
         assert admin.post(manage,json=dict(id=uid,enabled=False)).ok
         assert client.get(base+"/api/folders").status_code==401

@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
+from .public_url import PUBLIC, ORIGIN, PREFIX, COOKIE_PATH, SUFFIX
 from .localization import template, english
 from .diagnostics import install, tr
 import jwt
@@ -33,13 +34,15 @@ from starlette.concurrency import run_in_threadpool
 env = os.environ.get
 ROOT = Path("/srv/archives")
 STATIC = Path(__file__).parent / "static"
-PUBLIC = env("PUBLIC_URL","http://localhost:8080").rstrip("/")
+
 SECURE = PUBLIC.startswith("https://")
 ISSUER = env("OIDC_ISSUER","").rstrip("/")
 CLIENT = env("OIDC_CLIENT_ID")
 CALLBACK = PUBLIC+"/auth/callback"
 SECRET = os.environ["SERVER_SECRET"].encode()
-COOKIE = "__Host-archive" if SECURE else "archive_session"
+# __Host- cookies must use Path=/, so use scoped __Secure- cookies below a prefix.
+COOKIE = (("__Secure-archive" if PREFIX else "__Host-archive") if SECURE else "archive_session") + SUFFIX
+OIDC_COOKIE = ("__Secure-oidc" if PREFIX else "__Host-oidc") + SUFFIX
 ph = PasswordHasher()
 dummy = ph.hash(secrets.token_hex())
 children = {}
@@ -72,10 +75,10 @@ def username(value):
 
 
 def init():
-    if len(SECRET)<32 or urlsplit(PUBLIC).path:
-        raise RuntimeError("Verifica SERVER_SECRET e PUBLIC_URL")
+    if len(SECRET)<32:
+        raise RuntimeError("Check SERVER_SECRET")
     if ISSUER and (not ISSUER.startswith("https://") or not CLIENT or not env("OIDC_CLIENT_SECRET") or not SECURE):
-        raise RuntimeError("Keycloak richiede HTTPS, client ID e secret")
+        raise RuntimeError("Keycloak requires HTTPS, client ID and secret")
     with registry() as c:
         c.execute("""
         REVOKE CONNECT ON DATABASE registry FROM public;
@@ -188,7 +191,7 @@ def current(token):
 async def protect(req,call_next):
     from fastapi.responses import JSONResponse
     path=req.url.path
-    if req.method not in ("GET","HEAD") and (req.headers.get("origin")!=PUBLIC or req.headers.get("sec-fetch-site")=="cross-site"):
+    if req.method not in ("GET","HEAD") and (req.headers.get("origin")!=ORIGIN or req.headers.get("sec-fetch-site")=="cross-site"):
         return JSONResponse({"detail":tr("Origine non valida, controlla PUBLIC_URL")},403)
     public=path in ("/login","/auth/local","/auth/keycloak","/auth/callback","/health","/assets/server.css","/assets/login.js","/assets/preferences.js")
     if not public:
@@ -197,7 +200,7 @@ async def protect(req,call_next):
         if not user:
             if path.startswith(("/api/","/auth/","/manage/")):
                 return JSONResponse({"detail":tr("Accedi nuovamente")},401)
-            return RedirectResponse("/login?view="+("mobile" if path=="/mobile" else "desktop" if path=="/desktop" else "auto"),303)
+            return RedirectResponse(PREFIX+"/login?view="+("mobile" if path=="/mobile" else "desktop" if path=="/desktop" else "auto"),303)
         if (path=="/admin" or path.startswith("/manage/")) and not user["admin"]:
             return JSONResponse({"detail":tr("Accesso riservato")},403)
         req.state.user=user
@@ -217,8 +220,8 @@ def session(uid,view):
     with registry() as c:
         c.execute("DELETE FROM sessions WHERE expires<=now()")
         c.execute("INSERT INTO sessions VALUES(%s,%s,now()+interval '12 hours')",(digest(token),uid))
-    res=RedirectResponse("/"+view if view in ("mobile","desktop") else "/",303)
-    res.set_cookie(COOKIE,token,max_age=43200,secure=SECURE,httponly=True,samesite="lax")
+    res=RedirectResponse(COOKIE_PATH + (view if view in ("mobile","desktop") else ""),303)
+    res.set_cookie(COOKIE,token,path=COOKIE_PATH,max_age=43200,secure=SECURE,httponly=True,samesite="lax")
     return res
 
 
@@ -240,9 +243,7 @@ def login(req:Request):
 
 @app.get("/assets/{name}")
 def assets(name:str,req:Request):
-    if name=="preferences.js":
-        return FileResponse(STATIC/name)
-    if name not in ("server.css","login.js","mobile.js","admin.js","client.js"):
+    if name not in ("preferences.js","server.css","login.js","mobile.js","admin.js","client.js"):
         raise HTTPException(404)
     return template(req,name) if name.endswith(".js") else FileResponse(STATIC/name)
 
@@ -258,7 +259,7 @@ def oidc_start(view:str="auto"):
     query=urlencode(dict(client_id=CLIENT,redirect_uri=CALLBACK,response_type="code",scope="openid profile",
                          state=state,nonce=nonce,code_challenge=challenge,code_challenge_method="S256"))
     res=RedirectResponse(ISSUER+"/protocol/openid-connect/auth?"+query)
-    res.set_cookie("__Host-oidc",payload,max_age=600,secure=True,httponly=True,samesite="lax")
+    res.set_cookie(OIDC_COOKIE,payload,path=COOKIE_PATH,max_age=600,secure=True,httponly=True,samesite="lax")
     return res
 
 
@@ -285,7 +286,7 @@ def callback(req:Request,state:str="",code:str=""):
     if not ISSUER:
         raise HTTPException(404)
     try:
-        sub,view=keycloak_identity(code,state,req.cookies.get("__Host-oidc",""))
+        sub,view=keycloak_identity(code,state,req.cookies.get(OIDC_COOKIE,""))
     except Exception:
         raise HTTPException(401,"Autenticazione Keycloak non riuscita") from None
     with registry() as c:
@@ -296,7 +297,7 @@ def callback(req:Request,state:str="",code:str=""):
     if not user:
         raise HTTPException(403,"Identità non abilitata. Chiedi all’amministratore di associare il tuo ID Keycloak.")
     res=session(user["id"],view)
-    res.delete_cookie("__Host-oidc",secure=True,httponly=True)
+    res.delete_cookie(OIDC_COOKIE,path=COOKIE_PATH,secure=True,httponly=True)
     return res
 
 
@@ -334,8 +335,8 @@ async def local(req:Request):
 def logout(req:Request):
     with registry() as c:
         c.execute("DELETE FROM sessions WHERE token=%s",(digest(req.cookies[COOKIE]),))
-    res=RedirectResponse("/login",303)
-    res.delete_cookie(COOKIE,secure=SECURE,httponly=True)
+    res=RedirectResponse(PREFIX+"/login",303)
+    res.delete_cookie(COOKIE,path=COOKIE_PATH,secure=SECURE,httponly=True)
     return res
 
 
@@ -431,7 +432,7 @@ def save_user(req:Request,data:dict):
 @app.get("/")
 def landing(req:Request):
     phone=re.search("Android.*Mobile|iPhone|iPod|Windows Phone",req.headers.get("user-agent",""),re.I)
-    return RedirectResponse("/mobile" if phone or req.headers.get("sec-ch-ua-mobile")=="?1" else "/desktop")
+    return RedirectResponse(PREFIX + ("/mobile" if phone or req.headers.get("sec-ch-ua-mobile")=="?1" else "/desktop"))
 
 
 @app.get("/admin")

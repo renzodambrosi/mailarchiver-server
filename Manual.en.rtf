@@ -11,24 +11,57 @@
 {\pard\sa100\fs22 Open http://localhost:8080 with admin and the password printed by setup. Click the username to change it. Initial credentials apply only when the registry is created. Password changes revoke sessions. The default bind address is loopback. Update a clone with git pull --ff-only and repeat the Compose command. Stop with docker compose down. Adding -v removes databases. Keep the same Compose project name and storage paths when upgrading a release.\par}
 {\pard\sa100\fs22 The root page chooses a layout by device. Use /desktop for full management, /mobile for folders, search and reading, /admin to manage users, roles and identity links. Disabling users closes sessions and stops their processes while retaining data. Language and theme follow the browser unless overridden in the menu. Application diagnostics and job history follow the selected language. Docker log labels and IMAP deposit protocol replies use English. External tools and providers may return messages in their own language.\par}
 {\pard\sa100\keepn\sb200\b\cf0\fs27 HTTPS and reverse proxy\par}
-{\pard\sa100\fs22 Set PUBLIC_URL to the exact browser origin without a trailing slash or path. The default rejects writes from other origins. For direct TLS put the certificate chain and private key in certs/fullchain.pem and certs/privkey.pem. Restrict key permissions and set the following values in .env before recreating the server. Restart after certificate renewal.\par}
+{\pard\sa100\fs22 Set PUBLIC_URL to the exact public URL including any port and path, without a trailing slash. The default rejects writes from other origins. For direct TLS put the certificate chain and private key in certs/fullchain.pem and certs/privkey.pem. Restrict key permissions and set the following values in .env before recreating the server. Restart after certificate renewal.\par}
 {\pard\sa100\f1\fs18 BIND_ADDR=0.0.0.0\par}
 {\pard\sa100\f1\fs18 WEB_PORT=8443\par}
 {\pard\sa100\f1\fs18 PUBLIC_URL=https://mail.example.org:8443\par}
 {\pard\sa100\f1\fs18 TLS_ENABLED=true\par}
 {\pard\sa100\f1\fs18 CERT_DIR=./certs\par}
-{\pard\sa100\fs22 With Nginx on the same host, keep loopback port 8080, set TLS_ENABLED=false and use PUBLIC_URL=https://mail.example.org. Forward the entire virtual host including APIs and callbacks. Configure login rate limits, firewall and monitoring.\par}
-{\pard\sa100\f1\fs18 location / \{\par}
-{\pard\sa100\f1\fs18 proxy_pass http://127.0.0.1:8080;\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Nginx at the domain root\par}
+{\pard\sa100\fs22 Use one of these examples with Nginx on the Docker host and an existing HTTPS virtual host. Put the first block in .env and the second inside the Nginx server block. Replace the example hostname and include the public port if needed. The 10 MiB limit applies per request. Large files are uploaded in 8 MiB chunks.\par}
+{\pard\sa100\fs22 For https://mail.example.org/ use the domain root.\par}
+{\pard\sa100\f1\fs18 BIND_ADDR=127.0.0.1\par}
+{\pard\sa100\f1\fs18 WEB_PORT=8080\par}
+{\pard\sa100\f1\fs18 TLS_ENABLED=false\par}
+{\pard\sa100\f1\fs18 PUBLIC_URL=https://mail.example.org\par}
+{\pard\sa100\f1\fs18 location ^~ / \{\par}
+{\pard\sa100\f1\fs18 proxy_pass http://127.0.0.1:8080/;\par}
 {\pard\sa100\f1\fs18 proxy_http_version 1.1;\par}
 {\pard\sa100\f1\fs18 proxy_set_header Host $http_host;\par}
+{\pard\sa100\f1\fs18 proxy_set_header X-Forwarded-Proto $scheme;\par}
 {\pard\sa100\f1\fs18 client_max_body_size 10m;\par}
 {\pard\sa100\f1\fs18 proxy_request_buffering off;\par}
 {\pard\sa100\f1\fs18 proxy_buffering off;\par}
 {\pard\sa100\f1\fs18 proxy_read_timeout 610s;\par}
 {\pard\sa100\f1\fs18 \}\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Nginx under a subpath\par}
+{\pard\sa100\fs22 For https://mail.example.org/mailarchiver/ keep the trailing slash on proxy_pass so Nginx strips the prefix. The application uses PUBLIC_URL for links, cookie paths and redirects. X-Forwarded-Prefix is unnecessary. The exact location adds a trailing slash and preserves query parameters.\par}
+{\pard\sa100\f1\fs18 BIND_ADDR=127.0.0.1\par}
+{\pard\sa100\f1\fs18 WEB_PORT=8080\par}
+{\pard\sa100\f1\fs18 TLS_ENABLED=false\par}
+{\pard\sa100\f1\fs18 PUBLIC_URL=https://mail.example.org/mailarchiver\par}
+{\pard\sa100\f1\fs18 location = /mailarchiver \{\par}
+{\pard\sa100\f1\fs18 absolute_redirect off;\par}
+{\pard\sa100\f1\fs18 return 308 /mailarchiver/$is_args$args;\par}
+{\pard\sa100\f1\fs18 \}\par}
+{\pard\sa100\f1\fs18 location ^~ /mailarchiver/ \{\par}
+{\pard\sa100\f1\fs18 proxy_pass http://127.0.0.1:8080/;\par}
+{\pard\sa100\f1\fs18 proxy_http_version 1.1;\par}
+{\pard\sa100\f1\fs18 proxy_set_header Host $http_host;\par}
+{\pard\sa100\f1\fs18 proxy_set_header X-Forwarded-Proto $scheme;\par}
+{\pard\sa100\f1\fs18 client_max_body_size 10m;\par}
+{\pard\sa100\f1\fs18 proxy_request_buffering off;\par}
+{\pard\sa100\f1\fs18 proxy_buffering off;\par}
+{\pard\sa100\f1\fs18 proxy_read_timeout 610s;\par}
+{\pard\sa100\f1\fs18 \}\par}
+{\pard\sa100\fs22 Use /mailarchiver/desktop, /mailarchiver/mobile or /mailarchiver/admin. The /mailarchiver/ landing page selects the layout by device. Only host trusted applications on the same domain. Subpaths share a browser origin. Sign in again after changing paths.\par}
+{\pard\sa100\fs22 Register https://mail.example.org/mailarchiver/auth/callback for Keycloak. For your own Entra client with an automatic callback register https://mail.example.org/mailarchiver/api/oauth/ms/callback and set MS_REDIRECT_URI to that value. Omit /mailarchiver at the domain root. The Thunderbird profile keeps https://localhost for manual completion.\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Apply and verify\par}
+{\pard\sa100\f1\fs18 docker compose up -d --build --force-recreate server\par}
+{\pard\sa100\f1\fs18 sudo nginx -t && sudo systemctl reload nginx\par}
+{\pard\sa100\fs22 Visit /health or /mailarchiver/health on the HTTPS host. Check the JSON response for ok and the version. For Nginx in a container on the same Docker network use http://server:8080/ as the upstream and reload Nginx after recreating the server. If origin checks fail, compare the public scheme, hostname and port with PUBLIC_URL. Configure login rate limits, firewall and monitoring.\par}
 {\pard\sa100\keepn\sb200\b\cf0\fs27 Optional Keycloak\par}
-{\pard\sa100\fs22 Create a confidential OpenID Connect client using Standard Flow, RS256 and S256 PKCE. Register https://mail.example.org/auth/callback exactly. Set OIDC_ISSUER to the realm URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET to the client settings. Recreate the server. Keep OIDC_AUTO_CREATE=false to link users manually in /admin. Setting it to true lets each admitted identity create a regular user archive. Restrict client access first. Local logout leaves the SSO session active.\par}
+{\pard\sa100\fs22 For a subpath use the callback shown above. The following example uses the domain root. Create a confidential OpenID Connect client using Standard Flow, RS256 and S256 PKCE. Register https://mail.example.org/auth/callback exactly. Set OIDC_ISSUER to the realm URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET to the client settings. Recreate the server. Keep OIDC_AUTO_CREATE=false to link users manually in /admin. Setting it to true lets each admitted identity create a regular user archive. Restrict client access first. Local logout leaves the SSO session active.\par}
 {\pard\sa100\keepn\sb200\b\cf0\fs27 Import and migration\par}
 {\pard\sa100\fs22 Upload in 8 MiB blocks, up to 150 GiB by default (UPLOAD_MAX_GB). Select the unchanged file again to resume. Uploaded files remain under storage/<id>/import. On standard Linux Docker the owner UID and GID are 20000 plus the profile ID. Allow space for indexes, exports and temporary files. TGZ mail streams are read sequentially. ZIP and PST extraction may need more space.\par}
 {\pard\sa100\fs22 Import EML, EMLX, MSG, mbox, Takeout, PST/OST, ZIP, TAR, Thunderbird profiles with extensionless mailboxes and .sbd trees or Maildir cur/new. MSF indexes alone cannot restore mail. Deleted messages are skipped.\par}

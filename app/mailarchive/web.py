@@ -7,6 +7,7 @@ from datetime import datetime
 import re
 import secrets
 
+from .public_url import PREFIX
 from .diagnostics import install, tr, job
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
@@ -254,7 +255,7 @@ def _cid_map(root: ms.Node, eid: int) -> dict[str, str]:
     m = {}
     for n in root.walk():
         if n.kind == "leaf":
-            url = f"/api/emails/{eid}/parts/{n.path}?inline=1"
+            url = f"{PREFIX}/api/emails/{eid}/parts/{n.path}?inline=1"
             if n.content_id:
                 m["cid:" + n.content_id] = url
             loc = n.hdr.get("Content-Location") if n.hdr else None

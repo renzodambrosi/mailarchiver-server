@@ -21,7 +21,7 @@ services:
     mem_limit: 2g
     security_opt: ["no-new-privileges:true"]
   server:
-    image: mailarchiver-server:1.0.1
+    image: mailarchiver-server:1.0.2
     build: ./app
     restart: unless-stopped
     stop_grace_period: 45s

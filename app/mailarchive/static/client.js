@@ -1,13 +1,13 @@
 (()=>{
 const post=(path,body)=>api(path,{method:"POST",body});
 const guard=fn=>async e=>{e.preventDefault();try{await fn(e)}catch(err){toast(err.message,9000)}};
-api("/auth/me").then(me=>{
+api("__APP__/auth/me").then(me=>{
   $("#admin-link").hidden=!me.admin;
   $("#profile").textContent=me.login;$("#profile").disabled=!me.local;
   $("#profile").onclick=()=>$("#password-box").showModal();
 });
 $("#password-box form").onsubmit=guard(async e=>{
-  await post("/auth/password",Object.fromEntries(new FormData(e.target)));location.replace("/login");
+  await post("__APP__/auth/password",Object.fromEntries(new FormData(e.target)));location.replace("__APP__/login");
 });
 const result=$("#up-result"),progress=$("#up-progress"),go=$("#upload-go"),stop=$("#upload-stop");
 let paused=false;
@@ -15,7 +15,7 @@ async function migrate(path){
   const f=$("#light-key").files[0];
   if(f&&f.size!==32)throw Error("La chiave deve essere di 32 byte");
   const key=f?btoa(String.fromCharCode(...new Uint8Array(await f.arrayBuffer()))):"";
-  await post("/api/light",{path,key});$("#light-key").value="";showTab("jobs");
+  await post("__APP__/api/light",{path,key});$("#light-key").value="";showTab("jobs");
 }
 $("#light-go").onclick=guard(()=>migrate($("#light-path").value));
 stop.onclick=()=>{paused=true};
@@ -25,26 +25,26 @@ go.onclick=guard(async()=>{
   try{
     const bytes=await new Blob([f.slice(0,65536),f.slice(-65536)]).arrayBuffer();
     const sample=crypto.subtle?btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)))):"";
-    let {id,offset,chunk}=await post("/api/uploads",{name:f.name,size:f.size,stamp:f.lastModified,sample});
+    let {id,offset,chunk}=await post("__APP__/api/uploads",{name:f.name,size:f.size,stamp:f.lastModified,sample});
     progress.max=f.size;progress.value=offset;
     while(offset<f.size){
       if(paused){result.textContent="In pausa. Premi Carica e importa per riprendere.";return}
-      const r=await fetch("/api/uploads/"+id+"?offset="+offset,{method:"PUT",body:f.slice(offset,offset+chunk)});
+      const r=await fetch("__APP__/api/uploads/"+id+"?offset="+offset,{method:"PUT",body:f.slice(offset,offset+chunk)});
       if(!r.ok)throw Error("Trasferimento interrotto. Riprova per riprendere.");
       offset=(await r.json()).offset;progress.value=offset;
       result.textContent=fmtBytes(offset)+" / "+fmtBytes(f.size)+" · "+(100*offset/f.size).toFixed(1)+"%";
     }
-    const {path}=await post("/api/uploads/"+id+"/finish",{});
+    const {path}=await post("__APP__/api/uploads/"+id+"/finish",{});
     result.textContent="Caricato in "+path;
     if(/\.(sqlite3?|db)$/i.test(path)){$("#light-path").value=path;await migrate(path)}
-    else{await post("/api/import/path",{root:"1",path,backup_password:$("#restore-password").value,vfolder:$("#import-vfolder").value});showTab("jobs")}
+    else{await post("__APP__/api/import/path",{root:"1",path,backup_password:$("#restore-password").value,vfolder:$("#import-vfolder").value});showTab("jobs")}
   }finally{go.disabled=false;stop.disabled=true}
 });
 const box=$("#auto-box"),form=box.querySelector("form");
 document.addEventListener("click",e=>{
   const id=e.target.dataset.auto;if(!id)return;
   guard(async()=>{
-    const a=(await api("/api/accounts")).find(x=>x.id===Number(id));
+    const a=(await api("__APP__/api/accounts")).find(x=>x.id===Number(id));
     if(!a.enabled)toast("Per attivare la pianificazione abilita anche la casella in Modifica account.",7000);
     for(const input of form.elements)if(input.name){if(input.type==="checkbox")input.checked=!!a[input.name];else input.value=a[input.name]}
     form.dataset.id=id;box.showModal();
@@ -57,7 +57,7 @@ form.onsubmit=guard(async()=>{
   if(+data.retention_days&&!confirm(data.retention_mode==="permanent"?
     "Attenzione! Le email più vecchie di "+data.retention_days+" giorni verranno eliminate definitivamente dal server IMAP dopo le sincronizzazioni scelte. Confermi?":
     "Spostare automaticamente nel cestino remoto le email archiviate più vecchie di "+data.retention_days+" giorni?"))return;
-  await post("/api/accounts/"+form.dataset.id+"/automation",data);box.close();toast("Automazione salvata");
+  await post("__APP__/api/accounts/"+form.dataset.id+"/automation",data);box.close();toast("Automazione salvata");
 });
 })();
 (()=>{
@@ -67,7 +67,7 @@ async function load(n=1){
   const revision=++seq,p=new URLSearchParams(new FormData(form));
   p.set("page",n);p.set("sort",sort);p.set("desc",desc);
   const domainMode=p.has("domains"),role=p.get("role");
-  const url="/api/addresses?";
+  const url="__APP__/api/addresses?";
   $("#address-info").textContent="Ricerca…";
   const data=await api(url+p);
   if(revision!==seq)return;
@@ -117,7 +117,7 @@ for(const button of $$("[data-sort-addr]"))button.onclick=()=>{
 };
 })();
 (async()=>{
- const info=await api("/auth/deposit");
+ const info=await api("__APP__/auth/deposit");
  const en=document.documentElement.lang==="en";
  const panel=document.createElement("details");panel.className="card";
  const label=document.createElement("summary");label.textContent=en?"IMAP deposit":"Deposito IMAP";panel.append(label);
@@ -133,7 +133,7 @@ for(const button of $$("[data-sort-addr]"))button.onclick=()=>{
  async function change(enabled){
   if(!off.hidden&&!confirm(en?"Revoke the current deposit password?":"Revocare la password di deposito attuale?"))return;
   try{
-   const result=await api("/auth/deposit",{method:"POST",body:{enabled}});
+   const result=await api("__APP__/auth/deposit",{method:"POST",body:{enabled}});
    pw.hidden=!enabled;pw.value=result.password||"";update(enabled);
    if(enabled){pw.select();toast(en?"Copy this password now. It is shown once.":"Copia subito la password. Viene mostrata una sola volta.",9000)}
   }catch(e){toast(e.message)}

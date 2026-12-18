@@ -1,5 +1,11 @@
 # Mail Archiver Server
 
+## 1.0.2
+
+- Supporto ai sottopercorsi Nginx tramite PUBLIC_URL, inclusi cookie, reindirizzamenti, callback e immagini incorporate.
+- Esempi con e senza sottopercorso nei README e nei manuali RTF in entrambe le lingue.
+- Nginx subpath hosting through PUBLIC_URL with scoped cookies, redirects, callback URLs and inline images. Both guides include root and subpath configurations.
+
 ## 1.0.1
 
 - La diagnostica, gli errori API e lo storico delle attività seguono la lingua selezionata, anche per le attività precedenti.
