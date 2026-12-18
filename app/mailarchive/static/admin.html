@@ -1,0 +1,11 @@
+<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Amministrazione · Mail Archiver</title>
+<link rel="stylesheet" href="/assets/server.css"><header><strong>Mail Archiver Server</strong><nav><a href="/desktop">Archivio</a><form action="/auth/logout" method="post"><button>Esci</button></form></nav></header>
+<main><div class="line"><h1>Amministrazione</h1><button id="new" class="primary">Nuovo utente</button></div><p id="status"></p><div id="list"></div></main>
+<dialog id="edit"><form id="member"><h2>Utente</h2><label>Nome di accesso<input name="login" required pattern="[a-z0-9._\-]+"></label>
+<label>Password locale · almeno 12 caratteri<input name="password" type="password" autocomplete="new-password" minlength="12" placeholder="Lascia vuoto per non cambiarla"></label>
+<label>ID utente Keycloak (sub)<input name="sub" autocomplete="off"></label>
+<label><input name="sso_only" type="checkbox"> Solo accesso Keycloak</label>
+<label><input name="admin" type="checkbox"> Amministratore</label><label><input name="enabled" type="checkbox"> Attivo</label>
+<p>Disattivando l’utente chiudi le sessioni e fermi le attività. L’archivio rimane sul server.</p>
+<output></output><div class="line"><button class="primary">Salva</button><button type="button" id="cancel">Annulla</button></div></form></dialog>
+<script src="/assets/admin.js"></script></html>

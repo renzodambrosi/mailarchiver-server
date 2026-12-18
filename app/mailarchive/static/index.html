@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mail Archiver Server</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">Mail Archiver Server</div>
+  <nav>
+    <button data-tab="search" class="active">Archivio</button>
+    <button data-tab="addresses">Indirizzi</button>
+    <button data-tab="import">Importa</button>
+    <button data-tab="accounts">Account IMAP</button>
+    <button data-tab="filters">Filtri</button>
+    <button data-tab="jobs">Attività <span id="jobs-badge" class="badge hidden"></span></button>
+    <button data-tab="export">Esporta / Manutenzione</button>
+  </nav>
+  <a href="/mobile">Mobile</a><a href="/admin" id="admin-link" hidden>Utenti</a>
+  <button id="profile"></button><form action="/auth/logout" method="post"><button>Esci</button></form>
+  <div id="stats" class="stats" title="Clic per i dettagli dell'indicizzazione"></div>
+</header>
+
+<main>
+<!-- ============ RICERCA ============ -->
+<section id="tab-search" class="tab active">
+ <div class="archive-layout">
+  <aside class="tree-panel">
+    <div class="tree-title"><span>Cartelle</span><span>
+      <button type="button" id="tree-new" class="icon-btn" title="Nuova cartella (dentro quella selezionata)">＋</button>
+      <button type="button" id="tree-hide" class="icon-btn" title="Nascondi le cartelle">«</button></span></div>
+    <div id="folder-tree" class="tree"></div>
+  </aside>
+  <div id="tree-splitter" class="splitter" title="Trascina per cambiare la larghezza · doppio clic per nascondere"></div>
+  <div class="archive-main">
+  <div id="view-title" class="view-title"></div>
+  <form id="search-form" class="searchbar">
+    <button type="button" id="tree-show" class="hidden" title="Mostra le cartelle">📁 Cartelle »</button>
+    <input id="q" type="search" placeholder="Cerca ovunque: testo, mittente, destinatari, oggetto, allegati, documenti, OCR…" autocomplete="off">
+    <button type="submit" class="primary">Cerca</button>
+    <button type="button" id="adv-toggle">Ricerca avanzata ▾</button>
+    <button type="button" id="reset">Azzera</button>
+  </form>
+  <div id="adv" class="adv hidden">
+    <div class="adv-row">
+      <label>Intervallo date</label>
+      <input type="date" id="date_from"> <span>→</span> <input type="date" id="date_to">
+      <label class="chk"><input type="checkbox" id="has_att"> solo con allegati</label>
+      <label class="chk">Cartella <select id="vfolder"><option value="">tutte le cartelle</option></select></label>
+    </div>
+    <div id="adv-fields"></div>
+    <div class="adv-actions"><button type="button" id="make-filter">Crea filtro da questa ricerca</button></div>
+    <p class="hint">Ogni campo si combina con il precedente secondo il selettore E/O, da sinistra a destra.
+      Nei campi testo valgono "frase esatta", <code>-escludi</code> e <code>or</code>.</p>
+  </div>
+
+  <div class="results-bar">
+    <span id="count"></span>
+    <span id="sel-count"></span>
+    <span class="pager">
+      <select id="size"><option>25</option><option selected>50</option><option>100</option><option>200</option></select>
+      <button id="prev">‹</button> <span id="pageinfo"></span> <button id="next">›</button>
+    </span>
+  </div>
+  <div class="actions-bar">
+    <select id="act-sel" class="act-select" disabled title="Seleziona delle email con le caselle a sinistra">
+      <option value="">Azioni sui selezionati…</option>
+        <option value="assign">📁 Assegna a cartella…</option>
+        <option value="export">⬇ Esporta in un file (mbox o EML)…</option>
+        <option value="adel">🗑 Elimina dall'archivio locale…</option>
+        <option value="del">⚠ Elimina dal server IMAP…</option>
+    </select>
+    <select id="act-all" class="act-select">
+      <option value="">Azioni su tutti i risultati…</option>
+        <option value="assign">📁 Assegna a cartella…</option>
+        <option value="export">⬇ Esporta in un file (mbox o EML)…</option>
+        <option value="adel">🗑 Elimina dall'archivio locale…</option>
+        <option value="del">⚠ Elimina dal server IMAP…</option>
+    </select>
+  </div>
+  <div id="busy" class="busy hidden"><span class="spinner"></span> <span id="busy-text">Ricerca in corso…</span></div>
+  <div class="table-wrap">
+  <table id="results" class="grid">
+    <colgroup>
+      <col data-col="cb"><col data-col="date"><col data-col="from"><col data-col="to"><col data-col="cc">
+      <col data-col="bcc"><col data-col="subject"><col data-col="attachments">
+    </colgroup>
+    <thead><tr>
+      <th class="cb"><input type="checkbox" id="sel-all"></th>
+      <th data-sort="date" class="sortable">Data</th>
+      <th data-sort="from" class="sortable">Da</th>
+      <th data-sort="to" class="sortable">A</th>
+      <th data-sort="cc" class="sortable">CC</th>
+      <th data-sort="bcc" class="sortable">CCN</th>
+      <th data-sort="subject" class="sortable">Oggetto</th>
+      <th data-sort="attachments" class="sortable">Allegati</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+  </div>
+ </div>
+</section>
+
+<!-- ============ IMPORT ============ -->
+<section id="tab-addresses" class="tab">
+<h2>Indirizzi</h2>
+<form id="address-form">
+<select name="role"><option value="all">Tutti</option><option value="sender">Mittenti</option><option value="recipient">Destinatari</option></select>
+<input name="q" type="search" placeholder="Indirizzo o dominio">
+<label><input name="domains" value="true" type="checkbox"> Raggruppa per dominio</label>
+<button>Cerca</button> <a id="address-csv" class="btn">Esporta CSV</a>
+</form>
+<p id="address-info"></p><table class="grid"><thead><tr><th><button data-sort-addr="value">Indirizzo / dominio ↕</button></th><th><button data-sort-addr="n">Email ↕</button></th></tr></thead><tbody id="addresses"></tbody></table>
+<button id="addr-back">Indietro</button> <span id="addr-page"></span> <button id="addr-next">Avanti</button></section>
+<section id="tab-import" class="tab">
+  <h2>Carica nel tuo archivio</h2>
+  <div class="card">
+  <p>Scegli un file oppure seleziona di nuovo lo stesso file per riprendere il trasferimento.</p>
+  <input id="upload-file" type="file"><button id="upload-go" class="primary">Carica e importa</button>
+  <button id="upload-stop" disabled>Pausa</button>
+  <progress id="up-progress" value="0" max="1"></progress> <output id="up-result"></output>
+  <details id="migration"><summary>Migrazione da Mail Archiver Light</summary>
+  <p>Carica il backup SQLite oppure indica un percorso relativo alla tua cartella di importazione.
+  Per le credenziali Linux e macOS seleziona anche credentials.key. Senza chiave dovrai reinserire le credenziali. Account e filtri importati restano disattivati.</p>
+  <label>Chiave facoltativa <input type="file" id="light-key"></label>
+  <input id="light-path" placeholder="archivio.sqlite"><button id="light-go">Importa SQLite già sul server</button>
+  </details></div>
+  <h2>Cartella personale sul server</h2>
+  <p class="hint">EML, EMLX, MSG, mbox, Takeout, PST, OST, ZIP, TAR, TGZ e sottocartelle.</p>
+  <div class="import-roots" id="import-roots"></div>
+  <div id="browser" class="browser hidden">
+    <div class="crumbs" id="crumbs"></div>
+    <div class="browser-actions">
+      <button id="import-here" class="primary">Importa l'intera cartella corrente</button>
+      <input id="import-vfolder" placeholder="cartella di destinazione nell'archivio (facoltativa)" title="Le sottocartelle del file importato vengono create dentro questa cartella; con Google Takeout anche le etichette">
+    </div>
+    <table class="grid"><thead><tr><th>Nome</th><th>Dimensione</th><th></th></tr></thead><tbody id="entries"></tbody></table>
+  </div>
+
+</section>
+
+<!-- ============ ACCOUNT ============ -->
+<section id="tab-accounts" class="tab">
+  <h2>Account IMAP collegati</h2>
+  <table class="grid" id="acc-table"><thead><tr><th>Nome</th><th>Provider</th><th>Utente</th><th>Ultima sincronizzazione</th><th>Stato</th><th></th></tr></thead><tbody></tbody></table>
+  <h3 id="acc-form-title">Nuovo account</h3>
+  <form id="acc-form" class="form">
+    <input type="hidden" name="id">
+    <label>Nome <input name="name" required placeholder="es. Gmail personale"></label>
+    <label>Provider
+      <select name="provider">
+        <option value="gmail">Gmail (password per le app)</option>
+        <option value="office365">Microsoft 365 / Outlook (OAuth2)</option>
+        <option value="generic">Altro IMAP</option>
+      </select></label>
+    <label>Server <input name="host" placeholder="automatico per Gmail/Office365"></label>
+    <label>Porta <input name="port" type="number" placeholder="993"></label>
+    <label class="chk"><input type="checkbox" name="use_ssl" checked> SSL/TLS (se disattivato richiede STARTTLS)</label>
+    <label class="chk"><input type="checkbox" name="tls_verify" checked> verifica certificato TLS</label>
+    <label>Utente <input name="username" required></label>
+    <label>Autenticazione
+      <select name="auth_type"><option value="password">Password / password per le app</option><option value="oauth2_ms">OAuth2 Microsoft</option></select></label>
+    <label>Password <input name="password" type="password" autocomplete="new-password" placeholder="vuota = invariata"></label>
+    <label>Cartelle escluse <input name="folders_exclude" placeholder="es. Spam, \Junk (oltre a IMAP_EXCLUDE_FOLDERS)"></label>
+    <label class="chk"><input type="checkbox" name="enabled" checked> Abilita la pianificazione configurata in Automazione</label>
+    <div class="form-actions"><button class="primary" type="submit">Salva</button> <button type="button" id="acc-new">Nuovo</button></div>
+  </form>
+
+  <h3>Cancellare dal server le email già archiviate, per intervallo di date</h3>
+  <form id="range-form" class="form">
+    <label>Account <select name="account" id="range-account"></select></label>
+    <label>Dal <input type="date" name="date_from"></label>
+    <label>Al <input type="date" name="date_to"></label>
+    <label>Modalità <select name="mode"><option value="trash">Sposta nel Cestino</option><option value="permanent">Cancella definitivamente</option></select></label>
+    <div class="form-actions"><button class="primary" type="submit">Simula (nessuna cancellazione)</button></div>
+  </form>
+  <p class="hint">Vengono cancellate dal server solo le email presenti nell'archivio e verificate (ricostruzione byte per byte),
+    riconosciute tramite Message-ID (o hash del contenuto se manca). Prima viene sempre eseguita una simulazione.</p>
+</section>
+
+<!-- ============ ATTIVITÀ ============ -->
+<section id="tab-filters" class="tab">
+  <h2>Filtri</h2>
+  <p class="hint">Le email nuove (sincronizzazioni, importazioni, server IMAP di deposito) vengono confrontate con i filtri
+    attivi dal primo all'ultimo: il <b>primo</b> che corrisponde esegue la sua azione e i successivi non vengono considerati.
+    Usa ↑ ↓ per cambiare la priorità. Ogni filtro ha una coda di azioni eseguite in ordine; se un'azione non riesce le
+    successive non vengono eseguite. Un filtro senza azioni ferma comunque il controllo: serve per le eccezioni da
+    mettere prima di un filtro più generale. "Applica adesso" esegue la coda su tutte le email dell'archivio che
+    corrispondono al filtro. I filtri si creano dalla ricerca avanzata con "Crea filtro da questa ricerca" e valgono solo
+    per le email che arrivano dopo; per quelle già presenti usa "Applica adesso".
+    Se un filtro cerca nel testo o negli allegati, le email vengono controllate quando i loro allegati sono indicizzati.</p>
+  <div id="filters-pending" class="hint"></div>
+  <div class="table-wrap"><table class="grid" id="filters-table">
+    <thead><tr><th>#</th><th>Attivo</th><th>Nome</th><th>Condizioni</th><th>Azione</th><th>Corrispondenze</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+</section>
+
+<section id="tab-jobs" class="tab">
+  <h2>Attività</h2>
+  <div class="jobs-actions">
+    <button id="jobs-clean-done">Pulisci completate</button>
+    <button id="jobs-clean-error">Pulisci quelle in errore</button>
+    <span class="hint">Toglie solo le voci dall'elenco: email, file esportati e indicizzazione non vengono toccati.
+      Le attività in corso o in coda restano.</span>
+  </div>
+  <table class="grid" id="jobs-table"><thead><tr><th>#</th><th>Tipo</th><th>Dettagli</th><th>Stato</th><th>Avanzamento</th><th>Messaggio</th><th></th></tr></thead><tbody></tbody></table>
+  <pre id="job-log" class="log hidden"></pre>
+</section>
+
+<!-- ============ EXPORT ============ -->
+<section id="tab-export" class="tab">
+  <h2>Esporta l'intero archivio</h2>
+  <p class="hint">Crea un file .tar.gz con tutte le email (EML originali, verificati con hash), cartelle, flag e testo già estratto/OCR:
+    si importa in una nuova istanza senza ripetere l'indicizzazione. Il file viene salvato in <code>EXPORT_DIR</code>.</p>
+  <button id="do-export" class="primary">Avvia esportazione</button>
+  <table class="grid" id="exports"><thead><tr><th>File</th><th>Dimensione</th><th></th></tr></thead><tbody></tbody></table>
+  <h2>Indicizzazione</h2>
+  <div id="index-stats" class="card"></div>
+  <div class="card index-card">
+    <div class="idx-head"><b id="idx-state">…</b><span id="idx-pct"></span></div>
+    <div class="idx-bar"><div id="idx-fill"></div></div>
+    <div id="idx-numbers" class="idx-numbers"></div>
+    <div id="idx-current" class="hint"></div>
+    <details class="idx-help">
+      <summary>Cosa significano questi numeri?</summary>
+      <p>Ogni email viene divisa in <b>parti</b>: il corpo in testo, quello in HTML e ogni allegato. <b>Indicizzare</b>
+        una parte significa estrarne il testo (da PDF, Word, Excel…, con OCR se serve) per poterla trovare con la ricerca.
+        L'email si può aprire, cercare per mittente/oggetto ed esportare anche prima che i suoi allegati siano indicizzati.</p>
+      <ul>
+        <li><b>Da indicizzare</b>: parti in coda, non ancora elaborate.</li>
+        <li><b>In elaborazione</b>: parti che il worker sta elaborando adesso, in parallelo (<code>EXTRACT_WORKERS</code>).</li>
+        <li><b>Indicizzate</b>: testo estratto e cercabile. <b>Senza testo</b>: parti che non contengono testo da cercare
+          (immagini piccole, firme, file binari).</li>
+        <li><b>In errore</b>: non è stato possibile estrarre il testo (file protetto da password, danneggiato, formato non
+          supportato, tempo scaduto). <b>L'email resta archiviata integralmente</b> e l'allegato si può aprire e scaricare:
+          solo il suo contenuto non è cercabile. Clicca il numero per vedere quali sono e perché.</li>
+        <li><b>Con OCR</b>: immagini, documenti Office o PDF scansionati il cui testo è stato letto con il riconoscimento ottico dei caratteri.
+          È la parte più lenta dell'indicizzazione.</li>
+      </ul>
+    </details>
+  </div>
+  <button id="reindex-errors">Riprova le parti in errore</button>
+  <button data-retry="empty">Riprova le parti senza testo</button>
+  <button data-retry="office">Reindicizza Office e OpenDocument</button>
+  <button id="reindex-all">Reindicizza tutto</button>
+  <div id="idx-errors" class="hidden">
+    <h3>Parti in errore</h3>
+    <div id="idx-err-summary" class="idx-err-summary"></div>
+    <div class="table-wrap"><table class="grid" id="idx-err-table">
+      <thead><tr><th>Email</th><th>Allegato</th><th>Tipo</th><th>Dimensione</th><th>Motivo</th></tr></thead><tbody></tbody>
+    </table></div>
+  </div>
+  <h2>Spazio su disco</h2>
+  <p class="hint">Dopo aver eliminato molte email lo spazio viene riutilizzato dal database, ma non restituito al disco.
+    "Compatta database" lo restituisce (VACUUM FULL): durante l'operazione archivio e importazioni restano bloccati,
+    eseguila quando non ci sono altre attività.</p>
+  <button id="vacuum">Compatta database</button>
+</section>
+</main>
+
+<!-- ============ DETTAGLIO EMAIL ============ -->
+<div id="viewer" class="overlay hidden">
+  <div class="panel">
+    <div class="panel-head">
+      <div id="v-meta"></div>
+      <div class="v-actions">
+        <button id="v-remote">Carica immagini remote</button>
+        <a id="v-eml" class="btn">Scarica .eml</a>
+        <a id="v-src" class="btn" target="_blank">Sorgente</a>
+        <button id="v-del">Elimina dal server…</button>
+        <button id="v-close" class="close">✕</button>
+      </div>
+    </div>
+    <div class="v-tabs">
+      <button data-vt="body" class="active">Contenuto</button>
+      <button data-vt="headers">Intestazioni</button>
+      <button data-vt="parts">Parti e testo indicizzato</button>
+      <button data-vt="locs">Provenienza</button>
+    </div>
+    <div id="v-atts" class="atts"></div>
+    <div class="v-body">
+      <iframe id="v-frame" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
+      <div id="v-headers" class="hidden"></div>
+      <div id="v-parts" class="hidden"></div>
+      <div id="v-locs" class="hidden"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ DIALOGO CANCELLAZIONE ============ -->
+<div id="deldlg" class="overlay hidden">
+  <div class="dialog">
+    <h3>Cancella dal server IMAP</h3>
+    <p id="del-desc"></p>
+    <label>Account <select id="del-account"></select></label>
+    <label>Modalità <select id="del-mode"><option value="trash">Sposta nel Cestino</option><option value="permanent">Cancella definitivamente</option></select></label>
+    <label class="chk danger-text"><input type="checkbox" id="del-local"> Eliminare anche dall'archivio locale</label>
+    <div id="del-local-warn" class="warn hidden">
+      <b>Attenzione:</b> le email cancellate dal server verranno eliminate <b>anche dall'archivio locale</b>.
+      Saranno <b>perse per sempre</b>, sia in locale sia sul server: non sarà più possibile recuperarle né
+      riscaricarle. Le email selezionate che non vengono trovate sul server restano nell'archivio.
+    </div>
+    <div id="del-result" class="card hidden"></div>
+    <div class="form-actions">
+      <button id="del-sim" class="primary">Simula</button>
+      <button id="del-go" class="danger hidden">Conferma cancellazione</button>
+      <button id="del-cancel">Chiudi</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ SINCRONIZZAZIONE ============ -->
+<div id="syncdlg" class="overlay hidden">
+  <div class="dialog">
+    <h3>Sincronizza <span id="sync-acc"></span></h3>
+    <p class="hint">Scarica solo le email che non sono già nell'archivio. Puoi limitarla a un intervallo per non
+      riscansionare tutto l'account: vale la data e ora di ricezione sul server. Lascia vuoto per non porre limiti.</p>
+    <div class="quick-range">
+      <button type="button" data-hours="0">Tutto</button>
+      <button type="button" data-hours="24">Ultime 24 ore</button>
+      <button type="button" data-hours="168">Ultimi 7 giorni</button>
+      <button type="button" data-hours="720">Ultimi 30 giorni</button>
+      <button type="button" data-since-last="1" id="sync-since-last">Dall'ultima sincronizzazione</button>
+    </div>
+    <label>Da (data e ora, facoltativo) <input type="datetime-local" id="sync-from"></label>
+    <label>Fino a (data e ora, facoltativo) <input type="datetime-local" id="sync-to"></label>
+    <div class="form-actions">
+      <button id="sync-go" class="primary">Sincronizza</button>
+      <button id="sync-cancel">Annulla</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ AZIONE DEL FILTRO ============ -->
+<div id="fadlg" class="overlay hidden">
+  <div class="dialog">
+    <h3>Aggiungi azione al filtro <span id="fa-name"></span></h3>
+    <p class="hint" id="fa-pos"></p>
+    <label>Azione <select id="fa-action">
+      <option value="assign">📁 Assegna a cartella</option>
+      <option value="export">⬇ Esporta in un file (mbox o EML)</option>
+      <option value="adel">🗑 Elimina dall'archivio locale</option>
+      <option value="del">⚠ Elimina dal server IMAP</option>
+    </select></label>
+    <div data-fa="assign">
+      <label>Cartella <input id="fa-folder" list="folder-list" autocomplete="off" placeholder="es. Clienti/Rossi — se non esiste viene creata"></label>
+      <label class="chk"><input type="checkbox" id="fa-excl"> Togli l'assegnazione alle altre cartelle, lasciando solo questa</label>
+    </div>
+    <div data-fa="export">
+      <label class="radio"><input type="radio" name="fa-fmt" value="mbox" checked><span><b>mbox</b></span></label>
+      <label class="radio"><input type="radio" name="fa-fmt" value="tgz"><span><b>.tar.gz con i file EML</b></span></label>
+      <p class="hint">Ad ogni gruppo di email nuove che corrispondono viene creato un file <code>filtro-…</code> in EXPORT_DIR.</p>
+    </div>
+    <div data-fa="adel">
+      <label class="radio"><input type="radio" name="fa-adel" value="purge" checked><span><b>Solo i dati</b> (cestino
+        locale): allegati e testo eliminati, restano i dati per riconoscerle, così la sincronizzazione non le riscarica.</span></label>
+      <label class="radio"><input type="radio" name="fa-adel" value="full"><span><b>Completamente</b>: usala dopo averle
+        eliminate dal server, altrimenti la sincronizzazione successiva le riscarica.</span></label>
+      <p class="hint">Dopo questa azione non se ne possono aggiungere altre.</p>
+    </div>
+    <div data-fa="del">
+      <label>Account <select id="fa-account"></select></label>
+      <label>Modalità <select id="fa-mode"><option value="trash">Sposta nel Cestino del server</option><option value="permanent">Cancella definitivamente</option></select></label>
+      <label class="chk danger-text"><input type="checkbox" id="fa-local"> Eliminare anche dall'archivio locale
+        (dopo non si possono aggiungere altre azioni)</label>
+      <div class="warn">Le email nuove che corrispondono verranno cancellate dal server subito dopo l'archiviazione, senza
+        simulazione (solo quelle verificate byte per byte nell'archivio). <span id="fa-local-warn" class="hidden"><b>Con
+        "anche dall'archivio locale" saranno perse per sempre, sia in locale sia sul server.</b></span></div>
+    </div>
+    <div class="form-actions">
+      <button id="fa-save" class="primary">Aggiungi</button>
+      <button id="fa-cancel">Annulla</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ ASSEGNA CARTELLA ============ -->
+<div id="assigndlg" class="overlay hidden">
+  <div class="dialog">
+    <h3>Assegna a cartella</h3>
+    <p id="assign-desc"></p>
+    <label>Cartella <input id="assign-folder" list="folder-list" autocomplete="off"
+      placeholder="es. Clienti/Rossi — se non esiste viene creata"></label>
+    <datalist id="folder-list"></datalist>
+    <label class="chk"><input type="checkbox" id="assign-excl"> Togli l'assegnazione alle altre cartelle, lasciando solo questa</label>
+    <p class="hint">Le cartelle sono dell'archivio: sul server IMAP non cambia nulla. Le email restano collegate alla loro
+      provenienza (account e cartella remota), quindi non vengono riscaricate né perdono la possibilità di essere
+      cancellate dal server.</p>
+    <div id="assign-result" class="card hidden"></div>
+    <div class="form-actions">
+      <button id="assign-go" class="primary">Assegna</button>
+      <button id="assign-cancel">Chiudi</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ ESPORTA SELEZIONE ============ -->
+<div id="expdlg" class="overlay hidden">
+  <div class="dialog">
+    <h3>Esporta in un file</h3>
+    <p id="exp-desc"></p>
+    <label class="radio"><input type="radio" name="exp-fmt" value="mbox" checked>
+      <span><b>mbox</b> (un unico file)<br><small>Si apre con Thunderbird (estensione ImportExportTools NG), Apple Mail,
+      e si reimporta in questo archivio.</small></span></label>
+    <label class="radio"><input type="radio" name="exp-fmt" value="tgz">
+      <span><b>.tar.gz con i file EML</b><br><small>Un file .eml per email, originale byte per byte, in sottocartelle come
+      nell'archivio. Gli .eml si aprono con Outlook, Thunderbird e quasi tutti i client.</small></span></label>
+    <label class="radio disabled"><input type="radio" name="exp-fmt" value="pst" disabled>
+      <span><b>PST</b> (non disponibile)<br><small>Non esistono strumenti liberi in grado di scrivere file PST: Outlook
+      importa però gli .eml trascinandoli in una cartella, oppure si passa da Thunderbird.</small></span></label>
+    <p class="hint">Le email nel cestino locale vengono escluse (non hanno più il contenuto). Il file viene salvato anche
+      nella cartella <code>EXPORT_DIR</code> ed è elencato in Esporta / Manutenzione.</p>
+    <div id="exp-result" class="card hidden"></div>
+    <div class="form-actions">
+      <button id="exp-go" class="primary">Esporta</button>
+      <button id="exp-cancel">Chiudi</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ ELIMINAZIONE DALL'ARCHIVIO ============ -->
+<div id="adeldlg" class="overlay hidden">
+  <div class="dialog">
+    <h3>Elimina dall'archivio locale</h3>
+    <p id="adel-desc"></p>
+    <label class="radio"><input type="radio" name="adel-mode" value="purge" checked>
+      <span><b>Eliminare solo i dati</b> (non verranno reimportate durante la sincronizzazione)<br>
+      <small>Le email vanno nel <b>cestino locale</b>: vengono eliminati allegati, testo e contenuto indicizzato
+      per liberare spazio. Restano data, mittente, destinatari, oggetto, nomi degli allegati e intestazioni, per
+      riconoscerle e per non riscaricarle dal server.</small></span></label>
+    <label class="radio"><input type="radio" name="adel-mode" value="full">
+      <span><b>Eliminare completamente</b> (verranno reimportate durante la sincronizzazione)<br>
+      <small>Le email spariscono dall'archivio. Se sono ancora su un account IMAP collegato verranno riscaricate
+      alla prossima sincronizzazione; quelle importate da file tornano solo reimportando il file.</small></span></label>
+    <div id="adel-result" class="card hidden"></div>
+    <div class="form-actions">
+      <button id="adel-go" class="danger">Elimina</button>
+      <button id="adel-cancel">Annulla</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ AUTORIZZAZIONE MICROSOFT ============ -->
+<div id="oauthdlg" class="overlay hidden">
+  <div class="dialog">
+    <h3>Autorizza account Microsoft</h3>
+    <p>Si apre la pagina di accesso Microsoft in una nuova scheda (come in Thunderbird). Dopo l'accesso verrai
+      riportato a Mail Archive e l'account risulterà collegato.</p>
+    <div class="form-actions"><a id="oauth-open" class="btn primary" target="_blank" rel="noopener">Apri l'accesso Microsoft</a></div>
+    <div id="oauth-status" class="card">In attesa dell'accesso…</div>
+    <details>
+      <summary>La pagina finale dice "impossibile raggiungere il sito"?</summary>
+      <p class="hint">Succede se il browser non è sulla stessa macchina di Mail Archive (il redirect va a
+        <code id="oauth-redirect"></code>). Copia l'indirizzo completo dalla barra del browser e incollalo qui.</p>
+      <input id="oauth-paste" placeholder="http://localhost:…/api/oauth/ms/callback?code=…&amp;state=…">
+      <div class="form-actions"><button id="oauth-paste-go">Completa</button></div>
+    </details>
+    <details>
+      <summary>Alternativa: codice dispositivo</summary>
+      <p class="hint">Accedi da qualsiasi dispositivo su microsoft.com/devicelogin con un codice.
+        Richiede "Allow public client flows" nella registrazione dell'app.</p>
+      <div class="form-actions"><button id="oauth-device">Usa codice dispositivo</button></div>
+      <div id="device-box" class="device-box hidden">
+        <div>1. Apri <a id="device-url" target="_blank" rel="noopener"></a></div>
+        <div>2. Inserisci questo codice:</div>
+        <div class="device-code-row">
+          <input id="device-code" class="device-code" readonly>
+          <button id="device-copy" class="primary">Copia</button>
+        </div>
+        <div class="hint" id="device-expiry"></div>
+      </div>
+    </details>
+    <div class="form-actions"><button id="oauth-close">Chiudi</button></div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="/static/app.js"></script>
+<dialog id="password-box"><form class="form"><h2>Cambia password</h2>
+<label>Attuale <input type="password" name="old" required></label>
+<label>Nuova <input type="password" name="password" minlength="12" required></label>
+<button>Salva ed esci</button><button type="button" onclick="this.closest('dialog').close()">Annulla</button></form></dialog>
+<dialog id="auto-box"><form class="form"><h2>Sincronizzazione automatica</h2>
+<label>Ogni quanti minuti (0 per disattivare)<input type="number" min="0" max="525600" name="sync_minutes" required></label>
+<label>Intervallo<select name="sync_days"><option value="0">Dall’ultima sincronizzazione</option><option value="1">Ultime 24 ore</option><option value="7">Ultimi 7 giorni</option><option value="30">Ultimi 30 giorni</option></select></label>
+<label>Pulisci sul server le email archiviate più vecchie di questi giorni (0 per conservarle)<input type="number" name="retention_days" min="0" max="36500" required></label>
+<label>Operazione<select name="retention_mode"><option value="trash">Sposta nel cestino</option><option value="permanent">Elimina definitivamente dal server</option></select></label>
+<p>La pulizia riguarda anche i messaggi precedenti all’intervallo di sincronizzazione. La copia locale viene conservata.</p>
+<button>Salva</button><button type="button" onclick="this.closest('dialog').close()">Annulla</button></form></dialog>
+<script src="/assets/client.js"></script></body>
+</html>

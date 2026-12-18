@@ -1,0 +1,16 @@
+fastapi==0.115.*
+uvicorn[standard]==0.32.*
+psycopg[binary]==3.2.*
+psycopg-pool==3.2.*
+httpx==0.28.*
+cryptography>=43
+beautifulsoup4==4.12.*
+lxml>=5.3
+extract-msg>=0.52
+lingua-language-detector>=2.0
+pillow>=11
+python-magic==0.4.*
+
+PyJWT[crypto]>=2.10,<3
+PyNaCl>=1.5,<2
+argon2-cffi>=23

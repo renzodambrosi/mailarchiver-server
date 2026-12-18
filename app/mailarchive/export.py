@@ -1,0 +1,253 @@
+"""Esportazione/importazione dell'intero archivio in un formato portabile.
+
+Formato (tar, opzionalmente gzip):
+  manifest.json                   formato, versione, data
+  emails/<n>.json                 metadati: flag, cartelle/provenienza, testo estratto per parte (OCR incluso)
+  emails/<n>.eml                  messaggio ricostruito byte per byte (sha256 verificato)
+  accounts.json                   configurazione account IMAP (senza password/token)
+  summary.json                    conteggi finali
+
+L'importazione in una nuova istanza non ripete OCR/estrazione: usa il testo salvato.
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import tarfile
+import time
+from datetime import datetime
+
+from . import db
+from .config import settings
+from .jobs import JobCtx
+from .store import load_raw, sha256, store_message
+
+FORMAT = "mailarchive-export"
+VERSION = 1
+
+
+def _add(tar: tarfile.TarFile, name: str, data: bytes, mtime=None):
+    ti = tarfile.TarInfo(name)
+    ti.size = len(data)
+    ti.mtime = int(mtime or time.time())
+    tar.addfile(ti, io.BytesIO(data))
+
+
+def _jdump(o) -> bytes:
+    return json.dumps(o, ensure_ascii=False, default=str).encode()
+
+
+def export_job(ctx: JobCtx):
+    from .archive import ensure_writable
+
+    ensure_writable(settings.export_dir)
+    gz = ctx.params.get("compress", True)
+    name = f"mailarchive-{datetime.now().strftime('%Y%m%d-%H%M%S')}.tar" + (".gz" if gz else "")
+    tmp = os.path.join(settings.export_dir, "." + name + ".part")
+    final = os.path.join(settings.export_dir, name)
+    bad = n = 0
+    with db.conn() as c:
+        total = c.execute("SELECT count(*) AS n FROM emails").fetchone()["n"]
+        accounts = c.execute(
+            "SELECT id, name, provider, host, port, use_ssl, tls_verify, username, auth_type, folders_exclude FROM accounts"
+        ).fetchall()
+    accnames = {a["id"]: a["name"] for a in accounts}
+    ctx.update(total=total, progress=0, force=True)
+    with tarfile.open(tmp, "w:gz" if gz else "w", compresslevel=5) if gz else tarfile.open(tmp, "w") as tar:
+        _add(tar, "manifest.json", _jdump({"format": FORMAT, "version": VERSION, "created": datetime.now(),
+                                           "emails": total}))
+        last_id = 0
+        while True:
+            with db.conn() as c:
+                ids = [r["id"] for r in c.execute(
+                    "SELECT id FROM emails WHERE id > %s ORDER BY id LIMIT 200", (last_id,)).fetchall()]
+                if not ids:
+                    break
+                for eid in ids:
+                    last_id = eid
+                    with c.cursor() as cur:
+                        e = cur.execute(
+                            """SELECT raw_sha256, raw_size, seen, flagged, imported_at, purged_at, purged_headers,
+                                      preview, message_id, msgid_norm, date, date_header, subject, from_addr, to_addrs,
+                                      cc_addrs, bcc_addrs, reply_to, in_reply_to, references_hdr, attachments,
+                                      attachment_count, lang
+                               FROM emails WHERE id=%s""", (eid,)).fetchone()
+                        locs = cur.execute(
+                            """SELECT vfolder, source_type, source_path, account_id, folder, uidvalidity, uid,
+                                      internal_date, remote_deleted_at, hidden FROM email_locations WHERE email_id=%s""",
+                            (eid,)).fetchall()
+                        for l in locs:
+                            l["account"] = accnames.get(l.pop("account_id"))
+                        if e["purged_at"]:
+                            # cestino locale: solo i dati identificativi
+                            meta = {k: v for k, v in e.items() if k != "purged_headers"}
+                            meta["purged_headers_b64"] = base64.b64encode(bytes(e["purged_headers"] or b"")).decode()
+                            meta["locations"] = locs
+                            _add(tar, f"emails/{eid}.purged.json", _jdump(meta))
+                            n += 1
+                            continue
+                        raw = load_raw(cur, eid)
+                        if sha256(raw) != e["raw_sha256"]:
+                            bad += 1
+                            ctx.log(f"ATTENZIONE: email {eid} non corrisponde all'hash originale")
+                        parts = cur.execute(
+                            """SELECT path, text_content, text_lang, ocr, extract_method, extract_status
+                               FROM mime_parts WHERE email_id=%s AND kind='leaf'
+                                 AND extract_status IN ('done','skipped','error')""",
+                            (eid,)).fetchall()
+                    meta = {
+                        "sha256": e["raw_sha256"], "seen": e["seen"], "flagged": e["flagged"],
+                        "imported_at": e["imported_at"], "locations": locs,
+                        "parts": {p["path"]: {"text": p["text_content"], "lang": p["text_lang"], "ocr": p["ocr"],
+                                              "method": p["extract_method"], "status": p["extract_status"]}
+                                  for p in parts},
+                    }
+                    _add(tar, f"emails/{eid}.json", _jdump(meta))
+                    _add(tar, f"emails/{eid}.eml", raw)
+                    n += 1
+            ctx.update(progress=n, message=f"esportate {n}/{total}")
+        _add(tar, "accounts.json", _jdump(accounts))
+        with db.conn() as c:
+            _add(tar, "folders.json", _jdump([r["path"] for r in c.execute("SELECT path FROM folders ORDER BY path")]))
+            _add(tar, "folder_moves.json", _jdump(c.execute("SELECT src, dst FROM folder_moves ORDER BY src").fetchall()))
+            accn = {a["id"]: a["name"] for a in c.execute("SELECT id, name FROM accounts").fetchall()}
+            flts = c.execute("""SELECT name, position, enabled, criteria, actions FROM filters
+                                ORDER BY position, id""").fetchall()
+            for f in flts:
+                for a in f["actions"] or []:
+                    if a.get("type") == "del":
+                        a["params"]["account"] = accn.get(a["params"].get("account_id"))
+            _add(tar, "filters.json", _jdump(flts))
+        _add(tar, "summary.json", _jdump({"emails": n, "hash_mismatch": bad}))
+    os.replace(tmp, final)
+    return {"file": name, "emails": n, "hash_mismatch": bad}, f"creato {name}: {n} email"
+
+
+def import_archive_job(ctx: JobCtx):
+    path = ctx.params["path"]
+    ctx.update(total=os.path.getsize(path), progress=0, force=True)
+    new = dup = err = 0
+    with db.conn() as c:
+        accmap = {a["name"]: a["id"] for a in c.execute("SELECT id, name FROM accounts").fetchall()}
+    meta = None
+    with open(path, "rb") as fh, tarfile.open(fileobj=fh, mode="r|*") as tar, db.conn() as c:
+        for ti in tar:
+            if not ti.isfile():
+                continue
+            data = tar.extractfile(ti).read()
+            if ti.name == "manifest.json":
+                m = json.loads(data)
+                if m.get("format") != FORMAT:
+                    raise ValueError("file non riconosciuto come esportazione mailarchive")
+                continue
+            if ti.name == "filters.json":
+                from .filters import jsonb
+
+                with c.transaction():
+                    if not c.execute("SELECT 1 FROM filters LIMIT 1").fetchone():
+                        for f in json.loads(data):
+                            acts = []
+                            for a in f.get("actions") or []:
+                                a = {"type": a.get("type"), "params": dict(a.get("params") or {})}
+                                if a["type"] == "del":
+                                    aid = accmap.get(a["params"].pop("account", None))
+                                    if not aid:
+                                        ctx.log(f"filtro {f['name']}: account IMAP non trovato, azione tolta")
+                                        continue
+                                    a["params"]["account_id"] = aid
+                                acts.append(a)
+                            c.execute("""INSERT INTO filters(name, position, enabled, criteria, actions)
+                                         VALUES (%s,%s,%s,%s,%s)""",
+                                      (f["name"], f.get("position", 0), f.get("enabled", True),
+                                       jsonb(f.get("criteria") or {}), jsonb(acts)))
+                continue
+            if ti.name == "folder_moves.json":
+                with c.transaction():
+                    for mv in json.loads(data):
+                        c.execute("INSERT INTO folder_moves(src, dst) VALUES (%s, %s) ON CONFLICT (src) DO NOTHING",
+                                  (mv["src"], mv["dst"]))
+                continue
+            if ti.name == "folders.json":
+                with c.transaction():
+                    for fp in json.loads(data):
+                        c.execute("INSERT INTO folders(path) VALUES (%s) ON CONFLICT DO NOTHING", (fp,))
+                continue
+            if ti.name.endswith(".purged.json") and ti.name.startswith("emails/"):
+                try:
+                    with c.transaction(), c.cursor() as cur:
+                        is_new = _import_purged(cur, json.loads(data), accmap)
+                    new += is_new
+                    dup += not is_new
+                except Exception as e:  # noqa: BLE001
+                    err += 1
+                    ctx.log(f"ERRORE {ti.name}: {e}")
+                continue
+            if ti.name.endswith(".json") and ti.name.startswith("emails/"):
+                meta = json.loads(data)
+                continue
+            if ti.name.endswith(".eml") and ti.name.startswith("emails/"):
+                locs = []
+                for l in (meta or {}).get("locations", []):
+                    l = dict(l)
+                    l["account_id"] = accmap.get(l.pop("account", None))
+                    if not l["account_id"]:
+                        l["folder"] = l["uid"] = l["uidvalidity"] = None
+                    l["source_type"] = l.get("source_type") or "export"
+                    locs.append(l)
+                if not locs:
+                    locs = [{"vfolder": "Importati", "source_type": "export", "source_path": path}]
+                try:
+                    if meta and meta.get("sha256") and sha256(data) != meta["sha256"]:
+                        raise ValueError("hash non corrispondente")
+                    with c.transaction(), c.cursor() as cur:
+                        eid_new, is_new = store_message(
+                            cur, data, locs, extracted=(meta or {}).get("parts"),
+                            flags={"seen": (meta or {}).get("seen"), "flagged": (meta or {}).get("flagged")},
+                        )
+                        if is_new:  # già filtrata nell'archivio di origine
+                            cur.execute("UPDATE emails SET filters_applied = true WHERE id=%s", (eid_new,))
+                    new += is_new
+                    dup += not is_new
+                except Exception as e:  # noqa: BLE001
+                    err += 1
+                    ctx.log(f"ERRORE {ti.name}: {e}")
+                meta = None
+                if (new + dup + err) % 100 == 0:
+                    c.commit()
+                    ctx.update(progress=fh.tell(), message=f"nuove {new}, già presenti {dup}, errori {err}")
+        c.commit()
+    msg = f"nuove {new}, già presenti {dup}, errori {err}"
+    return {"new": new, "duplicates": dup, "errors": err}, msg
+
+
+def _import_purged(cur, m: dict, accmap: dict) -> bool:
+    """Ricrea un'email del cestino locale (solo dati), così non verrà riscaricata."""
+    from .store import add_locations
+
+    row = cur.execute("SELECT id FROM emails WHERE raw_sha256=%s", (m["raw_sha256"],)).fetchone()
+    if row:
+        return False
+    cols = ["raw_sha256", "raw_size", "seen", "flagged", "imported_at", "purged_at", "preview", "message_id",
+            "msgid_norm", "date", "date_header", "subject", "from_addr", "to_addrs", "cc_addrs", "bcc_addrs",
+            "reply_to", "in_reply_to", "references_hdr", "attachments", "attachment_count", "lang"]
+    vals = [m.get(k) for k in cols]
+    cur.execute(
+        f"""INSERT INTO emails ({", ".join(cols)}, purged_headers, tsv)
+            VALUES ({", ".join(["%s"] * len(cols))}, %s,
+                    setweight(safe_tsv(%s), 'A') || setweight(safe_tsv(%s), 'B'))
+            RETURNING id""",
+        vals + [base64.b64decode(m.get("purged_headers_b64") or ""), m.get("subject") or "",
+                " ".join(m.get(k) or "" for k in ("from_addr", "to_addrs", "cc_addrs", "bcc_addrs", "attachments"))],
+    )
+    eid = cur.fetchone()["id"]
+    locs = []
+    for l in m.get("locations", []):
+        l = dict(l)
+        l["account_id"] = accmap.get(l.pop("account", None))
+        if not l["account_id"]:
+            l["folder"] = l["uid"] = l["uidvalidity"] = None
+        locs.append(l)
+    add_locations(cur, eid, locs)
+    return True

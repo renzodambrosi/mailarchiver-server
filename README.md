@@ -1,0 +1,108 @@
+# Mail Archiver Server
+
+Prima versione per piccoli gruppi e famiglie, con interfaccia italiana. Ogni utente ha un archivio PostgreSQL, un ruolo database, un processo Linux con UID dedicato e cartelle private. Il gateway Python espone una sola porta. L'archivio continua a sincronizzarsi anche quando il browser è chiuso.
+
+## Avvio
+
+Servono Docker Engine, Docker Compose v2 e OpenSSL sul computer che prepara la configurazione.
+
+```sh
+git clone https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-server.git
+cd mailarchiver-server
+./setup.sh
+docker compose up -d --build
+docker compose logs -f server
+```
+
+Apri [localhost](http://localhost:8080) con utente `admin` e la password mostrata da setup. Il primo avvio può richiedere qualche secondo dopo il login. Clicca sul nome per cambiare password. Le credenziali iniziali in `.env` vengono lette solo alla creazione del registro. Lo script non sovrascrive un file esistente.
+
+- `/` sceglie la vista in base al dispositivo. Usa `/desktop` per tutte le operazioni e `/mobile` per ricerca, cartelle, lettura e allegati.
+- `/admin` permette di creare utenti, cambiare password e ruolo, collegare identità Keycloak e disattivare utenti. Disattivando un utente chiudi le sessioni e arresti il processo entro pochi secondi. I dati restano sul server.
+- Le sessioni locali durano fino a 12 ore. I cookie sono HttpOnly e diventano Secure con PUBLIC_URL HTTPS. Il cambio password revoca le sessioni dell'utente.
+- In `storage/<id>/` ogni utente ha `import`, `export`, `work` e `data`. Per copiare file dal sistema host usa l'ID indicato in Utenti e assegna i file all'UID e GID 20000 + ID. Per il primo admin sono 20001 su Docker Linux senza rimappatura. Non rendere pubbliche queste directory.
+- Per aggiornare esegui `git pull` e `docker compose up -d --build`. Per arrestare usa `docker compose down`. Il parametro `-v` cancellerebbe i database.
+
+## Accesso da remoto
+
+La configurazione iniziale ascolta solo su loopback. Imposta sempre `PUBLIC_URL` con l'origine esatta del browser, senza percorso e senza barra finale. Le scritture da altre origini sono rifiutate. Scegli una delle due modalità seguenti.
+
+### Certificati gestiti dall'applicazione
+
+Monta la catena PEM in `certs/fullchain.pem` e la chiave PEM in `certs/privkey.pem`. Proteggi la chiave con permessi restrittivi. Esempio per `.env`:
+
+```ini
+BIND_ADDR=0.0.0.0
+WEB_PORT=8443
+PUBLIC_URL=https://posta.example.org:8443
+TLS_ENABLED=true
+CERT_DIR=./certs
+```
+
+Dopo le modifiche usa `docker compose up -d --force-recreate server`. Riavvia il servizio dopo il rinnovo del certificato. Configura il firewall prima di esporlo.
+
+### Nginx esterno
+
+Esempio con Nginx sullo stesso host, hostname dedicato, `PUBLIC_URL=https://posta.example.org`, `TLS_ENABLED=false`, bind locale e porta 8080. Integra il blocco nel virtual host HTTPS. Inoltra anche API, asset e callback all'origine del sito. Non è previsto un prefisso come /posta/.
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    client_max_body_size 10m;
+    proxy_request_buffering off;
+    proxy_buffering off;
+    proxy_read_timeout 610s;
+}
+```
+
+Usa un limite sulle richieste di login e monitora spazio, memoria e accessi. Gli utenti condividono l'host, il container e Tika. Questo modello è pensato per utenti conosciuti, senza quote disco individuali. L'amministratore del sistema host ha accesso ai dati. Il numero di processi e di connessioni cresce con gli utenti abilitati. Controlla `DB_POOL_SIZE` e `EXTRACT_WORKERS` prima di aumentare la popolazione.
+
+## Keycloak facoltativo
+
+Configura nel realm un client OpenID Connect con autenticazione client attiva, Standard Flow, firma RS256 e PKCE S256. Inserisci l'URI di ritorno preciso `https://posta.example.org/auth/callback` tra quelli validi. L'issuer è l'URL del realm. Il certificato del provider deve essere attendibile anche dentro al container.
+
+```ini
+PUBLIC_URL=https://posta.example.org
+OIDC_ISSUER=https://sso.example.org/realms/famiglia
+OIDC_CLIENT_ID=mailarchiver
+OIDC_CLIENT_SECRET=sostituisci-con-il-segreto-del-client
+OIDC_AUTO_CREATE=false
+```
+
+Ricrea il servizio server. Il pulsante **Accedi con Keycloak** affianca il login locale. In Utenti associa il valore esatto di `sub` del token ID al profilo desiderato. Il collegamento è basato su issuer e soggetto. Non basta avere la stessa email. Puoi mantenere una password locale o scegliere **Solo accesso Keycloak**. Conserva un amministratore locale di emergenza.
+
+Con `OIDC_AUTO_CREATE=true` ogni identità accettata dal client può creare al primo accesso un archivio senza privilegi amministrativi. Limita prima l'accesso al client in Keycloak. Uscire dall'applicazione chiude la sessione locale. Non revoca la sessione SSO del realm. Per revocare subito l'accesso locale disattiva il profilo nel pannello Utenti.
+
+## Migrazione da Mail Archiver Light
+
+1. Da Light esporta una copia SQLite coerente, scegliendo se includere le credenziali. Conserva l'originale. Evita la copia del solo file di un database aperto in modalità WAL.
+2. Entra con l'utente di destinazione. In **Importa** scegli il file SQLite. In alternativa copialo in `storage/<id>/import/` e indica il percorso relativo nel riquadro Migrazione.
+3. Per ripristinare anche i segreti in formato sb1 di Linux e macOS scegli il file binario originale `credentials.key` di 32 byte nella sezione Migrazione **prima** di avviare il caricamento. Usa HTTPS. La chiave viene cifrata per il passaggio al worker e rimossa alla presa in carico. Senza chiave, con backup senza segreti o con Windows DPAPI, importa solo SQLite e reinserisci le password o ripeti OAuth.
+4. Controlla Attività. Il worker verifica dimensioni e SHA-256 delle email, ricostruisce le parti e gli indici PostgreSQL e recupera i testi già estratti, i riferimenti alle cartelle, i flag, il cestino locale, gli account e le regole. I nuovi account e filtri importati sono disattivati. Rivedi le regole, le modalità di esportazione e gli intervalli prima di attivarli. I formati di azione specifici di Light potrebbero richiedere di ricreare la regola.
+5. Il trasferimento lavora a lotti di 100. In caso di interruzione, i lotti già salvati restano disponibili. Ripeti l'importazione nello stesso archivio per deduplicare per hash. Usa preferibilmente un profilo vuoto. La cronologia dei lavori, la configurazione INI e i file esterni non vengono trasferiti. Il limite di ricostruzione per singolo messaggio è 512 MiB.
+
+I caricamenti sono divisi in blocchi da 8 MiB. Il limite predefinito per file è 150 GiB, configurabile con `UPLOAD_MAX_GB`. Dopo una pausa o una disconnessione seleziona di nuovo lo stesso file e premi Carica e importa. Evita modifiche al file tra i tentativi. I file caricati restano in import. Rimuovi dall'host quelli non più necessari dopo aver controllato l'esito. Servono spazio per i file, il database e gli indici. I TGZ con mbox ed EML si leggono in sequenza. ZIP, PST e formati che richiedono un percorso possono usare spazio temporaneo aggiuntivo.
+
+## Posta e manutenzione
+
+- Importa EML, EMLX, MSG, mbox, Takeout, PST/OST, ZIP e TAR anche ricorsivamente. L'importazione legge anche mbox senza estensione e file di posta nelle cartelle cur e new. Gli indici MSF non contengono i messaggi completi.
+- In Account IMAP scegli TLS su 993 oppure STARTTLS su 143. Per Gmail usa la [password per le app](https://myaccount.google.com/apppasswords). Microsoft usa OAuth2, separato dal login Keycloak. I valori iniziali di MS_CLIENT_ID e MS_REDIRECT_URI riprendono il profilo Thunderbird di Light. Se il browser si ferma su https://localhost copia l'intero URL nella finestra di autorizzazione. Per uso aziendale configura un client Entra autorizzato con delega IMAP.AccessAsUser.All e il proprio redirect. MS_TENANT accetta organizations per aziende, consumers per account personali, common per entrambi o l'ID del tenant. L'organizzazione può limitare i client ammessi.
+- Microsoft 365 esclude le radici calendario conosciute e le loro sottocartelle prima della sincronizzazione. Per una radice personalizzata indica `Agenda aziendale/*` in Cartelle escluse. `+Calendar` disabilita il rilevamento su quell'account.
+- Per attivare i controlli abilita la pianificazione nell'account e imposta i minuti in **Automazione**. Zero disattiva. Il pianificatore controlla ogni 30 secondi e salta gli account con sincronizzazione in coda o in corso. L'intervallo predefinito riparte dall'ultima sincronizzazione con un'ora di sovrapposizione. Sono disponibili anche 1, 7 e 30 giorni.
+- La pulizia è disattivata finché il numero di giorni è zero. Agisce dopo una sincronizzazione programmata riuscita, anche sulle email fuori dall'intervallo. Verifica cartella, UIDVALIDITY, UID, data di ricezione e hash remoto e locale. Per il cestino serve MOVE. L'eliminazione definitiva automatica richiede UIDPLUS e non è prevista per Gmail. **Una cancellazione definitiva può essere irreversibile.** Prova prima con una casella di test e tieni un backup separato.
+- I filtri abilitati elaborano le nuove email a lotti dopo l'importazione o la sincronizzazione. Vince il primo filtro corrispondente. Una coda può assegnare cartelle, esportare mbox o TGZ di EML, eliminare su IMAP o nell'archivio. Le azioni automatiche vengono eseguite senza chiedere conferma. Non sono transazioni reversibili. Le esportazioni complete dell'utente sono archivi portabili senza password o token.
+- Cerca con `fattura & (pagata | saldata)` o usa Regex PostgreSQL. La scheda Indirizzi indicizza in background e conta messaggi distinti per mittente, destinatario, indirizzo e dominio. Il CSV segue la selezione.
+- Il server include Tika, Tesseract, Poppler, Ghostscript, LibreOffice e readpst. Usa OCR anche sulle immagini incorporate nei documenti OOXML e OpenDocument, con limiti OCR_MIN_IMAGE_BYTES e OCR_MAX_OFFICE_IMAGES. In Manutenzione clicca sui conteggi per consultare le pagine e riprovare un tipo MIME.
+
+## Backup del servizio e prove
+
+Conserva in modo riservato `.env`, la directory STORAGE e il volume PostgreSQL completo. Per una copia a freddo ferma Compose prima di acquisire i volumi. In alternativa usa un backup PostgreSQL che includa ruoli, registro e tutti i database archive_N. Non rigenerare SERVER_SECRET sul database esistente. Determina le chiavi dei profili e le password dei ruoli. Testa il ripristino in una rete isolata, senza connessioni ai server IMAP.
+
+Su uno stack di prova usa `python3 tests/instance.py` con PUBLIC_URL, ADMIN_USER e ADMIN_PASSWORD nell'ambiente e requests installato. Lo script crea un profilo, verifica isolamento, upload, TGZ e revoca e lascia il profilo disabilitato. I test unitari richiedono pytest e le librerie in app/requirements.txt.
+
+```sh
+PYTHONPATH=app python3 -m pytest -q tests
+```
+
+Questa prima versione non copre tutte le opzioni di Light. Mancano tra l'altro il server IMAP di deposito, l'interfaccia inglese, alcuni formati di esportazione, l'autodetect IMAP e la conferma differita dei filtri per singola importazione. La pausa nell'interfaccia riguarda il trasferimento del file.

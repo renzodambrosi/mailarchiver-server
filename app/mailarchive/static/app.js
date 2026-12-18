@@ -1,0 +1,1116 @@
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtBytes = (n) => { if (n == null) return ""; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; };
+// istanti del server (ISO con fuso) mostrati nell'ora locale del browser
+const STATUS_IT = { queued: "In coda", running: "In corso", done: "Completato", error: "Errore", cancelled: "Annullato" };
+const statusLabel = (st) => STATUS_IT[st] || st;
+const fmtTs = (s) => { if (!s) return ""; const d = new Date(s); if (isNaN(d)) return s.replace("T", " ").slice(0, 16); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+
+async function api(path, opts = {}) {
+  const o = { headers: {}, ...opts };
+  if (o.body && typeof o.body !== "string") { o.body = JSON.stringify(o.body); o.headers["Content-Type"] = "application/json"; }
+  const r = await fetch(path, o);
+  if(r.status===401) location.replace("/login?view=desktop");
+  if (!r.ok) {
+    let msg = r.statusText;
+    try { const j = await r.json(); msg = j.detail || msg; } catch (_) { /* ignore */ }
+    throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+  }
+  const ct = r.headers.get("content-type") || "";
+  return ct.includes("json") ? r.json() : r.text();
+}
+function toast(msg, ms = 4000) { const t = $("#toast"); t.textContent = msg; t.classList.remove("hidden"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.add("hidden"), ms); }
+
+// ---------------------------------------------------------------- tabs
+$$(".topbar nav button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+function showTab(name) {
+  $$(".topbar nav button").forEach((x) => x.classList.toggle("active", x.dataset.tab === name));
+  $$(".tab").forEach((x) => x.classList.toggle("active", x.id === "tab-" + name));
+  if (name === "import") loadImport();
+  if (name === "accounts") loadAccounts();
+  if (name === "jobs") loadJobs();
+  if (name === "import") { /* stato server IMAP aggiornato in loadImport */ }
+  if (name === "export") loadExport();
+  if (name === "filters") loadFilters();
+}
+
+// ---------------------------------------------------------------- ricerca
+const ADV_FIELDS = [["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["all","Email esatta"], ["sender","Mittente esatto"], ["recipient","Destinatario esatto"], ["all_domain","Dominio esatto"], ["sender_domain","Dominio mittente"], ["recipient_domain","Dominio destinatario"]];
+const state = { sort: "date", dir: "desc", page: 1, size: 50, total: 0, items: [], selected: new Set(), trash: false };
+
+function buildAdv() {
+  $("#adv-fields").innerHTML = ADV_FIELDS.map(([k, l], i) => `
+    <div class="adv-field">
+      <select data-op="${k}" ${i === 0 ? 'title="Operatore rispetto ai campi precedenti"' : ""}><option value="AND">E</option><option value="OR">O</option></select>
+      <span class="lbl">${l}</span>
+      <input data-field="${k}" placeholder="${l.toLowerCase()}…">
+      <label class="chk" title="escludi"><input type="checkbox" data-not="${k}"> non</label>
+    </div>`).join("");
+}
+buildAdv();
+$("#q").insertAdjacentHTML("afterend",'<label class="chk"><input type="checkbox" id="q-regex"> Regex</label><button type="button" class="query-info" aria-label="Guida ricerca">ⓘ</button>');
+$('[data-field="text"]').parentElement.insertAdjacentHTML("afterend",'<label class="chk"><input type="checkbox" id="text-regex"> Regex nel testo</label><button type="button" class="query-info" aria-label="Guida ricerca">ⓘ</button>');
+for(const b of $$(".query-info")) b.onclick=()=>alert("Usa & per richiedere entrambi i termini e | per le alternative. Esempio: scontrino & (carta | contanti).\n\nCon Regex usi le espressioni regolari PostgreSQL senza distinzione tra maiuscole e minuscole. Esempio: fattura[ ]+[0-9]+. Le ricerche regex su tutto l’archivio possono richiedere tempo.");
+$("#adv-toggle").addEventListener("click", () => $("#adv").classList.toggle("hidden"));
+$("#reset").addEventListener("click", () => {
+  $("#q").value = ""; $("#q-regex").checked=false;
+  $$("#adv input").forEach((i) => { if (i.type === "checkbox") i.checked = false; else i.value = ""; });
+  $$("#adv-fields select[data-op]").forEach((s) => { s.value = "AND"; });
+  countKey = null;
+  selectFolder("");  // tutte le email, e nuova ricerca
+});
+
+function searchParams() {
+  const adv = ADV_FIELDS.map(([k]) => ({ field: k, regex:k==="text" && $("#text-regex").checked, value: $(`[data-field="${k}"]`).value, op: $(`[data-op="${k}"]`).value, not: $(`[data-not="${k}"]`).checked })).filter((c) => c.value.trim());
+  return {
+    q: $("#q").value, q_regex:$("#q-regex").checked, adv, date_from: $("#date_from").value || null, date_to: $("#date_to").value || null,
+    has_attachments: $("#has_att").checked || null, vfolder: state.trash ? null : ($("#vfolder").value || null),
+    trash: state.trash || null,
+  };
+}
+
+// Ricerca: prima la pagina di risultati (veloce), poi il conteggio totale (lento su milioni di email).
+// Una nuova ricerca annulla quella in corso.
+let searchCtl = null, countCtl = null, countKey = null, busyTimer = null;
+function setBusy(on) {
+  const el = $("#busy");
+  clearInterval(busyTimer);
+  $("#search-form button[type=submit]").disabled = on;
+  $(".table-wrap").classList.toggle("loading", on);
+  if (!on) { el.classList.add("hidden"); return; }
+  const t0 = Date.now();
+  el.classList.remove("hidden");
+  const tick = () => { const s = Math.round((Date.now() - t0) / 1000); $("#busy-text").textContent = s >= 2 ? `Ricerca in corso… ${s} s` : "Ricerca in corso…"; };
+  tick(); busyTimer = setInterval(tick, 1000);
+}
+async function doSearch() {
+  const base = searchParams();
+  const p = { ...base, sort: state.sort, dir: state.dir, page: state.page, size: state.size };
+  if (searchCtl) searchCtl.abort();
+  const ctl = searchCtl = new AbortController();
+  setBusy(true);
+  const key = JSON.stringify(base);
+  const needCount = key !== countKey;
+  if (needCount) {
+    if (countCtl) countCtl.abort();
+    countKey = key; state.total = null;
+    const cctl = countCtl = new AbortController();
+    $("#count").innerHTML = '<span class="spinner small"></span> conteggio…';
+    api("/api/search/count", { method: "POST", body: base, signal: cctl.signal })
+      .then((r) => { if (cctl === countCtl) { state.total = r.total; renderPager(); } })
+      .catch((e) => { if (e.name !== "AbortError" && cctl === countCtl) $("#count").textContent = ""; });
+  }
+  try {
+    const r = await api("/api/search?count=0", { method: "POST", body: p, signal: ctl.signal });
+    if (ctl !== searchCtl) return;
+    state.items = r.items; state.selected.clear();
+    renderResults();
+  } catch (e) {
+    if (e.name === "AbortError") return;
+    toast(e.message);
+  } finally {
+    if (ctl === searchCtl) setBusy(false);
+  }
+}
+function renderPager() {
+  const known = state.total != null;
+  const pages = known ? Math.max(1, Math.ceil(state.total / state.size)) : null;
+  if (known) $("#count").textContent = `${state.total.toLocaleString("it-IT")} email`;
+  $("#pageinfo").textContent = known ? `pagina ${state.page} di ${pages.toLocaleString("it-IT")}` : `pagina ${state.page}`;
+  $("#prev").disabled = state.page <= 1;
+  $("#next").disabled = known ? state.page >= pages : state.items.length < state.size;
+}
+
+function renderResults() {
+  const tb = $("#results tbody");
+  tb.innerHTML = state.items.map((m) => `
+    <tr data-id="${m.id}" class="${m.purged ? "purged" : m.seen ? "" : "unread"}">
+      <td class="cb"><input type="checkbox" data-sel="${m.id}"></td>
+      <td class="date">${esc(m.date)}</td>
+      <td title="${esc(m.from_addr)}">${esc(m.from_addr)}</td>
+      <td title="${esc(m.to_addrs)}">${esc(m.to_addrs)}</td>
+      <td title="${esc(m.cc_addrs)}">${esc(m.cc_addrs)}</td>
+      <td title="${esc(m.bcc_addrs)}">${esc(m.bcc_addrs)}</td>
+      <td class="subj" title="${esc(m.subject)}">${m.flagged ? "★ " : ""}${esc(m.subject) || "<i>(senza oggetto)</i>"}</td>
+      <td title="${esc(m.attachments)}">${esc(m.attachments)}</td>
+    </tr>`).join("");
+  renderPager();
+  $$("#results th.sortable").forEach((th) => { th.classList.remove("sorted-asc", "sorted-desc"); if (th.dataset.sort === state.sort) th.classList.add("sorted-" + state.dir); });
+  $("#sel-all").checked = false; updateSel();
+}
+function updateSel() {
+  const n = state.selected.size;
+  $("#sel-count").textContent = n ? `${n} selezionate` : "";
+  $("#act-sel").disabled = !n;
+  $("#act-sel").options[0].textContent = n ? `Azioni sui ${n.toLocaleString("it-IT")} selezionati…` : "Azioni sui selezionati…";
+}
+
+$("#search-form").addEventListener("submit", (e) => { e.preventDefault(); state.page = 1; doSearch(); });
+$("#adv").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); state.page = 1; doSearch(); } });
+$("#prev").addEventListener("click", () => { state.page--; doSearch(); });
+$("#next").addEventListener("click", () => { state.page++; doSearch(); });
+$("#size").addEventListener("change", (e) => { state.size = +e.target.value; state.page = 1; doSearch(); });
+// ---------------------------------------------------------------- larghezze colonne e pannello cartelle
+const COL_DEFAULTS = { cb: 34, date: 135, from: 200, to: 200, cc: 150, bcc: 110, subject: 380, attachments: 200 };
+const colW = { ...COL_DEFAULTS, ...JSON.parse(localStorage.getItem("colWidths") || "{}") };
+let suppressSortClick = false;
+function applyColWidths() {
+  let total = 0;
+  $$("#results col").forEach((c) => { const w = colW[c.dataset.col]; c.style.width = w + "px"; total += w; });
+  $("#results").style.width = total + "px";
+}
+function startDrag(e, onMove, onEnd) {
+  e.preventDefault();
+  const x0 = e.clientX;
+  document.body.classList.add("resizing");
+  const move = (ev) => onMove(ev.clientX - x0);
+  const up = () => {
+    document.body.classList.remove("resizing");
+    window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+    onEnd();
+  };
+  window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+}
+$$("#results thead th").forEach((th, i) => {
+  const key = $$("#results col")[i].dataset.col;
+  if (key === "cb") return;
+  const h = document.createElement("span");
+  h.className = "col-resizer"; h.title = "Trascina per cambiare la larghezza · doppio clic per ripristinare";
+  th.appendChild(h);
+  h.addEventListener("click", (e) => e.stopPropagation());
+  h.addEventListener("dblclick", (e) => { e.stopPropagation(); colW[key] = COL_DEFAULTS[key]; applyColWidths(); localStorage.setItem("colWidths", JSON.stringify(colW)); });
+  h.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    const w0 = colW[key]; h.classList.add("dragging");
+    startDrag(e, (dx) => { colW[key] = Math.max(40, w0 + dx); applyColWidths(); }, () => {
+      h.classList.remove("dragging"); localStorage.setItem("colWidths", JSON.stringify(colW));
+      suppressSortClick = true; setTimeout(() => { suppressSortClick = false; }, 0);
+    });
+  });
+});
+applyColWidths();
+
+const layout = $(".archive-layout");
+function setTreeWidth(w) { layout.style.setProperty("--tree-w", w + "px"); }
+function setTreeHidden(hidden) {
+  layout.classList.toggle("tree-hidden", hidden);
+  $("#tree-show").classList.toggle("hidden", !hidden);
+  localStorage.setItem("treeHidden", hidden ? "1" : "");
+}
+setTreeWidth(+localStorage.getItem("treeWidth") || 250);
+setTreeHidden(!!localStorage.getItem("treeHidden"));
+$("#tree-hide").addEventListener("click", () => setTreeHidden(true));
+$("#tree-show").addEventListener("click", () => setTreeHidden(false));
+$("#tree-splitter").addEventListener("dblclick", () => setTreeHidden(true));
+$("#tree-splitter").addEventListener("pointerdown", (e) => {
+  const sp = e.currentTarget;
+  const w0 = $(".tree-panel").getBoundingClientRect().width;
+  let w = w0;
+  sp.classList.add("dragging");
+  startDrag(e, (dx) => { w = Math.min(600, Math.max(140, w0 + dx)); setTreeWidth(w); }, () => {
+    sp.classList.remove("dragging"); localStorage.setItem("treeWidth", Math.round(w));
+  });
+});
+
+$$("#results th.sortable").forEach((th) => th.addEventListener("click", () => {
+  if (suppressSortClick) return;
+  if (state.sort === th.dataset.sort) state.dir = state.dir === "asc" ? "desc" : "asc";
+  else { state.sort = th.dataset.sort; state.dir = th.dataset.sort === "date" ? "desc" : "asc"; }
+  state.page = 1; doSearch();
+}));
+$("#results tbody").addEventListener("click", (e) => {
+  const cb = e.target.closest("[data-sel]");
+  if (cb) { const id = +cb.dataset.sel; cb.checked ? state.selected.add(id) : state.selected.delete(id); updateSel(); return; }
+  if (e.target.closest(".cb")) return;
+  const tr = e.target.closest("tr[data-id]"); if (tr) { tr.classList.remove("unread"); openEmail(+tr.dataset.id); }
+});
+$("#sel-all").addEventListener("change", (e) => {
+  $$("[data-sel]").forEach((cb) => { cb.checked = e.target.checked; const id = +cb.dataset.sel; e.target.checked ? state.selected.add(id) : state.selected.delete(id); });
+  updateSel();
+});
+
+// ---------------------------------------------------------------- albero cartelle
+const tree = { data: null, collapsed: new Set(JSON.parse(localStorage.getItem("treeCollapsed") || "[]")) };
+
+function buildTree(folders) {
+  const root = { name: "", path: "", n: 0, children: new Map() };
+  for (const f of folders) {
+    let node = root;
+    const segs = f.vfolder.split("/");
+    segs.forEach((seg, i) => {
+      const path = segs.slice(0, i + 1).join("/");
+      if (!node.children.has(seg)) node.children.set(seg, { name: seg, path, n: 0, children: new Map() });
+      node = node.children.get(seg);
+    });
+    node.n = f.n;
+  }
+  const agg = (n) => { n.total = n.n + [...n.children.values()].reduce((s, c) => s + agg(c), 0); return n.total; };
+  agg(root);
+  return root;
+}
+function allFolderPaths() {
+  const out = [];
+  const walk = (n) => { for (const c of n.children.values()) { out.push(c.path); walk(c); } };
+  if (tree.data) walk(tree.data.root);
+  return out;
+}
+function renderTree() {
+  if (!tree.data) return;
+  const sel = state.trash ? "__trash__" : ($("#vfolder").value || "");
+  const nodeHtml = (n) => {
+    const kids = [...n.children.values()];
+    const open = !tree.collapsed.has(n.path);
+    return `<li><div class="tree-node${sel === n.path ? " selected" : ""}" data-path="${esc(n.path)}" title="${esc(n.path)} · trascina per spostarla" draggable="true">
+        <span class="tw" data-toggle="${esc(n.path)}">${kids.length ? (open ? "▾" : "▸") : ""}</span>
+        <span class="nm">📁 ${esc(n.name)}</span>${n.n ? `<span class="ct">${n.n.toLocaleString("it-IT")}</span>` : ""}<span class="tree-act" data-movefolder="${esc(n.path)}" title="Sposta o rinomina">✎</span>${n.total === 0 ? `<span class="tree-del" data-delfolder="${esc(n.path)}" title="Elimina questa cartella vuota">✕</span>` : ""}</div>
+      ${kids.length && open ? `<ul>${kids.map(nodeHtml).join("")}</ul>` : ""}</li>`;
+  };
+  const top = [...tree.data.root.children.values()];
+  $("#folder-tree").innerHTML = `<ul>
+      <li><div class="tree-node${sel === "" ? " selected" : ""}" data-path=""><span class="tw"></span><span class="nm">📥 Tutte le email</span><span class="ct">${tree.data.total.toLocaleString("it-IT")}</span></div></li>
+      ${top.map(nodeHtml).join("")}
+    </ul><div class="tree-sep"></div><ul>
+      <li><div class="tree-node${sel === "__trash__" ? " selected" : ""}" data-path="__trash__"><span class="tw"></span><span class="nm">🗑 Cestino locale</span><span class="ct">${tree.data.trash.toLocaleString("it-IT")}</span></div></li>
+    </ul>`;
+}
+function selectFolder(path, search = true) {
+  state.trash = path === "__trash__";
+  $("#vfolder").value = state.trash ? "" : path;
+  if (!state.trash && path && $("#vfolder").value !== path) {  // cartella non ancora nell'elenco
+    $("#vfolder").insertAdjacentHTML("beforeend", `<option value="${esc(path)}">${esc(path)}</option>`);
+    $("#vfolder").value = path;
+  }
+  $("#view-title").innerHTML = state.trash
+    ? "🗑 Cestino locale <small>· email ridotte ai soli dati: non verranno riscaricate</small>"
+    : path ? `📁 ${esc(path)} <small>· incluse le sottocartelle</small>` : "";
+  renderTree();
+  state.page = 1;
+  if (search) doSearch();
+}
+$("#folder-tree").addEventListener("click", async (e) => {
+  const mv = e.target.closest("[data-movefolder]");
+  if (mv) {
+    e.stopPropagation();
+    const src = mv.dataset.movefolder;
+    const dst = prompt("Nuovo percorso della cartella (usa / per metterla dentro un'altra):", src);
+    if (dst && dst.trim() && dst.trim() !== src) moveFolder(src, dst.trim());
+    return;
+  }
+  const del = e.target.closest("[data-delfolder]");
+  if (del) {
+    e.stopPropagation();
+    const p = del.dataset.delfolder;
+    if (!confirm(`Eliminare la cartella vuota "${p}"${p.includes("/") ? "" : ""} e le sue sottocartelle vuote?`)) return;
+    try {
+      await api(`/api/folders?path=${encodeURIComponent(p)}`, { method: "DELETE" });
+      if ($("#vfolder").value === p || ($("#vfolder").value || "").startsWith(p + "/")) selectFolder("", false);
+      await loadFolders(); toast(`Cartella "${p}" eliminata`);
+    } catch (err) { toast(err.message, 8000); }
+    return;
+  }
+  const tg = e.target.closest("[data-toggle]");
+  if (tg && tg.textContent.trim()) {
+    const p = tg.dataset.toggle;
+    tree.collapsed.has(p) ? tree.collapsed.delete(p) : tree.collapsed.add(p);
+    localStorage.setItem("treeCollapsed", JSON.stringify([...tree.collapsed]));
+    renderTree();
+    return;
+  }
+  const n = e.target.closest(".tree-node");
+  if (n) selectFolder(n.dataset.path);
+});
+$("#vfolder").addEventListener("change", () => selectFolder($("#vfolder").value));
+
+// sposta / rinomina cartella
+async function moveFolder(src, dst) {
+  const exists = allFolderPaths().includes(dst);
+  if (dst === src || dst.startsWith(src + "/")) { toast("Non si può spostare una cartella dentro sé stessa"); return; }
+  if (!confirm(`Spostare "${src}" in "${dst}"?` + (exists ? `\n\n"${dst}" esiste già: le due cartelle verranno unite.` : "") +
+    "\n\nLe email che arriveranno in futuro nella vecchia cartella (sincronizzazioni, importazioni) andranno nella nuova.")) return;
+  try {
+    const { job_id } = await api("/api/folders/move", { method: "POST", body: { src, dst } });
+    toast("Spostamento in corso…");
+    const j = await waitJob(job_id);
+    if (j.status !== "done") { toast(j.message || "Spostamento non riuscito", 8000); return; }
+    const cur = $("#vfolder").value || "";
+    countKey = null;
+    await loadFolders();
+    if (cur === src || cur.startsWith(src + "/")) selectFolder(dst + cur.slice(src.length)); else doSearch();
+    toast(`Cartella spostata in "${dst}"`);
+  } catch (e) { toast(e.message, 8000); }
+}
+let dragSrc = null;
+$("#folder-tree").addEventListener("dragstart", (e) => {
+  const n = e.target.closest(".tree-node[draggable]");
+  if (!n) return;
+  dragSrc = n.dataset.path;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", dragSrc);
+});
+$("#folder-tree").addEventListener("dragend", () => { dragSrc = null; $$(".tree-node.drop").forEach((x) => x.classList.remove("drop")); });
+$("#folder-tree").addEventListener("dragover", (e) => {
+  const n = e.target.closest(".tree-node");
+  if (!n || dragSrc == null) return;
+  const t = n.dataset.path;
+  if (t === "__trash__" || t === dragSrc || t.startsWith(dragSrc + "/")) return;
+  e.preventDefault();
+  $$(".tree-node.drop").forEach((x) => x !== n && x.classList.remove("drop"));
+  n.classList.add("drop");
+});
+$("#folder-tree").addEventListener("dragleave", (e) => { const n = e.target.closest(".tree-node"); if (n) n.classList.remove("drop"); });
+$("#folder-tree").addEventListener("drop", (e) => {
+  const n = e.target.closest(".tree-node");
+  if (!n || dragSrc == null) return;
+  e.preventDefault();
+  n.classList.remove("drop");
+  const name = dragSrc.split("/").pop();
+  const dst = n.dataset.path ? `${n.dataset.path}/${name}` : name;  // "Tutte le email" = primo livello
+  const src = dragSrc; dragSrc = null;
+  if (dst !== src) moveFolder(src, dst);
+});
+$("#tree-new").addEventListener("click", async () => {
+  const base = state.trash ? "" : ($("#vfolder").value || "");
+  const name = prompt("Nome della nuova cartella (usa / per le sottocartelle):", base ? base + "/" : "");
+  if (!name || !name.trim() || name.trim() === base + "/") return;
+  try {
+    const r = await api("/api/folders", { method: "POST", body: { path: name.trim() } });
+    await loadFolders(); selectFolder(r.path); toast(`Cartella "${r.path}" creata`);
+  } catch (e) { toast(e.message, 8000); }
+});
+
+async function loadFolders() {
+  try {
+    const f = await api("/api/folders");
+    const root = buildTree(f.folders);
+    tree.data = { root, trash: f.trash, total: f.total };
+    const cur = $("#vfolder").value;
+    const opts = [];
+    const walk = (n, depth) => { for (const c of n.children.values()) { opts.push(`<option value="${esc(c.path)}">${"\u00a0\u00a0".repeat(depth)}${esc(c.name)}${c.n ? ` (${c.n})` : ""}</option>`); walk(c, depth + 1); } };
+    walk(root, 0);
+    $("#vfolder").innerHTML = '<option value="">tutte le cartelle</option>' + opts.join("");
+    $("#vfolder").value = cur;
+    renderTree();
+  } catch (_) { /* ignore */ }
+}
+
+// ---------------------------------------------------------------- eliminazione dall'archivio
+let adelSel = null;
+async function openArchiveDelete(selection) {
+  adelSel = selection;
+  const { count } = await api("/api/archive/count", { method: "POST", body: selection });
+  if (!count) { toast("Nessuna email da eliminare"); return; }
+  adelSel.count = count;
+  $("#adel-desc").innerHTML = `Verranno eliminate dall'archivio locale <b>${count.toLocaleString("it-IT")}</b> email` +
+    (state.trash ? " (già nel cestino locale)." : ".") + " Le email sul server IMAP non vengono toccate.";
+  const purge = $('input[name="adel-mode"][value="purge"]');
+  purge.disabled = state.trash;
+  (state.trash ? $('input[name="adel-mode"][value="full"]') : purge).checked = true;
+  $("#adel-result").classList.add("hidden");
+  $("#adel-go").disabled = false;
+  $("#adeldlg").classList.remove("hidden");
+}
+$("#adel-cancel").addEventListener("click", () => $("#adeldlg").classList.add("hidden"));
+$("#adel-go").addEventListener("click", async () => {
+  const mode = $('input[name="adel-mode"]:checked').value;
+  const n = adelSel.count.toLocaleString("it-IT");
+  const msg = mode === "purge"
+    ? `Spostare ${n} email nel cestino locale eliminando allegati e contenuto? Il contenuto non sarà più recuperabile dall'archivio.`
+    : `Eliminare completamente ${n} email dall'archivio locale?`;
+  if (!confirm(msg)) return;
+  const box = $("#adel-result"); box.classList.remove("hidden"); box.textContent = "Eliminazione in corso…";
+  $("#adel-go").disabled = true;
+  try {
+    const body = { mode };
+    if (adelSel.email_ids) body.email_ids = adelSel.email_ids; else body.search = adelSel.search;
+    const { job_id } = await api("/api/archive/delete", { method: "POST", body });
+    const j = await waitJob(job_id, (j) => { box.textContent = (j.message || "…") + (j.total ? ` (${j.progress}/${j.total})` : ""); });
+    box.innerHTML = `<b>${statusLabel(j.status)}</b>: ${esc(j.message)}`;
+    countKey = null; loadFolders(); doSearch(); refreshStats();
+  } catch (e) { box.textContent = e.message; $("#adel-go").disabled = false; }
+});
+
+// ---------------------------------------------------------------- dettaglio
+let current = null;
+async function openEmail(id) {
+  const e = await api(`/api/emails/${id}`);
+  current = e;
+  $("#v-meta").innerHTML = `
+    <div class="subj">${esc(e.subject) || "(senza oggetto)"}</div>
+    <div class="row"><b>Da:</b> ${esc(e.from_addr)}</div>
+    <div class="row"><b>A:</b> ${esc(e.to_addrs)}</div>
+    ${e.cc_addrs ? `<div class="row"><b>CC:</b> ${esc(e.cc_addrs)}</div>` : ""}
+    ${e.bcc_addrs ? `<div class="row"><b>CCN:</b> ${esc(e.bcc_addrs)}</div>` : ""}
+    <div class="row"><b>Data:</b> ${esc(e.date)} · ${fmtBytes(e.raw_size)}${e.lang ? " · lingua " + esc(e.lang) : ""}${e.purged ? '<span class="badge-trash">cestino locale · solo dati</span>' : ""}</div>
+    ${e.purged && e.attachments ? `<div class="row"><b>Allegati (eliminati):</b> ${esc(e.attachments)}</div>` : ""}`;
+  $("#v-eml").classList.toggle("hidden", !!e.purged);
+  $("#v-src").classList.toggle("hidden", !!e.purged);
+  $("#v-remote").classList.toggle("hidden", !!e.purged);
+  $("#v-eml").href = `/api/emails/${id}/eml`;
+  $("#v-src").href = `/api/emails/${id}/source`;
+  $("#v-frame").src = `/api/emails/${id}/html`;
+  $("#v-atts").innerHTML = e.parts.filter((p) => p.is_attachment).map((p) =>
+    `<a class="att" href="/api/emails/${id}/parts/${encodeURIComponent(p.path)}" title="${esc(p.content_type)}">${/^image\/(jpeg|png|gif|webp|bmp|avif|x-icon)$/i.test(p.content_type)?`<img loading="lazy" alt="" style="max-width:160px;max-height:105px;display:block" src="/api/emails/${id}/parts/${encodeURIComponent(p.path)}?inline=1">`:""}📎 ${esc(p.filename || "senza nome")} <small>${fmtBytes(p.size)}${p.ocr ? " · OCR" : ""}</small></a>`).join("");
+  $("#v-headers").innerHTML = `<table>${e.headers.map((h) => `<tr><td>${esc(h.name)}</td><td>${esc(h.value)}</td></tr>`).join("")}</table>`;
+  $("#v-parts").innerHTML = e.parts.map((p) => `
+    <div class="part">
+      <div><b>${esc(p.path || "radice")}</b> · ${esc(p.content_type)} ${p.filename ? "· " + esc(p.filename) : ""} ${p.size != null ? "· " + fmtBytes(p.size) : ""}
+        ${p.kind === "leaf" ? `· indicizzazione: <b>${esc(p.extract_status)}</b>${p.extract_method ? " (" + esc(p.extract_method) + ")" : ""}${p.text_lang ? " · lingua " + esc(p.text_lang) : ""}${p.ocr ? " · OCR" : ""}` : ""}
+        ${p.kind === "leaf" ? ` · <a href="/api/emails/${id}/parts/${encodeURIComponent(p.path)}">scarica</a>` : ""}</div>
+      ${p.extract_error ? `<div class="status-error">${esc(p.extract_error)}</div>` : ""}
+      ${p.text ? `<pre>${esc(p.text)}</pre>` : ""}
+    </div>`).join("");
+  $("#v-locs").innerHTML = `<table class="grid"><thead><tr><th>Cartella</th><th>Origine</th><th>Account / file</th><th>Cartella remota</th><th>UID</th><th>Cancellata dal server</th></tr></thead><tbody>${
+    e.locations.map((l) => `<tr><td>${esc(l.vfolder)}${l.hidden ? ' <small class="hint">(tolta da questa cartella)</small>' : ""}</td><td>${esc(l.source_type)}</td><td>${esc(l.account || l.source_path || "")}</td><td>${esc(l.folder || "")}</td><td>${esc(l.uid || "")}</td><td>${esc(fmtTs(l.remote_deleted_at))}</td></tr>`).join("")}</tbody></table>
+    <p class="hint">Message-ID: ${esc(e.message_id || "—")}<br>SHA-256 originale: <code>${esc(e.raw_sha256)}</code></p>`;
+  setVTab("body");
+  $("#viewer").classList.remove("hidden");
+}
+function setVTab(t) {
+  $$(".v-tabs button").forEach((b) => b.classList.toggle("active", b.dataset.vt === t));
+  $("#v-frame").classList.toggle("hidden", t !== "body");
+  $("#v-headers").classList.toggle("hidden", t !== "headers");
+  $("#v-parts").classList.toggle("hidden", t !== "parts");
+  $("#v-locs").classList.toggle("hidden", t !== "locs");
+}
+$$(".v-tabs button").forEach((b) => b.addEventListener("click", () => setVTab(b.dataset.vt)));
+$("#v-close").addEventListener("click", () => { $("#viewer").classList.add("hidden"); $("#v-frame").src = "about:blank"; });
+$("#v-remote").addEventListener("click", () => { if (current) $("#v-frame").src = `/api/emails/${current.id}/html?remote=1`; });
+$("#v-del").addEventListener("click", () => current && openDelete({ email_ids: [current.id] }, "1 email"));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $("#viewer").classList.add("hidden"); $("#deldlg").classList.add("hidden"); $("#adeldlg").classList.add("hidden"); $("#syncdlg").classList.add("hidden"); $("#assigndlg").classList.add("hidden"); $("#expdlg").classList.add("hidden"); $("#fadlg").classList.add("hidden"); } });
+
+// ---------------------------------------------------------------- cancellazione dal server
+let delSel = null;
+async function openDelete(selection, desc) {
+  delSel = selection;
+  const accs = await api("/api/accounts");
+  if (!accs.length) { toast("Nessun account IMAP configurato"); return; }
+  $("#del-account").innerHTML = accs.map((a) => `<option value="${a.id}">${esc(a.name)} (${esc(a.username)})</option>`).join("");
+  $("#del-desc").textContent = `Selezione: ${desc}. Verranno cercate sul server solo le email presenti e verificate nell'archivio.`;
+  $("#del-result").classList.add("hidden"); $("#del-go").classList.add("hidden"); $("#del-sim").disabled = false;
+  $("#del-local").checked = false; $("#del-local-warn").classList.add("hidden");
+  $("#deldlg").classList.remove("hidden");
+}
+$("#del-local").addEventListener("change", (e) => {
+  $("#del-local-warn").classList.toggle("hidden", !e.target.checked);
+  $("#del-go").classList.add("hidden");  // va rifatta la simulazione con la nuova opzione
+  $("#del-result").classList.add("hidden");
+});
+// ---------------------------------------------------------------- filtri
+$("#make-filter").addEventListener("click", async () => {
+  if (state.trash) { toast("I filtri non si creano dal cestino locale"); return; }
+  const c = searchParams(); delete c.trash;
+  const empty = !c.q && !c.adv.length && !c.date_from && !c.date_to && !c.has_attachments && !c.vfolder;
+  if (empty) { toast("Imposta prima qualche condizione di ricerca"); return; }
+  const guess = c.adv.length ? c.adv[0].value : (c.q || c.vfolder || "");
+  const name = prompt("Nome del filtro:", guess);
+  if (!name || !name.trim()) return;
+  try {
+    await api("/api/filters", { method: "POST", body: { name: name.trim(), criteria: c } });
+    toast(`Filtro "${name.trim()}" creato: scegli l'azione nella pagina Filtri`);
+    showTab("filters");
+  } catch (e) { toast(e.message, 8000); }
+});
+let filtersCache = [];
+async function loadFilters() {
+  const r = await api("/api/filters");
+  filtersCache = r.filters;
+  $("#filters-pending").textContent = r.pending ? `Email nuove in attesa di controllo: ${r.pending.toLocaleString("it-IT")}` : "";
+  const n = r.filters.length;
+  $("#filters-table tbody").innerHTML = r.filters.map((f, i) => `
+    <tr class="${f.enabled ? "" : "disabled-row"}">
+      <td>${i + 1}</td>
+      <td><input type="checkbox" data-fen="${f.id}" ${f.enabled ? "checked" : ""}></td>
+      <td><b>${esc(f.name)}</b></td>
+      <td>${esc(f.summary)}</td>
+      <td><ol class="fa-list">${f.actions.map((a, k) => `<li><b>${esc(a.label)}</b>${a.detail ? ` <small class="hint">${esc(a.detail)}</small>` : ""}
+          <button class="fa-rm" data-farm="${f.id}:${k}" title="Rimuovi azione">✕</button></li>`).join("")}</ol>
+        ${f.actions.length ? "" : '<span class="hint">Nessuna azione</span><br>'}
+        ${f.can_add ? `<button data-faadd="${f.id}">＋ Aggiungi azione</button>` : '<small class="hint">l\'ultima azione elimina le email dall\'archivio</small>'}</td>
+      <td>${(f.matched_total || 0).toLocaleString("it-IT")}${f.last_matched_at ? `<br><small class="hint">ultima ${esc(fmtTs(f.last_matched_at))}</small>` : ""}</td>
+      <td class="nowrap">
+        <button data-fup="${f.id}" ${i === 0 ? "disabled" : ""} title="Più priorità">↑</button>
+        <button data-fdown="${f.id}" ${i === n - 1 ? "disabled" : ""} title="Meno priorità">↓</button>
+        <button data-fapply="${f.id}" ${f.actions.length ? "" : "disabled"} class="primary">Applica adesso</button><br>
+        <button data-fshow="${f.id}">Mostra risultati</button>
+        <button data-fren="${f.id}">Rinomina</button>
+        <button data-fdel="${f.id}">Elimina</button>
+      </td></tr>`).join("") || '<tr><td colspan="7" class="hint">Nessun filtro. Crealo dalla ricerca avanzata con "Crea filtro da questa ricerca".</td></tr>';
+  const byId = (id) => filtersCache.find((f) => f.id === +id);
+  $$("#filters-table [data-fen]").forEach((b) => b.addEventListener("change", async () => { await api(`/api/filters/${b.dataset.fen}`, { method: "PUT", body: { enabled: b.checked } }); loadFilters(); }));
+  $$("#filters-table [data-fup]").forEach((b) => b.addEventListener("click", async () => { await api(`/api/filters/${b.dataset.fup}/move`, { method: "POST", body: { dir: "up" } }); loadFilters(); }));
+  $$("#filters-table [data-fdown]").forEach((b) => b.addEventListener("click", async () => { await api(`/api/filters/${b.dataset.fdown}/move`, { method: "POST", body: { dir: "down" } }); loadFilters(); }));
+  $$("#filters-table [data-fren]").forEach((b) => b.addEventListener("click", async () => {
+    const f = byId(b.dataset.fren); const name = prompt("Nuovo nome del filtro:", f.name);
+    if (name && name.trim()) { await api(`/api/filters/${f.id}`, { method: "PUT", body: { name: name.trim() } }); loadFilters(); }
+  }));
+  $$("#filters-table [data-fdel]").forEach((b) => b.addEventListener("click", async () => {
+    const f = byId(b.dataset.fdel);
+    if (confirm(`Eliminare il filtro "${f.name}"? Le email non vengono toccate.`)) { await api(`/api/filters/${f.id}`, { method: "DELETE" }); loadFilters(); }
+  }));
+  $$("#filters-table [data-fshow]").forEach((b) => b.addEventListener("click", () => applyCriteria(byId(b.dataset.fshow).criteria)));
+  $$("#filters-table [data-faadd]").forEach((b) => b.addEventListener("click", () => openFilterAction(byId(b.dataset.faadd))));
+  $$("#filters-table [data-farm]").forEach((b) => b.addEventListener("click", async () => {
+    const [id, k] = b.dataset.farm.split(":"); const f = byId(id);
+    if (!confirm(`Togliere l'azione ${+k + 1} ("${f.actions[k].label}") dal filtro "${f.name}"?`)) return;
+    try { await api(`/api/filters/${id}/actions/${k}`, { method: "DELETE" }); loadFilters(); } catch (e) { toast(e.message, 8000); }
+  }));
+  $$("#filters-table [data-fapply]").forEach((b) => b.addEventListener("click", () => applyFilterNow(byId(b.dataset.fapply))));
+}
+async function applyFilterNow(f) {
+  const crit = { ...f.criteria, adv: f.criteria.adv || [] };
+  let n;
+  try { n = (await api("/api/search/count", { method: "POST", body: crit })).total; } catch (e) { toast(e.message, 8000); return; }
+  if (!n) { toast(`Nessuna email dell'archivio corrisponde al filtro "${f.name}"`); return; }
+  const steps = f.actions.map((a, k) => `  ${k + 1}. ${a.label}${a.detail ? " — " + a.detail : ""}`).join("\n");
+  let msg = `Applicare adesso il filtro "${f.name}" a ${n.toLocaleString("it-IT")} email dell'archivio?\n\nAzioni, in ordine:\n${steps}`;
+  const danger = f.actions.some((a) => a.type === "del" || a.type === "adel");
+  if (danger) msg += "\n\nATTENZIONE: la coda contiene eliminazioni, eseguite senza simulazione.";
+  if (!confirm(msg)) return;
+  if (danger && !confirm(`Confermi le eliminazioni su ${n.toLocaleString("it-IT")} email?`)) return;
+  try {
+    await api(`/api/filters/${f.id}/apply`, { method: "POST" });
+    toast("Filtro in esecuzione: segui l'avanzamento in Attività");
+    refreshBadge();
+  } catch (e) { toast(e.message, 8000); }
+}
+function applyCriteria(c) {
+  $("#q").value = c.q || ""; $("#q-regex").checked=!!c.q_regex;
+  $$("#adv input").forEach((i) => { if (i.type === "checkbox") i.checked = false; else i.value = ""; });
+  $$("#adv-fields select[data-op]").forEach((s) => { s.value = "AND"; });
+  for (const a of c.adv || []) {
+    const inp = $(`[data-field="${a.field}"]`); if (!inp) continue;
+    if(a.field==="text")$("#text-regex").checked=!!a.regex; inp.value = a.value; $(`[data-op="${a.field}"]`).value = String(a.op || "AND").toUpperCase(); $(`[data-not="${a.field}"]`).checked = !!a.not;
+  }
+  $("#date_from").value = c.date_from || ""; $("#date_to").value = c.date_to || ""; $("#has_att").checked = !!c.has_attachments;
+  if ((c.adv || []).length || c.date_from || c.date_to || c.has_attachments) $("#adv").classList.remove("hidden");
+  showTab("search");
+  countKey = null;
+  selectFolder(c.vfolder || "");
+}
+let faFilter = null;
+function faShow() {
+  const a = $("#fa-action").value;
+  $$("#fadlg [data-fa]").forEach((d) => d.classList.toggle("hidden", d.dataset.fa !== a));
+}
+async function openFilterAction(f) {
+  faFilter = f;
+  $("#fa-name").textContent = `"${f.name}"`;
+  $("#fa-pos").textContent = f.actions.length
+    ? `Sarà l'azione n. ${f.actions.length + 1}, eseguita dopo: ${f.actions.map((a) => a.label).join(" → ")}.`
+    : "Sarà la prima azione del filtro.";
+  $("#fa-action").value = "assign";
+  $("#fa-folder").value = ""; $("#fa-excl").checked = false;
+  $("#folder-list").innerHTML = allFolderPaths().map((x) => `<option value="${esc(x)}">`).join("");
+  $('input[name="fa-fmt"][value="mbox"]').checked = true;
+  $('input[name="fa-adel"][value="purge"]').checked = true;
+  const accs = await api("/api/accounts");
+  // proponi per primo un account non ancora usato da questo filtro
+  const used = new Set(f.actions.filter((a) => a.type === "del").map((a) => a.params.account_id));
+  accs.sort((x, y) => used.has(x.id) - used.has(y.id));
+  $("#fa-account").innerHTML = accs.map((a) => `<option value="${a.id}">${esc(a.name)} (${esc(a.username)})${used.has(a.id) ? " — già nella coda" : ""}</option>`).join("");
+  $("#fa-mode").value = "trash";
+  $("#fa-local").checked = false; $("#fa-local-warn").classList.add("hidden");
+  faShow();
+  $("#fadlg").classList.remove("hidden");
+}
+$("#fa-action").addEventListener("change", faShow);
+$("#fa-local").addEventListener("change", (e) => $("#fa-local-warn").classList.toggle("hidden", !e.target.checked));
+$("#fa-cancel").addEventListener("click", () => $("#fadlg").classList.add("hidden"));
+$("#fa-save").addEventListener("click", async () => {
+  const type = $("#fa-action").value;
+  let params = {};
+  if (type === "assign") {
+    params = { folder: $("#fa-folder").value.trim(), exclusive: $("#fa-excl").checked };
+    if (!params.folder) { toast("Indica la cartella"); return; }
+  }
+  if (type === "export") params = { format: $('input[name="fa-fmt"]:checked').value };
+  if (type === "adel") {
+    params = { mode: $('input[name="fa-adel"]:checked').value };
+    if (!confirm(`Le email che corrispondono al filtro "${faFilter.name}" verranno eliminate dall'archivio locale` +
+      (params.mode === "full" ? " COMPLETAMENTE." : " (solo dati, nel cestino locale).") + "\n\nAggiungere l'azione?")) return;
+  }
+  if (type === "del") {
+    if (!$("#fa-account").value) { toast("Nessun account IMAP configurato"); return; }
+    params = { account_id: +$("#fa-account").value, mode: $("#fa-mode").value, delete_local: $("#fa-local").checked };
+    let msg = `Le email che corrispondono al filtro "${faFilter.name}" verranno ${params.mode === "permanent" ? "CANCELLATE DEFINITIVAMENTE" : "spostate nel Cestino"} dal server ${$("#fa-account").selectedOptions[0].textContent}, senza simulazione.`;
+    if (params.delete_local) msg += "\n\nATTENZIONE: verranno eliminate anche dall'archivio locale e saranno PERSE PER SEMPRE.";
+    if (!confirm(msg + "\n\nAggiungere l'azione?")) return;
+  }
+  try {
+    await api(`/api/filters/${faFilter.id}/actions`, { method: "POST", body: { type, params } });
+    $("#fadlg").classList.add("hidden"); loadFilters(); toast("Azione aggiunta al filtro");
+  } catch (e) { toast(e.message, 8000); }
+});
+
+// ---------------------------------------------------------------- menu azioni
+function actionSelection(scope) {
+  if (scope === "sel") return { sel: { email_ids: [...state.selected] }, desc: `${state.selected.size.toLocaleString("it-IT")} email selezionate` };
+  return { sel: { search: searchParams() }, desc: state.total != null ? `tutti i ${state.total.toLocaleString("it-IT")} risultati della ricerca corrente` : "tutti i risultati della ricerca corrente" };
+}
+async function runAction(act, scope) {
+  const { sel, desc } = actionSelection(scope);
+  try {
+    if (act === "adel") await openArchiveDelete(sel);
+    if (act === "del") await openDelete(sel, desc);
+    if (act === "assign") await openAssign(sel);
+    if (act === "export") await openExport(sel);
+  } catch (e) { toast(e.message, 8000); }
+}
+for (const [id, scope] of [["#act-sel", "sel"], ["#act-all", "all"]]) {
+  $(id).addEventListener("change", (e) => { const v = e.target.value; e.target.value = ""; if (v) runAction(v, scope); });
+}
+async function countSel(sel) {
+  if (sel.email_ids) return sel.email_ids.length;
+  return (await api("/api/archive/count", { method: "POST", body: sel })).count;
+}
+
+// assegna cartella
+let assignSel = null;
+async function openAssign(sel) {
+  const n = await countSel(sel);
+  if (!n) { toast("Nessuna email da assegnare"); return; }
+  assignSel = sel;
+  $("#assign-desc").innerHTML = `Email da assegnare: <b>${n.toLocaleString("it-IT")}</b>.`;
+  $("#folder-list").innerHTML = allFolderPaths().map((p) => `<option value="${esc(p)}">`).join("");
+  $("#assign-folder").value = state.trash ? "" : ($("#vfolder").value || "");
+  $("#assign-excl").checked = false;
+  $("#assign-result").classList.add("hidden");
+  $("#assign-go").disabled = false;
+  $("#assigndlg").classList.remove("hidden");
+  $("#assign-folder").focus();
+}
+$("#assign-cancel").addEventListener("click", () => $("#assigndlg").classList.add("hidden"));
+$("#assign-go").addEventListener("click", async () => {
+  const folder = $("#assign-folder").value.trim();
+  if (!folder) { toast("Indica la cartella"); return; }
+  const box = $("#assign-result"); box.classList.remove("hidden"); box.textContent = "Assegnazione in corso…";
+  $("#assign-go").disabled = true;
+  try {
+    const { job_id } = await api("/api/folders/assign", { method: "POST", body: { ...assignSel, folder, exclusive: $("#assign-excl").checked } });
+    const j = await waitJob(job_id, (j) => { box.textContent = (j.message || "…") + (j.total ? ` (${j.progress}/${j.total})` : ""); });
+    box.innerHTML = `<b>${statusLabel(j.status)}</b>: ${esc(j.message)}`;
+    countKey = null; await loadFolders(); doSearch();
+  } catch (e) { box.textContent = e.message; }
+  $("#assign-go").disabled = false;
+});
+
+// esporta selezione
+let expSel = null;
+async function openExport(sel) {
+  const n = await countSel(sel);
+  if (!n) { toast("Nessuna email da esportare"); return; }
+  expSel = sel;
+  $("#exp-desc").innerHTML = `Email da esportare: <b>${n.toLocaleString("it-IT")}</b>.`;
+  $("#exp-result").classList.add("hidden");
+  $("#exp-go").disabled = false;
+  $("#expdlg").classList.remove("hidden");
+}
+$("#exp-cancel").addEventListener("click", () => $("#expdlg").classList.add("hidden"));
+$("#exp-go").addEventListener("click", async () => {
+  const box = $("#exp-result"); box.classList.remove("hidden"); box.textContent = "Esportazione in corso…";
+  $("#exp-go").disabled = true;
+  try {
+    const { job_id } = await api("/api/archive/export", { method: "POST", body: { ...expSel, format: $('input[name="exp-fmt"]:checked').value } });
+    const j = await waitJob(job_id, (j) => { box.textContent = (j.message || "…") + (j.total ? ` (${j.progress}/${j.total})` : ""); });
+    box.innerHTML = `<b>${statusLabel(j.status)}</b>: ${esc(j.message)}` + (j.status === "done" && j.result
+      ? `<br><a class="btn primary" href="/api/exports/${encodeURIComponent(j.result.file)}">Scarica ${esc(j.result.file)} (${fmtBytes(j.result.size)})</a>` : "");
+  } catch (e) { box.textContent = e.message; }
+  $("#exp-go").disabled = false;
+});
+$("#del-cancel").addEventListener("click", () => $("#deldlg").classList.add("hidden"));
+$("#del-sim").addEventListener("click", () => runDelete(true));
+$("#del-go").addEventListener("click", () => {
+  const mode = $("#del-mode").value;
+  let msg = mode === "permanent" ? "Cancellare DEFINITIVAMENTE dal server le email trovate?" : "Spostare nel Cestino del server le email trovate?";
+  if ($("#del-local").checked) msg += "\n\nATTENZIONE: verranno eliminate anche dall'archivio locale e saranno PERSE PER SEMPRE, sia in locale sia sul server.";
+  if (!confirm(msg)) return;
+  runDelete(false);
+});
+async function runDelete(dry) {
+  const aid = $("#del-account").value;
+  const box = $("#del-result"); box.classList.remove("hidden"); box.textContent = dry ? "Simulazione in corso…" : "Cancellazione in corso…";
+  $("#del-sim").disabled = true; $("#del-go").classList.add("hidden");
+  try {
+    const { job_id } = await api(`/api/accounts/${aid}/delete`, { method: "POST", body: { ...delSel, mode: $("#del-mode").value, dry_run: dry, delete_local: $("#del-local").checked } });
+    const j = await waitJob(job_id, (j) => { box.textContent = (j.message || "…") + (j.total ? ` (${j.progress}/${j.total})` : ""); });
+    box.innerHTML = `<b>${statusLabel(j.status)}</b>: ${esc(j.message)}` + (j.result && j.result.folders ? "<br>" + Object.entries(j.result.folders).map(([f, n]) => `${esc(f)}: ${n}`).join("<br>") : "");
+    if (dry && j.status === "done" && j.result && j.result.matched > 0) $("#del-go").classList.remove("hidden");
+    if (!dry && j.result && j.result.local_deleted) { countKey = null; loadFolders(); doSearch(); refreshStats(); }
+  } catch (e) { box.textContent = e.message; }
+  $("#del-sim").disabled = false;
+}
+async function waitJob(id, onTick) {
+  for (;;) {
+    const j = await api(`/api/jobs/${id}`);
+    if (onTick) onTick(j);
+    if (["done", "error", "cancelled"].includes(j.status)) return j;
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+}
+
+// ---------------------------------------------------------------- import
+const browse = { root: null, path: "" };
+async function loadImport() {
+  const roots = await api("/api/import/roots");
+  $("#import-roots").innerHTML = roots.length ? roots.map((r) => `<button data-root="${r.id}">📁 ${esc(r.label)}</button>`).join("")
+    : '<div class="card">Nessuna cartella di import configurata. Imposta <code>IMPORT_DIR_1=/percorso/sul/server</code> nel file <code>.env</code> e riavvia con <code>docker compose up -d</code>.</div>';
+  $$("#import-roots [data-root]").forEach((b) => b.addEventListener("click", () => { browse.root = b.dataset.root; browse.label = b.textContent; browse.path = ""; loadBrowse(); }));
+}
+async function loadBrowse() {
+  const r = await api(`/api/import/browse?root=${browse.root}&path=${encodeURIComponent(browse.path)}`);
+  $("#browser").classList.remove("hidden");
+  const segs = browse.path ? browse.path.split("/") : [];
+  $("#crumbs").innerHTML = `<a data-p="">${esc(browse.label)}</a>` + segs.map((s, i) => ` / <a data-p="${esc(segs.slice(0, i + 1).join("/"))}">${esc(s)}</a>`).join("");
+  $$("#crumbs a").forEach((a) => a.addEventListener("click", () => { browse.path = a.dataset.p; loadBrowse(); }));
+  $("#entries").innerHTML = r.entries.map((e) => {
+    const p = (browse.path ? browse.path + "/" : "") + e.name;
+    return `<tr><td>${e.dir ? `📁 <a data-dir="${esc(p)}">${esc(e.name)}</a>` : "📄 " + esc(e.name)}</td><td>${e.dir ? "" : fmtBytes(e.size)}</td>
+      <td><button data-imp="${esc(p)}">Importa</button></td></tr>`;
+  }).join("") || '<tr><td colspan="3" class="hint">cartella vuota</td></tr>';
+  $$("#entries [data-dir]").forEach((a) => a.addEventListener("click", () => { browse.path = a.dataset.dir; loadBrowse(); }));
+  $$("#entries [data-imp]").forEach((b) => b.addEventListener("click", () => startImport(b.dataset.imp)));
+}
+$("#import-here").addEventListener("click", () => startImport(browse.path));
+async function startImport(path) {
+  try {
+    const { job_id } = await api("/api/import/path", { method: "POST", body: { root: browse.root, path, vfolder: $("#import-vfolder").value || null } });
+    toast(`Importazione avviata (attività #${job_id})`);
+    refreshBadge();
+  } catch (e) { toast(e.message); }
+}
+
+// ---------------------------------------------------------------- account
+async function loadAccounts() {
+  const accs = await api("/api/accounts");
+  $("#acc-table tbody").innerHTML = accs.map((a) => `
+    <tr><td>${esc(a.name)}</td><td>${esc(a.provider)}</td><td>${esc(a.username)}</td><td>${esc(fmtTs(a.last_sync_at))}</td>
+      <td>${a.last_error ? `<span class="status-error" title="${esc(a.last_error)}">errore</span>` : a.auth_type === "oauth2_ms" && !a.authorized ? '<span class="status-error">da autorizzare</span>' : "ok"}</td>
+      <td>
+        <button data-auto="${a.id}">Automazione</button> <button data-act="sync" data-id="${a.id}">Sincronizza</button>
+        <button data-act="test" data-id="${a.id}">Prova</button>
+        ${a.auth_type === "oauth2_ms" ? `<button data-act="oauth" data-id="${a.id}">Autorizza Microsoft</button>` : ""}
+        <button data-act="edit" data-id="${a.id}">Modifica</button>
+        <button data-act="del" data-id="${a.id}">Rimuovi</button>
+      </td></tr>`).join("") || '<tr><td colspan="6" class="hint">nessun account</td></tr>';
+  $("#range-account").innerHTML = accs.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("");
+  $$("#acc-table [data-act]").forEach((b) => b.addEventListener("click", () => accAction(b.dataset.act, +b.dataset.id, accs.find((a) => a.id === +b.dataset.id))));
+}
+// ---------------------------------------------------------------- sincronizzazione con intervallo
+let syncAcc = null;
+function toLocalInput(d) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function openSync(acc) {
+  syncAcc = acc;
+  $("#sync-acc").textContent = `"${acc.name}"`;
+  $("#sync-from").value = ""; $("#sync-to").value = "";
+  $("#sync-since-last").disabled = !acc.last_sync_at;
+  $("#syncdlg").classList.remove("hidden");
+}
+$$("#syncdlg .quick-range button").forEach((b) => b.addEventListener("click", () => {
+  $("#sync-to").value = "";
+  if (b.dataset.sinceLast) {
+    // margine di un'ora: la data di ricezione può precedere di poco l'ultima sincronizzazione
+    $("#sync-from").value = toLocalInput(new Date(new Date(syncAcc.last_sync_at).getTime() - 3600e3));
+    return;
+  }
+  const h = +b.dataset.hours;
+  $("#sync-from").value = h ? toLocalInput(new Date(Date.now() - h * 3600e3)) : "";
+}));
+$("#sync-cancel").addEventListener("click", () => $("#syncdlg").classList.add("hidden"));
+$("#sync-go").addEventListener("click", async () => {
+  const from = $("#sync-from").value, to = $("#sync-to").value;
+  if (from && to && from > to) { toast("La data iniziale è successiva a quella finale"); return; }
+  try {
+    // inviate con il fuso orario del browser, così non dipendono dal TZ del server
+    const iso = (v) => v ? new Date(v).toISOString() : null;
+    const r = await api(`/api/accounts/${syncAcc.id}/sync`, { method: "POST", body: { date_from: iso(from), date_to: iso(to) } });
+    $("#syncdlg").classList.add("hidden");
+    toast(`Sincronizzazione avviata (#${r.job_id})`); refreshBadge();
+  } catch (e) { toast(e.message, 8000); }
+});
+
+async function accAction(act, id, acc) {
+  try {
+    if (act === "sync") openSync(acc);
+    if (act === "test") { toast("Connessione in corso…"); const r = await api(`/api/accounts/${id}/test`, { method: "POST" }); toast(r.ok ? `OK: ${r.folders.length} cartelle (${r.folders.slice(0, 6).join(", ")}…)` : "Errore: " + r.error, 8000); }
+    if (act === "del") { if (confirm(`Rimuovere l'account "${acc.name}"? Le email archiviate restano.`)) { await api(`/api/accounts/${id}`, { method: "DELETE" }); loadAccounts(); } }
+    if (act === "edit") fillAccForm(acc);
+    if (act === "oauth") openOAuth(id);
+  } catch (e) { toast(e.message, 8000); }
+}
+let oauthRun = 0;
+async function openOAuth(id) {
+  const run = ++oauthRun;
+  const st = $("#oauth-status");
+  st.textContent = "Preparo la richiesta…";
+  $("#oauth-paste").value = "";
+  $("#oauthdlg").classList.remove("hidden");
+  $("#device-box").classList.add("hidden");
+  $("#oauth-device").onclick = () => startDeviceFlow(id);
+  let d;
+  try { d = await api(`/api/accounts/${id}/oauth/authorize`, { method: "POST" }); }
+  catch (e) { st.textContent = e.message; return; }
+  $("#oauth-open").href = d.auth_url;
+  $("#oauth-redirect").textContent = d.redirect_uri;
+  window.open(d.auth_url, "_blank", "noopener");
+  st.textContent = "In attesa dell'accesso nella scheda Microsoft… (se non si è aperta, usa il pulsante qui sopra)";
+  $("#oauth-paste-go").onclick = async () => {
+    try { await api("/api/oauth/ms/complete", { method: "POST", body: { url: $("#oauth-paste").value } }); }
+    catch (e) { st.textContent = "Errore: " + e.message; }
+  };
+  for (let i = 0; i < 400 && run === oauthRun; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    let s;
+    try { s = await api(`/api/oauth/ms/status?state=${encodeURIComponent(d.state)}`); } catch (_) { continue; }
+    if (s.status === "done") { st.textContent = "Account Microsoft autorizzato ✓"; toast("Account Microsoft autorizzato"); loadAccounts(); setTimeout(() => $("#oauthdlg").classList.add("hidden"), 1500); return; }
+    if (s.status === "error") { st.textContent = "Errore: " + s.error; return; }
+    if (s.status === "unknown") { st.textContent = "Richiesta scaduta: chiudi e riprova."; return; }
+  }
+}
+async function copyText(input) {
+  const text = input.value;
+  try { await navigator.clipboard.writeText(text); return true; } catch (_) { /* contesto non sicuro (http da rete) */ }
+  input.focus(); input.select();
+  try { return document.execCommand("copy"); } catch (_) { return false; }
+}
+$("#device-copy").addEventListener("click", async () => {
+  const b = $("#device-copy");
+  const ok = await copyText($("#device-code"));
+  b.textContent = ok ? "Copiato ✓" : "Seleziona e copia";
+  setTimeout(() => { b.textContent = "Copia"; }, 2000);
+});
+
+async function startDeviceFlow(id) {
+  const run = ++oauthRun;  // interrompe l'attesa del flusso via browser
+  const st = $("#oauth-status");
+  const btn = $("#oauth-device");
+  btn.disabled = true;
+  st.textContent = "Richiedo il codice a Microsoft…";
+  let d;
+  try { d = await api(`/api/accounts/${id}/oauth/start`, { method: "POST" }); }
+  catch (e) { st.textContent = "Errore: " + e.message; btn.disabled = false; return; }
+  finally { btn.disabled = false; }
+  $("#device-url").href = d.verification_uri;
+  $("#device-url").textContent = d.verification_uri;
+  $("#device-code").value = d.user_code;
+  $("#device-box").classList.remove("hidden");
+  const expires = Date.now() + (d.expires_in || 900) * 1000;
+  st.textContent = "In attesa che inserisca il codice e acceda su Microsoft…";
+  while (run === oauthRun) {
+    const left = Math.max(0, Math.round((expires - Date.now()) / 1000));
+    $("#device-expiry").textContent = left ? `Il codice scade tra ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "Codice scaduto";
+    if (!left) { st.textContent = "Codice scaduto: premi di nuovo \"Usa codice dispositivo\"."; return; }
+    await new Promise((r) => setTimeout(r, (d.interval || 5) * 1000));
+    if (run !== oauthRun) return;
+    try {
+      const p = await api(`/api/accounts/${id}/oauth/poll`, { method: "POST", body: { device_code: d.device_code } });
+      if (p.done) {
+        st.textContent = "Account Microsoft autorizzato ✓";
+        $("#device-box").classList.add("hidden");
+        toast("Account Microsoft autorizzato"); loadAccounts();
+        setTimeout(() => $("#oauthdlg").classList.add("hidden"), 1500);
+        return;
+      }
+    } catch (e) { st.textContent = "Errore: " + e.message; return; }
+  }
+}
+
+$("#oauth-close").addEventListener("click", () => { oauthRun++; $("#oauthdlg").classList.add("hidden"); });
+
+function fillAccForm(a) {
+  const f = $("#acc-form");
+  f.reset();
+  $("#acc-form-title").textContent = a ? `Modifica account ${a.name}` : "Nuovo account";
+  if (!a) { f.id.value = ""; return; }
+  for (const k of ["id", "name", "provider", "host", "port", "username", "auth_type", "folders_exclude"]) f[k].value = a[k] ?? "";
+  f.use_ssl.checked = a.use_ssl; f.tls_verify.checked = a.tls_verify; f.enabled.checked = a.enabled;
+}
+$("#acc-new").addEventListener("click", () => fillAccForm(null));
+$("#acc-form").provider.addEventListener("change", (e) => { $("#acc-form").auth_type.value = e.target.value === "office365" ? "oauth2_ms" : "password"; });
+$("#acc-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = { name: f.name.value, provider: f.provider.value, host: f.host.value || null, port: f.port.value ? +f.port.value : null,
+    use_ssl: f.use_ssl.checked, tls_verify: f.tls_verify.checked, username: f.username.value, auth_type: f.auth_type.value, password: f.password.value || null,
+    folders_exclude: f.folders_exclude.value, enabled: f.enabled.checked };
+  try {
+    if (f.id.value) await api(`/api/accounts/${f.id.value}`, { method: "PUT", body });
+    else await api("/api/accounts", { method: "POST", body });
+    toast("Account salvato"); fillAccForm(null); loadAccounts();
+  } catch (err) { toast(err.message); }
+});
+$("#range-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  if (!f.date_from.value && !f.date_to.value) { toast("Indica almeno una data"); return; }
+  openDelete({ date_from: f.date_from.value || null, date_to: f.date_to.value || null }, `email archiviate dal ${f.date_from.value || "inizio"} al ${f.date_to.value || "oggi"}`)
+    .then(() => { $("#del-account").value = f.account.value; $("#del-mode").value = f.mode.value; });
+});
+
+// ---------------------------------------------------------------- attività
+const JOB_NAMES = { filter_run: "Azioni del filtro", move_folder: "Spostamento cartella", assign_folder: "Assegnazione cartella", export_selection: "Esportazione selezione", archive_delete: "Eliminazione dall'archivio", vacuum: "Compattazione database", import_path: "Importazione", imap_sync: "Sincronizzazione IMAP", imap_delete: "Cancellazione dal server", export: "Esportazione", import_archive: "Import esportazione", reindex: "Reindicizzazione" };
+function jobDetail(j) {
+  const d = jobDetail0(j) || "";
+  return j.params && j.params.filter ? `filtro «${j.params.filter}»${d ? " · " + d : ""}` : d;
+}
+function jobDetail0(j) {
+  const p = j.params || {};
+  if (j.type === "filter_run") return (p.apply_now ? "applica adesso" : `${(p.email_ids || []).length} email nuove`) + ` · ${(p.actions || []).length} azioni`;
+  if (j.type === "import_path") return p.display || p.path;
+  if (j.type === "imap_sync" && (p.date_from || p.date_to)) return `${p.date_from ? fmtTs(p.date_from) : "…"} → ${p.date_to ? fmtTs(p.date_to) : "…"}`;
+  if (j.type === "move_folder") return `${p.src} → ${p.dst}`;
+  if (j.type === "assign_folder") return `${p.folder}${p.exclusive ? " (solo questa)" : ""}` + (p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca");
+  if (j.type === "export_selection") return (p.format === "mbox" ? "mbox" : "EML in .tar.gz") + (p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca");
+  if (j.type === "archive_delete") return (p.mode === "purge" ? "solo dati → cestino locale" : "completa") + (p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca");
+  if (j.type === "imap_delete") return (p.dry_run ? "simulazione · " : "") + (p.mode === "permanent" ? "definitiva" : "cestino") + (p.date_from || p.date_to ? ` · ${p.date_from || "…"} → ${p.date_to || "…"}` : p.email_ids ? ` · ${p.email_ids.length} email` : " · da ricerca") + (p.delete_local ? " · anche dall'archivio locale" : "");
+  if (j.type === "import_archive") return p.path;
+  return "";
+}
+async function cleanJobs(what) {
+  const label = what === "done" ? "completate (e annullate)" : "in errore";
+  if (!confirm(`Togliere dall'elenco tutte le attività ${label}?`)) return;
+  try {
+    const r = await api("/api/jobs/clean", { method: "POST", body: { what } });
+    toast(`${r.deleted} attività tolte dall'elenco`);
+    $("#job-log").classList.add("hidden");
+    loadJobs();
+  } catch (e) { toast(e.message, 8000); }
+}
+$("#jobs-clean-done").addEventListener("click", () => cleanJobs("done"));
+$("#jobs-clean-error").addEventListener("click", () => cleanJobs("error"));
+
+async function loadJobs() {
+  const jobs = await api("/api/jobs");
+  $("#jobs-table tbody").innerHTML = jobs.map((j) => {
+    const pct = j.total ? Math.min(100, Math.round(100 * j.progress / j.total)) : (j.status === "done" ? 100 : 0);
+    return `<tr><td>${j.id}</td><td>${esc(JOB_NAMES[j.type] || j.type)}</td><td>${esc(jobDetail(j))}</td>
+      <td class="status-${esc(j.status)}">${statusLabel(j.status)}</td>
+      <td><span class="progress"><div style="width:${pct}%"></div></span> ${pct}%</td>
+      <td>${esc(j.message || "")}</td>
+      <td><button data-log="${j.id}">Log</button>${["queued", "running"].includes(j.status) ? ` <button data-cancel="${j.id}">Annulla</button>` : ""}</td></tr>`;
+  }).join("");
+  $$("#jobs-table [data-log]").forEach((b) => b.addEventListener("click", async () => { const j = await api(`/api/jobs/${b.dataset.log}`); const el = $("#job-log"); el.textContent = j.log || "(vuoto)"; el.classList.remove("hidden"); }));
+  $$("#jobs-table [data-cancel]").forEach((b) => b.addEventListener("click", async () => { await api(`/api/jobs/${b.dataset.cancel}/cancel`, { method: "POST" }); loadJobs(); }));
+}
+async function refreshBadge() {
+  try {
+    const jobs = await api("/api/jobs?limit=30");
+    const n = jobs.filter((j) => ["queued", "running"].includes(j.status)).length;
+    const b = $("#jobs-badge"); b.textContent = n; b.classList.toggle("hidden", !n);
+  } catch (_) { /* ignore */ }
+}
+
+// ---------------------------------------------------------------- export / manutenzione
+async function loadExport() {
+  const ex = await api("/api/exports");
+  $("#exports tbody").innerHTML = ex.map((x) => `<tr><td>${esc(x.name)}</td><td>${fmtBytes(x.size)}</td>
+    <td><a class="btn" href="/api/exports/${encodeURIComponent(x.name)}">Scarica</a>
+      ${x.name.startsWith("mailarchive-") ? `<button data-impx="${esc(x.name)}">Importa in questa istanza</button>` : ""}
+      <button data-delx="${esc(x.name)}">Elimina file</button></td></tr>`).join("")
+    || '<tr><td colspan="3" class="hint">nessuna esportazione</td></tr>';
+  $$("#exports [data-delx]").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm(`Eliminare il file ${b.dataset.delx}? Le email nell'archivio non vengono toccate.`)) return;
+    await api(`/api/exports/${encodeURIComponent(b.dataset.delx)}`, { method: "DELETE" }); loadExport();
+  }));
+  $$("#exports [data-impx]").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("Importare questo file? Le email già presenti verranno saltate.")) return;
+    const r = await api("/api/exports/import", { method: "POST", body: { name: b.dataset.impx } }); toast(`Import avviato (#${r.job_id})`);
+  }));
+  const s = await api("/api/stats");
+  $("#index-stats").innerHTML = `Email: <b>${s.emails.toLocaleString("it-IT")}</b> (${fmtBytes(s.raw_bytes)} originali) ·
+    nel cestino locale ${s.trash.toLocaleString("it-IT")} · database ${fmtBytes(s.db_bytes)}`;
+  loadIndexProgress();
+}
+
+// ---------------------------------------------------------------- avanzamento indicizzazione
+const nf = (n) => (n || 0).toLocaleString("it-IT");
+function fmtEta(min) {
+  if (min == null) return "";
+  if (min < 1) return "meno di un minuto";
+  if (min < 60) return `circa ${min} min`;
+  const h = Math.floor(min / 60), m = min % 60;
+  if (h < 48) return `circa ${h} h ${m ? m + " min" : ""}`;
+  return `circa ${Math.round(h / 24)} giorni`;
+}
+async function loadIndexProgress() {
+  let p;
+  try { p = await api("/api/index/progress"); } catch (_) { return; }
+  const active = p.pending + p.running > 0;
+  $("#idx-state").textContent = active
+    ? (p.rate_per_min > 0 ? `Indicizzazione in corso · ${fmtEta(p.eta_minutes)} alla fine` : "Indicizzazione in corso · calcolo del tempo rimanente…")
+    : "Indicizzazione completata";
+  $("#idx-pct").textContent = `${p.percent.toLocaleString("it-IT")}%`;
+  $("#idx-fill").style.width = p.percent + "%";
+  $("#idx-numbers").innerHTML = `
+    <span><b>${nf(p.finished)}</b> di ${nf(p.total)} parti elaborate</span>
+    <span>da indicizzare <b>${nf(p.pending)}</b></span>
+    <span>in elaborazione <b>${nf(p.running)}</b></span>
+    <span>indicizzate <b>${nf(p.done)}</b></span>
+    <button data-idx="empty">senza testo <b>${nf(p.empty)}</b></button>
+    <button data-idx="errors">in errore <b>${nf(p.errors)}</b></button>
+    <button data-idx="ocr">con OCR <b>${nf(p.ocr)}</b></button>
+    ${active ? `<span>velocità <b>${nf(p.rate_per_min)}</b> parti/min</span>` : ""}`;
+  $("#idx-current").innerHTML = p.current.length
+    ? "Adesso: " + p.current.map((c) => esc(c.filename || c.content_type) + (c.size ? ` (${fmtBytes(c.size)})` : "")).join(", ")
+    : "";
+  $$("[data-idx]").forEach(b=>b.onclick=()=>loadIndexErrors(b.dataset.idx));
+}
+async function retryGroup(group,mime=""){
+  if(!confirm("Rimettere in coda tutte le parti del gruppo "+(mime||"selezionato")+"? Il lavoro comprende tutte le pagine."))return;
+  await api("/api/index/retry/"+group+"?"+new URLSearchParams({mime}),{method:"POST"});
+  $("#idx-errors").classList.add("hidden");toast("Reindicizzazione in coda");
+}
+$$("[data-retry]").forEach(b=>b.onclick=()=>retryGroup(b.dataset.retry));
+let listSequence=0;
+async function loadIndexErrors(group="errors",mime="",page=1) {
+  const request=++listSequence;
+  const data=await api("/api/index/list/"+group+"?"+new URLSearchParams({mime,page}));
+  if(request!==listSequence)return;
+  const rows=data.items.map(r=>({...r,category:r.extract_method||"—"}));
+  $("#idx-errors h3").textContent=({ocr:"Con OCR",errors:"In errore",empty:"Senza testo"})[group]+" · "+nf(data.total);
+  $("#idx-err-summary").innerHTML=`<select id="mime-choice"><option value="">Tutti i tipi MIME</option>
+    ${data.types.map(t=>`<option value="${esc(t.mime)}">${esc(t.mime)} (${nf(t.n)})</option>`).join("")}</select>
+    <button id="mime-retry">Riprova solo questo tipo MIME</button>
+    <button id="mime-prev">←</button> ${data.page} / ${data.pages} <button id="mime-next">→</button>`;
+  $("#mime-choice").value=mime;
+  $("#mime-choice").onchange=e=>loadIndexErrors(group,e.target.value);
+  $("#mime-retry").disabled=!mime||!data.total;
+  $("#mime-retry").onclick=()=>retryGroup(group,mime);
+  $("#mime-prev").disabled=data.page<=1; $("#mime-next").disabled=data.page>=data.pages;
+  $("#mime-prev").onclick=()=>loadIndexErrors(group,mime,data.page-1);
+  $("#mime-next").onclick=()=>loadIndexErrors(group,mime,data.page+1);
+  $("#idx-err-table tbody").innerHTML = rows.map((r) => `
+    <tr><td><a href="#" data-open="${r.email_id}">${esc(r.subject) || "(senza oggetto)"}</a><br><small class="hint">${esc(r.from_addr)} · ${esc(fmtTs(r.date))}</small></td>
+      <td>${esc(r.filename) || "—"}</td><td>${esc(r.content_type)}</td><td>${fmtBytes(r.size || 0)}</td>
+      <td><b>${esc(r.category)}</b><br><small class="hint" title="${esc(r.extract_error)}">${esc((r.extract_error || "").slice(0, 160))}</small></td></tr>`).join("");
+  $$("#idx-err-table [data-open]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openEmail(+a.dataset.open); }));
+  $("#idx-errors").classList.remove("hidden");
+  $("#idx-errors").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+$("#vacuum").addEventListener("click", async () => {
+  if (!confirm("Compattare il database? Durante l'operazione archivio e importazioni restano bloccati.")) return;
+  const r = await api("/api/vacuum", { method: "POST" }); toast(`Compattazione avviata (#${r.job_id})`); refreshBadge();
+});
+$("#do-export").addEventListener("click", async () => { const r = await api("/api/export", { method: "POST" }); toast(`Esportazione avviata (#${r.job_id})`); refreshBadge(); });
+$("#reindex-errors").addEventListener("click", async () => { await api("/api/reindex?only_errors=true", { method: "POST" }); toast("Parti in errore rimesse in coda"); $("#idx-errors").classList.add("hidden"); setTimeout(loadIndexProgress, 1500); });
+$("#reindex-all").addEventListener("click", async () => { if (confirm("Reindicizzare tutti gli allegati (OCR incluso)? Può richiedere molto tempo.")) { await api("/api/reindex", { method: "POST" }); toast("Reindicizzazione avviata"); } });
+
+async function refreshStats() {
+  try {
+    const s = await api("/api/stats");
+    $("#stats").textContent = `${s.emails.toLocaleString("it-IT")} email · ${fmtBytes(s.db_bytes)}` + (s.pending + s.running ? ` · indicizzazione: ${nf(s.pending + s.running)} parti in coda ›` : "");
+  } catch (_) { /* ignore */ }
+}
+
+// ---------------------------------------------------------------- avvio
+setInterval(() => {
+  refreshStats(); refreshBadge();
+  if ($("#tab-jobs").classList.contains("active")) loadJobs();
+  if ($("#tab-export").classList.contains("active")) loadIndexProgress();
+}, 4000);
+$("#stats").addEventListener("click", () => showTab("export"));
+refreshStats(); refreshBadge(); loadFolders(); doSearch();

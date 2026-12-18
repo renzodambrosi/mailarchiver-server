@@ -1,0 +1,116 @@
+(()=>{
+const post=(path,body)=>api(path,{method:"POST",body});
+const guard=fn=>async e=>{e.preventDefault();try{await fn(e)}catch(err){toast(err.message,9000)}};
+api("/auth/me").then(me=>{
+  $("#admin-link").hidden=!me.admin;
+  $("#profile").textContent=me.login;$("#profile").disabled=!me.local;
+  $("#profile").onclick=()=>$("#password-box").showModal();
+});
+$("#password-box form").onsubmit=guard(async e=>{
+  await post("/auth/password",Object.fromEntries(new FormData(e.target)));location.replace("/login");
+});
+const result=$("#up-result"),progress=$("#up-progress"),go=$("#upload-go"),stop=$("#upload-stop");
+let paused=false;
+async function migrate(path){
+  const f=$("#light-key").files[0];
+  if(f&&f.size!==32)throw Error("La chiave deve essere di 32 byte");
+  const key=f?btoa(String.fromCharCode(...new Uint8Array(await f.arrayBuffer()))):"";
+  await post("/api/light",{path,key});$("#light-key").value="";showTab("jobs");
+}
+$("#light-go").onclick=guard(()=>migrate($("#light-path").value));
+stop.onclick=()=>{paused=true};
+go.onclick=guard(async()=>{
+  const f=$("#upload-file").files[0];if(!f)throw Error("Scegli un file");
+  go.disabled=true;stop.disabled=false;paused=false;result.textContent="Preparazione…";
+  try{
+    const bytes=await new Blob([f.slice(0,65536),f.slice(-65536)]).arrayBuffer();
+    const sample=crypto.subtle?btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)))):"";
+    let {id,offset,chunk}=await post("/api/uploads",{name:f.name,size:f.size,stamp:f.lastModified,sample});
+    progress.max=f.size;progress.value=offset;
+    while(offset<f.size){
+      if(paused){result.textContent="In pausa. Premi Carica e importa per riprendere.";return}
+      const r=await fetch("/api/uploads/"+id+"?offset="+offset,{method:"PUT",body:f.slice(offset,offset+chunk)});
+      if(!r.ok)throw Error("Trasferimento interrotto. Riprova per riprendere.");
+      offset=(await r.json()).offset;progress.value=offset;
+      result.textContent=fmtBytes(offset)+" / "+fmtBytes(f.size)+" · "+(100*offset/f.size).toFixed(1)+"%";
+    }
+    const {path}=await post("/api/uploads/"+id+"/finish",{});
+    result.textContent="Caricato in "+path;
+    if(/\.(sqlite3?|db)$/i.test(path)){$("#light-path").value=path;await migrate(path)}
+    else{await post("/api/import/path",{root:"1",path,vfolder:$("#import-vfolder").value});showTab("jobs")}
+  }finally{go.disabled=false;stop.disabled=true}
+});
+const box=$("#auto-box"),form=box.querySelector("form");
+document.addEventListener("click",e=>{
+  const id=e.target.dataset.auto;if(!id)return;
+  guard(async()=>{
+    const a=(await api("/api/accounts")).find(x=>x.id===Number(id));
+    if(!a.enabled)toast("Per attivare la pianificazione abilita anche la casella in Modifica account.",7000);
+    for(const input of form.elements)if(input.name)input.value=a[input.name];
+    form.dataset.id=id;box.showModal();
+  })(e);
+});
+form.onsubmit=guard(async()=>{
+  const data=Object.fromEntries(new FormData(form));
+  if(+data.retention_days&&+data.sync_minutes&&!confirm(data.retention_mode==="permanent"?
+    "Attenzione! Le email più vecchie di "+data.retention_days+" giorni verranno eliminate definitivamente dal server IMAP a ogni sincronizzazione automatica. Confermi?":
+    "Spostare automaticamente nel cestino remoto le email archiviate più vecchie di "+data.retention_days+" giorni?"))return;
+  await post("/api/accounts/"+form.dataset.id+"/automation",data);box.close();toast("Automazione salvata");
+});
+})();
+(()=>{
+const form=$("#address-form");
+let page=1,sort="n",desc=true,seq=0;
+async function load(n=1){
+  const revision=++seq,p=new URLSearchParams(new FormData(form));
+  p.set("page",n);p.set("sort",sort);p.set("desc",desc);
+  const domainMode=p.has("domains"),role=p.get("role");
+  const url="/api/addresses?";
+  $("#address-info").textContent="Ricerca…";
+  const data=await api(url+p);
+  if(revision!==seq)return;
+  page=n;
+  $("#address-info").textContent=data.pending?data.pending+" messaggi ancora da indicizzare.":"Conteggio dei messaggi distinti.";
+  $("#address-csv").href=url+p+"&download=true";
+  const body=$("#addresses");body.replaceChildren();
+  function link(item,domain){
+    const a=document.createElement("a");a.href="#";a.textContent=item.value;
+    a.onclick=e=>{e.preventDefault();applyCriteria({adv:[{field:role+(domain?"_domain":""),value:item.value}]})};
+    return a;
+  }
+  for(const item of data.items){
+    const row=body.insertRow(),cell=row.insertCell();
+    if(domainMode){
+      const expand=document.createElement("button"),area=document.createElement("div");
+      expand.textContent="▸";expand.title="Mostra indirizzi";
+      expand.onclick=async()=>{
+        if(area.childElementCount){area.replaceChildren();expand.textContent="▸";return}
+        expand.textContent="▾";
+        const sub=new URLSearchParams({domain:item.value,role,sort,desc});
+        const csv=document.createElement("a");csv.href=url+sub+"&download=true";csv.textContent="Esporta CSV del dominio";
+        const more=document.createElement("button");more.textContent="Altri indirizzi";
+        area.append(csv,more);let i=1;
+        more.onclick=async()=>{
+          more.disabled=true;
+          const d=await api(url+sub+"&page="+i++);
+          for(const addr of d.items){
+            const entry=document.createElement("div");entry.append(link(addr,false)," · "+addr.n);area.insertBefore(entry,more);
+          }
+          more.hidden=!d.more;more.disabled=false;
+        };
+        more.click();
+      };
+      cell.append(expand," ",link(item,true),area);
+    }else cell.append(link(item,false));
+    row.insertCell().textContent=item.n;
+  }
+  $("#addr-page").textContent="Pagina "+page;$("#addr-back").disabled=page===1;$("#addr-next").disabled=!data.more;
+}
+$('[data-tab="addresses"]').addEventListener("click",()=>load());
+form.onsubmit=e=>{e.preventDefault();load()};
+form.onchange=()=>load();
+$("#addr-back").onclick=()=>load(page-1);$("#addr-next").onclick=()=>load(page+1);
+for(const button of $$("[data-sort-addr]"))button.onclick=()=>{
+  const col=button.dataset.sortAddr;desc=sort===col?!desc:col==="n";sort=col;load();
+};
+})();

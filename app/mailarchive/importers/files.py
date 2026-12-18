@@ -1,0 +1,411 @@
+"""Importazione da file e cartelle: eml, emlx, mbox (anche Google Takeout), msg, pst/ost, zip/tar."""
+from __future__ import annotations
+
+import logging
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import zipfile
+from email import policy
+from email.message import EmailMessage
+from email.utils import format_datetime
+
+from .. import db
+from ..config import settings
+from ..jobs import JobCtx
+from ..store import store_message
+
+log = logging.getLogger(__name__)
+
+EML_EXT = {".eml", ".email", ".mht", ".rfc822", ".txt"}
+MBOX_EXT = {".mbox", ".mbx", ".mbs"}
+ARCH_EXT = (".zip", ".tgz", ".tar.gz", ".tar", ".tar.bz2", ".tbz2", ".tar.xz")
+HDR_RE = re.compile(rb"^[A-Za-z0-9-]{1,76}:[ \t]?")
+MBOXRD = os.environ.get("MBOX_FORMAT", "mboxrd").lower() == "mboxrd"
+_FROM_ESC = re.compile(rb"^>(>*From )")
+
+
+class Importer:
+    def __init__(self, ctx: JobCtx | None, label_root: str = "Gmail"):
+        self.ctx = ctx
+        # cartella sotto cui vanno le etichette di Google Takeout ("Gmail" o la destinazione scelta)
+        self.label_root = label_root
+        self.new = self.dup = self.errors = 0
+        self.bytes_done = 0
+        self._pending = 0
+        self._conn_cm = db.conn()
+        self.conn = self._conn_cm.__enter__()
+
+    def close(self):
+        try:
+            self.conn.commit()
+        finally:
+            self._conn_cm.__exit__(None, None, None)
+
+    def ingest(self, raw: bytes, vfolder: str, source_path: str, flags=None, internal_date=None):
+        locs = [{"vfolder": v, "source_type": "file", "source_path": source_path} for v in self._vfolders(raw, vfolder)]
+        try:
+            with self.conn.transaction():
+                with self.conn.cursor() as cur:
+                    _, is_new = store_message(cur, raw, locs, internal_date=internal_date, flags=flags)
+            if is_new:
+                self.new += 1
+            else:
+                self.dup += 1
+        except Exception as e:  # noqa: BLE001
+            self.errors += 1
+            log.exception("errore importando %s", source_path)
+            if self.ctx:
+                self.ctx.log(f"ERRORE {source_path}: {e}")
+        self._pending += 1
+        if self._pending >= 50:
+            self.conn.commit()
+            self._pending = 0
+        if self.ctx:
+            self.ctx.update(progress=self.bytes_done, message=self.summary())
+
+    def _vfolders(self, raw: bytes, vfolder: str) -> list[str]:
+        """Google Takeout: X-Gmail-Labels diventa una cartella per etichetta."""
+        head = raw[:16384]
+        m = re.search(rb"(?mi)^X-Gmail-Labels:(.*(?:\r?\n[ \t].*)*)", head)
+        if not m:
+            return [vfolder]
+        val = re.sub(rb"\r?\n[ \t]", b" ", m.group(1)).decode("utf-8", "replace").strip()
+        labels = [x.strip().strip('"') for x in re.findall(r'"[^"]*"|[^,]+', val)]
+        labels = [x for x in labels if x]
+        return [f"{self.label_root}/{x}" for x in labels] or [vfolder]
+
+    def summary(self) -> str:
+        return f"nuove {self.new}, già presenti {self.dup}, errori {self.errors}"
+
+
+# ----------------------------------------------------------------------
+
+def iter_mbox(f):
+    buf: list[bytes] = []
+    started = False
+    prev_blank = True
+    for line in f:
+        if line.startswith(b"From ") and (prev_blank or not started):
+            if started:
+                yield _finish(buf)
+            buf, started, prev_blank = [], True, False
+            continue
+        if started:
+            if MBOXRD and line.startswith(b">") and _FROM_ESC.match(line):
+                line = line[1:]
+            buf.append(line)
+        prev_blank = line in (b"\n", b"\r\n")
+    if started and buf:
+        yield _finish(buf)
+
+
+def _finish(buf):
+    msg = b"".join(buf)
+    if msg.endswith(b"\r\n\r\n"):
+        msg = msg[:-2]
+    elif msg.endswith(b"\n\n"):
+        msg = msg[:-1]
+    return msg
+
+
+def read_emlx(path) -> bytes:
+    with open(path, "rb") as f:
+        first = f.readline()
+        n = int(first.strip())
+        return f.read(n)
+
+
+def msg_to_eml(path_or_data) -> bytes:
+    import extract_msg
+
+    m = extract_msg.openMsg(path_or_data)
+    try:
+        return _msg_obj_to_eml(m).as_bytes(policy=policy.SMTP)
+    finally:
+        try:
+            m.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _msg_obj_to_eml(m) -> EmailMessage:
+    out = EmailMessage()
+    hdr = getattr(m, "header", None)
+    copied = set()
+    if hdr is not None:
+        for k, v in hdr.items():
+            kl = k.lower()
+            if kl.startswith("content-") or kl == "mime-version":
+                continue
+            try:
+                out[k] = v
+                copied.add(kl)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def put(name, value):
+        if value and name.lower() not in copied:
+            try:
+                out[name] = str(value).replace("\r", " ").replace("\n", " ")
+            except Exception:  # noqa: BLE001
+                pass
+
+    put("From", getattr(m, "sender", None))
+    put("To", getattr(m, "to", None))
+    put("Cc", getattr(m, "cc", None))
+    put("Bcc", getattr(m, "bcc", None))
+    put("Subject", getattr(m, "subject", None))
+    d = getattr(m, "date", None)
+    if d is not None and "date" not in copied:
+        try:
+            out["Date"] = format_datetime(d) if hasattr(d, "tzinfo") else str(d)
+        except Exception:  # noqa: BLE001
+            pass
+    put("Message-ID", getattr(m, "messageId", None))
+
+    body = getattr(m, "body", None) or ""
+    html = None
+    try:
+        html = m.htmlBody
+    except Exception:  # noqa: BLE001
+        html = None
+    out.set_content(body if isinstance(body, str) else body.decode("utf-8", "replace"))
+    if html:
+        if isinstance(html, bytes):
+            html = html.decode("utf-8", "replace")
+        out.add_alternative(html, subtype="html")
+
+    for att in getattr(m, "attachments", []) or []:
+        try:
+            data = att.data
+            name = getattr(att, "longFilename", None) or getattr(att, "shortFilename", None) or "allegato"
+            if data is None:
+                continue
+            if not isinstance(data, (bytes, bytearray)):  # messaggio .msg incorporato
+                inner = _msg_obj_to_eml(data)
+                out.add_attachment(inner, filename=name if name.endswith(".eml") else name + ".eml")
+                continue
+            mime = getattr(att, "mimetype", None) or "application/octet-stream"
+            maintype, _, subtype = mime.partition("/")
+            kwargs = {"filename": name}
+            cid = getattr(att, "contentId", None) or getattr(att, "cid", None)
+            if cid:
+                kwargs["cid"] = f"<{cid}>"
+            out.add_attachment(bytes(data), maintype=maintype or "application",
+                               subtype=subtype or "octet-stream", **kwargs)
+        except Exception as e:  # noqa: BLE001
+            log.warning("allegato msg non convertibile: %s", e)
+    return out
+
+
+def looks_like_eml(path) -> bool:
+    try:
+        with open(path, "rb") as f:
+            head = f.read(2048)
+    except OSError:
+        return False
+    if head.startswith(b"From "):
+        return False
+    lines = head.splitlines()[:3]
+    return bool(lines) and all(HDR_RE.match(l) or l[:1] in (b" ", b"\t") for l in lines if l)
+
+
+def is_mbox(path) -> bool:
+    try:
+        with open(path, "rb") as f:
+            return f.read(5) == b"From "
+    except OSError:
+        return False
+
+
+def _safe_extract(archive: str, dest: str):
+    low = archive.lower()
+    if low.endswith(".zip"):
+        with zipfile.ZipFile(archive) as z:
+            for info in z.infolist():
+                target = os.path.realpath(os.path.join(dest, info.filename))
+                if not target.startswith(os.path.realpath(dest) + os.sep):
+                    continue
+                z.extract(info, dest)
+    else:
+        with tarfile.open(archive) as t:
+            t.extractall(dest, filter="data")
+
+
+def _walk_size(path):
+    if os.path.isfile(path):
+        return os.path.getsize(path)
+    total = 0
+    for root, _, files in os.walk(path):
+        for fn in files:
+            try:
+                total += os.path.getsize(os.path.join(root, fn))
+            except OSError:
+                pass
+    return total
+
+
+def import_path(imp: Importer, path: str, vfolder: str):
+    """Importa un file o una cartella (ricorsivamente)."""
+    if os.path.isdir(path):
+        for root, dirs, files in os.walk(path):
+            dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(root,d)))
+            if "cur" in dirs and "new" in dirs and "tmp" in dirs:
+                dirs.remove("tmp")
+            rel = os.path.relpath(root, path)
+            vf = vfolder if rel == "." else f"{vfolder}/{rel}"
+            vf = "/".join(x.removesuffix(".sbd") for x in vf.split("/"))
+            if os.path.basename(root) in ("cur","new") and os.path.isdir(os.path.join(os.path.dirname(root),"cur")):
+                vf=vf.rsplit("/",1)[0]
+            for fn in sorted(files):
+                if fn.lower().endswith((".msf",".sqlite",".sqlite3",".db")) or os.path.islink(os.path.join(root,fn)):
+                    continue
+                if imp.ctx:
+                    imp.ctx.check_cancel()
+                import_file(imp, os.path.join(root, fn), vf)
+    else:
+        import_file(imp, path, vfolder)
+
+
+def import_tar(imp, fp, vfolder):
+    # Sequential access. Only formats requiring a path use a single temporary file.
+    from pathlib import PurePosixPath
+    base=imp.bytes_done
+    with open(fp,"rb") as source, tarfile.open(fileobj=source,mode="r|*") as archive:
+        for entry in archive:
+            if imp.ctx:
+                imp.ctx.check_cancel()
+            path=PurePosixPath(entry.name)
+            if not entry.isfile() or path.is_absolute() or ".." in path.parts or path.suffix.lower()==".msf":
+                continue
+            folder="/".join([vfolder]+[x.removesuffix(".sbd") for x in path.parts[:-1]])
+            with archive.extractfile(entry) as stream:
+                ext=path.suffix.lower()
+                if ext in MBOX_EXT or stream.peek(5).startswith(b"From "):
+                    for raw in iter_mbox(stream):
+                        imp.bytes_done=base+source.tell()
+                        imp.ingest(raw,folder+"/"+path.stem,entry.name)
+                elif ext in EML_EXT or (not ext and HDR_RE.match(stream.peek(100))):
+                    imp.ingest(stream.read(),folder,entry.name)
+                elif ext in (".pst",".ost",".msg",".emlx",".zip",".tgz",".tar",".gz"):
+                    with tempfile.TemporaryDirectory(dir=settings.work_dir) as tmp:
+                        target=os.path.join(tmp,path.name)
+                        with open(target,"wb") as out:
+                            while chunk:=stream.read(1024**2):
+                                out.write(chunk)
+                                if imp.ctx:
+                                    imp.ctx.check_cancel()
+                        import_file(imp,target,folder)
+            imp.bytes_done=base+source.tell()
+    imp.bytes_done=base
+
+
+def import_file(imp: Importer, fp: str, vfolder: str):
+    low = fp.lower()
+    ext = os.path.splitext(low)[1]
+    size = os.path.getsize(fp) if os.path.exists(fp) else 0
+    try:
+        if low.endswith(ARCH_EXT[1:]):
+            import_tar(imp,fp,vfolder)
+            return
+        if low.endswith(ARCH_EXT):
+            tmp = tempfile.mkdtemp(dir=settings.work_dir if os.path.isdir(settings.work_dir) else None)
+            try:
+                if imp.ctx:
+                    imp.ctx.log(f"estraggo archivio {fp}")
+                _safe_extract(fp, tmp)
+                base = imp.bytes_done
+                name = os.path.basename(fp).split(".")[0]
+                import_path(imp, tmp, f"{vfolder}/{name}")
+                imp.bytes_done = base
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+            return
+        if ext in (".pst", ".ost"):
+            import_pst(imp, fp, vfolder)
+        elif ext == ".msg":
+            imp.ingest(msg_to_eml(fp), vfolder, fp)
+        elif ext == ".emlx":
+            imp.ingest(read_emlx(fp), vfolder, fp)
+        elif ext in MBOX_EXT or is_mbox(fp):
+            name = os.path.basename(fp)
+            for e in MBOX_EXT:
+                if name.lower().endswith(e):
+                    name = name[: -len(e)]
+            vf = f"{vfolder}/{name}"
+            base = imp.bytes_done
+            with open(fp, "rb") as f:
+                for raw in iter_mbox(f):
+                    imp.bytes_done = base + f.tell()
+                    imp.ingest(raw, vf, fp)
+                    if imp.ctx:
+                        imp.ctx.check_cancel()
+            imp.bytes_done = base
+        elif ext in EML_EXT or looks_like_eml(fp):
+            with open(fp, "rb") as f:
+                imp.ingest(f.read(), vfolder, fp)
+        else:
+            if imp.ctx:
+                imp.ctx.log(f"ignorato (formato non riconosciuto): {fp}")
+    finally:
+        imp.bytes_done += size
+        if imp.ctx:
+            imp.ctx.update(progress=imp.bytes_done, message=imp.summary())
+
+
+def import_pst(imp: Importer, fp: str, vfolder: str):
+    if not shutil.which("readpst"):
+        raise RuntimeError("readpst non installato")
+    tmp = tempfile.mkdtemp(dir=settings.work_dir if os.path.isdir(settings.work_dir) else None)
+    try:
+        if imp.ctx:
+            imp.ctx.log(f"converto PST {fp} con readpst")
+        r = subprocess.run(
+            ["readpst", "-e", "-D", "-8", "-b", "-q", "-t", "e", "-o", tmp, fp],
+            capture_output=True, text=True,
+        )
+        if r.returncode != 0:
+            raise RuntimeError(f"readpst: {r.stderr.strip()[:500]}")
+        name = os.path.splitext(os.path.basename(fp))[0]
+        base = imp.bytes_done
+        for root, dirs, files in os.walk(tmp):
+            dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(root,d)))
+            if "cur" in dirs and "new" in dirs and "tmp" in dirs:
+                dirs.remove("tmp")
+            rel = os.path.relpath(root, tmp)
+            vf = f"{vfolder}/{name}" if rel == "." else f"{vfolder}/{name}/{rel}"
+            for fn in sorted(files, key=lambda x: (len(x), x)):
+                p = os.path.join(root, fn)
+                with open(p, "rb") as f:
+                    data = f.read()
+                if data.startswith(b"From "):
+                    for raw in iter_mbox(iter(data.splitlines(keepends=True))):
+                        imp.ingest(raw, vf, fp)
+                else:
+                    imp.ingest(data, vf, fp)
+                if imp.ctx:
+                    imp.ctx.check_cancel()
+        imp.bytes_done = base
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def run_import_job(ctx: JobCtx):
+    path = ctx.params["path"]
+    vfolder = ctx.params.get("vfolder") or f"Import/{os.path.basename(path.rstrip('/')) or 'file'}"
+    if not os.path.exists(path):
+        raise FileNotFoundError(path)
+    ctx.update(total=_walk_size(path), progress=0, message="avvio", force=True)
+    imp = Importer(ctx, label_root=vfolder if ctx.params.get("explicit_vfolder") else "Gmail")
+    try:
+        import_path(imp, path, vfolder)
+    finally:
+        imp.close()
+    if ctx.params.get("delete_after"):
+        shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else os.remove(path)
+    ctx.update(progress=ctx.total, force=True)
+    return {"new": imp.new, "duplicates": imp.dup, "errors": imp.errors}, imp.summary()

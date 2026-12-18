@@ -1,0 +1,694 @@
+"""Client IMAP verso account remoti: sincronizzazione e cancellazione delle email già archiviate."""
+from __future__ import annotations
+
+import hashlib
+import imaplib
+import logging
+import re
+import socket
+import ssl
+import time
+from datetime import date, datetime, timedelta, timezone
+
+from . import db, oauth
+from .jobs import JobCtx
+from .store import normalize_msgid, store_message, verify_email
+from .util import decrypt, encrypt, imap_quote, imap_utf7_decode
+
+log = logging.getLogger(__name__)
+imaplib._MAXLINE = 10_000_000
+imaplib.Commands.setdefault("MOVE", ("SELECTED",))
+imaplib.Commands.setdefault("ID", ("NONAUTH", "AUTH", "SELECTED"))
+
+LIST_RE = re.compile(rb'^\((?P<flags>[^)]*)\)\s+(?P<delim>"(?:\\.|[^"])*"|NIL)\s+(?P<name>.*)$')
+TRASH_NAMES = {"trash", "deleted items", "deleted messages", "posta eliminata", "cestino", "elementi eliminati",
+               "[gmail]/trash", "[gmail]/cestino"}
+
+PROVIDERS = {
+    "gmail": {"host": "imap.gmail.com", "port": 993},
+    "office365": {"host": "outlook.office365.com", "port": 993},
+}
+
+
+def _unquote(b: bytes) -> bytes:
+    b = b.strip()
+    if b.startswith(b'"') and b.endswith(b'"'):
+        b = b[1:-1].replace(b'\\"', b'"').replace(b"\\\\", b"\\")
+    return b
+
+
+def load_account(account_id: int) -> dict:
+    with db.conn() as c:
+        acc = c.execute("SELECT * FROM accounts WHERE id=%s", (account_id,)).fetchone()
+    if not acc:
+        raise KeyError(f"account {account_id} inesistente")
+    acc["secret"] = decrypt(acc.get("secret_enc")) or {}
+    acc["oauth"] = decrypt(acc.get("oauth_enc"))
+    return acc
+
+
+class Remote:
+    def __init__(self, acc: dict):
+        self.acc = acc
+        self.M: imaplib.IMAP4 | None = None
+        self.caps: set[str] = set()
+        self.is_gmail = acc["provider"] == "gmail" or acc["host"].endswith("gmail.com")
+
+    # ------------------------------------------------------------------
+    def connect(self):
+        a = self.acc
+        if a["auth_type"] not in ("password","oauth2_ms"):
+            raise ValueError("Scegli password oppure OAuth2 Microsoft")
+        ctx = ssl.create_default_context()
+        if not a.get("tls_verify", True):
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+        if a["use_ssl"]:
+            M = imaplib.IMAP4_SSL(a["host"], a["port"], ssl_context=ctx, timeout=300)
+        else:
+            M = imaplib.IMAP4(a["host"], a["port"], timeout=300)
+            M.starttls(ssl_context=ctx)
+        if a["auth_type"] == "oauth2_ms":
+            token = self._access_token()
+            auth = f"user={a['username']}\x01auth=Bearer {token}\x01\x01".encode()
+            M.authenticate("XOAUTH2", lambda _: auth)
+        else:
+            M.login(a["username"], a["secret"].get("password", ""))
+        self.M = M
+        typ, dat = M.capability()
+        self.caps = set(dat[0].decode().upper().split()) if dat and dat[0] else set(M.capabilities)
+        return self
+
+    def _access_token(self) -> str:
+        tok = self.acc.get("oauth")
+        if not tok:
+            raise RuntimeError("account non autorizzato: esegui l'accesso Microsoft dalla pagina Account")
+        if tok.get("expires_at", 0) < time.time():
+            tok = oauth.refresh(tok)
+            with db.conn() as c:
+                c.execute("UPDATE accounts SET oauth_enc=%s WHERE id=%s", (encrypt(tok), self.acc["id"]))
+                c.commit()
+            self.acc["oauth"] = tok
+        return tok["access_token"]
+
+    def close(self):
+        if self.M is not None:
+            try:
+                if self.M.state == "SELECTED":
+                    self.M.unselect()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                self.M.logout()
+            except Exception:  # noqa: BLE001
+                pass
+
+    # ------------------------------------------------------------------
+    def folders(self) -> list[dict]:
+        typ, data = self.M.list()
+        out = []
+        for item in data or []:
+            if item is None:
+                continue
+            if isinstance(item, tuple):
+                line, name = item[0], item[1]
+                m = LIST_RE.match(line.rsplit(b"{", 1)[0] + b'""')
+            else:
+                m = LIST_RE.match(item)
+                name = _unquote(m.group("name")) if m else None
+            if not m or name is None:
+                continue
+            flags = {f.lower() for f in m.group("flags").decode(errors="replace").split()}
+            delim = _unquote(m.group("delim")).decode() if m.group("delim") != b"NIL" else "/"
+            raw = name.decode("utf-8", "replace")
+            out.append({"raw": raw, "name": imap_utf7_decode(raw), "delim": delim or "/", "flags": flags})
+        return out
+
+    def select(self, folder_raw: str, readonly=True) -> int:
+        typ, data = self.M.select(imap_quote(folder_raw), readonly=readonly)
+        if typ != "OK":
+            raise RuntimeError(f"SELECT {folder_raw} fallita: {data}")
+        uv = self.M.untagged_responses.get("UIDVALIDITY", [b"0"])
+        try:
+            return int(uv[-1])
+        except (TypeError, ValueError):
+            return 0
+
+    def uid_search(self, *criteria) -> list[int]:
+        typ, data = self.M.uid("SEARCH", *criteria)
+        if typ != "OK":
+            raise RuntimeError(f"SEARCH fallita: {data}")
+        return [int(x) for x in b" ".join(d for d in data if d).split()]
+
+    def fetch(self, uids: list[int], items: str) -> list[dict]:
+        if not uids:
+            return []
+        typ, data = self.M.uid("FETCH", ",".join(map(str, uids)), items)
+        if typ != "OK":
+            raise RuntimeError(f"FETCH fallita: {data}")
+        res: list[dict] = []
+        for part in data or []:
+            if isinstance(part, tuple):
+                res.append({"meta": part[0], "body": part[1]})
+            elif isinstance(part, bytes) and part not in (b")", b""):
+                if re.match(rb"^\d+ \(", part) or not res:
+                    res.append({"meta": part, "body": None})
+                else:
+                    res[-1]["meta"] += part
+        for r in res:
+            meta = r["meta"]
+            m = re.search(rb"UID (\d+)", meta)
+            r["uid"] = int(m.group(1)) if m else None
+            m = re.search(rb"FLAGS \(([^)]*)\)", meta)
+            r["flags"] = m.group(1).decode(errors="replace").split() if m else []
+            m = re.search(rb"X-GM-MSGID (\d+)", meta)
+            r["gm_msgid"] = int(m.group(1)) if m else None
+            m = re.search(rb"X-GM-LABELS \((.*?)\)(?: [A-Z]|\)?$|\s+[A-Z])", meta)
+            r["labels"] = _parse_labels(m.group(1)) if m else []
+            r["internal_date"] = None
+            t = imaplib.Internaldate2tuple(meta)
+            if t:
+                r["internal_date"] = datetime.fromtimestamp(time.mktime(t), tz=timezone.utc)
+        return [r for r in res if r["uid"] is not None]
+
+    def trash_folder(self, folders: list[dict]) -> dict | None:
+        for f in folders:
+            if "\\trash" in f["flags"]:
+                return f
+        for f in folders:
+            if f["name"].lower() in TRASH_NAMES or f["name"].lower().split(f["delim"])[-1] in TRASH_NAMES:
+                return f
+        return None
+
+    def all_mail_folder(self, folders: list[dict]) -> dict | None:
+        for f in folders:
+            if "\\all" in f["flags"]:
+                return f
+        for f in folders:
+            if f["name"].lower() in ("[gmail]/all mail", "[gmail]/tutti i messaggi", "[google mail]/all mail"):
+                return f
+        return None
+
+
+def _parse_labels(b: bytes) -> list[str]:
+    out = []
+    for m in re.finditer(rb'"((?:\\.|[^"])*)"|(\S+)', b):
+        v = m.group(1) if m.group(1) is not None else m.group(2)
+        v = v.replace(b'\\"', b'"').replace(b"\\\\", b"\\")
+        out.append(imap_utf7_decode(v.decode("utf-8", "replace")))
+    return out
+
+
+GMAIL_LABEL_MAP = {"\\inbox": "INBOX", "\\sent": "Inviata", "\\draft": "Bozze", "\\important": "Importanti",
+                   "\\starred": "Speciali", "\\trash": "Cestino", "\\spam": "Spam"}
+
+
+CALENDARS = {
+        "calendar", "calendario", "calendrier", "kalender", "calendário", "kalendarz",
+        "kalendář", "kalendár", "naptár", "takvim", "kalenteri", "ημερολόγιο",
+        "календарь", "календар", "календарът", "koledar", "kalendar", "kalendorius",
+        "kalendārs", "dagatal", "לוח שנה", "التقويم", "تقویم", "日历",
+        "日曆", "カレンダー", "予定表", "일정", "캘린더", "ปฏิทิน",
+        "lịch", "lịch biểu"
+}
+
+
+def calendar_folder(acc, f):
+    if acc["provider"] != "office365" and acc["host"].lower() not in ("outlook.office365.com", "outlook.office.com"):
+        return False
+    options = [x.strip() for x in (acc.get("folders_exclude") or "").split(",")]
+    for item in options:
+        if item.endswith("/*") and len(item)>2:
+            name = f["name"].casefold()
+            if name == item[:-2].casefold() or name.startswith(item[:-2].casefold()+f["delim"]):
+                return True
+    return "+Calendar" not in options and ("\\calendar" in f["flags"] or
+        f["name"].split(f["delim"],1)[0].lower() in CALENDARS)
+
+
+def _excluded(acc: dict, f: dict, global_excl: list[str]) -> bool:
+    if "\\noselect" in f["flags"] or "\\nonexistent" in f["flags"]:
+        return True
+    excl = [x.strip() for x in (acc.get("folders_exclude") or "").split(",") if x.strip()] + global_excl
+    for e in excl:
+        if e.startswith("\\") and e.lower() in f["flags"]:
+            return True
+        if e.lower() == f["name"].lower():
+            return True
+    return False
+
+
+# ----------------------------------------------------------------------
+# Sincronizzazione
+
+def test_account(acc: dict) -> list[str]:
+    r = Remote(acc).connect()
+    try:
+        return [f["name"] for f in r.folders()]
+    finally:
+        r.close()
+
+
+def _parse_local_dt(v: str | None, tz: str) -> datetime | None:
+    """'YYYY-MM-DDTHH:MM' (ora locale del fuso TZ) -> datetime con fuso."""
+    if not v:
+        return None
+    from zoneinfo import ZoneInfo
+
+    d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+    return d if d.tzinfo else d.replace(tzinfo=ZoneInfo(tz))
+
+
+def _range_criteria(dt_from: datetime | None, dt_to: datetime | None) -> list[str]:
+    """Criteri SEARCH a giorni interi (INTERNALDATE), con un giorno di margine per i fusi orari;
+    il filtro esatto all'ora/minuto si fa poi leggendo INTERNALDATE."""
+    crit = []
+    if dt_from:
+        crit += ["SINCE", _imap_date((dt_from - timedelta(days=1)).date())]
+    if dt_to:
+        crit += ["BEFORE", _imap_date((dt_to + timedelta(days=2)).date())]
+    return crit or ["ALL"]
+
+
+def sync_job(ctx: JobCtx):
+    from .config import settings
+
+    acc = load_account(ctx.params["account_id"])
+    if acc["auth_type"] not in ("password","oauth2_ms"):
+        raise ValueError("Scegli un metodo di autenticazione supportato prima di collegarti")
+    if ctx.params.get("scheduled") and not (acc["enabled"] and acc["sync_minutes"]):
+        return {}, "Pianificazione disattivata"
+    dt_from = _parse_local_dt(ctx.params.get("date_from"), settings.tz)
+    dt_to = _parse_local_dt(ctx.params.get("date_to"), settings.tz)
+    if ctx.params.get("scheduled") and not dt_from and acc["last_sync_at"]:
+        dt_from=acc["last_sync_at"]-timedelta(hours=1)
+    if dt_to:
+        dt_to = dt_to + timedelta(seconds=59)  # "fino a 18:30" include tutto il minuto 18:30
+    if dt_from and dt_to and dt_from > dt_to:
+        raise ValueError("la data iniziale è successiva a quella finale")
+    ranged = bool(dt_from or dt_to)
+    if ranged:
+        from zoneinfo import ZoneInfo
+
+        def show(d):
+            return d.astimezone(ZoneInfo(settings.tz)).strftime("%Y-%m-%d %H:%M")
+        ctx.log("intervallo (data di ricezione sul server): "
+                f"{show(dt_from) if dt_from else 'inizio'} → {show(dt_to) if dt_to else 'oggi'}")
+    r = Remote(acc).connect()
+    new = dup = err = 0
+    processed = 0
+    cleaned = 0
+    try:
+        folders = r.folders()
+        if r.is_gmail:
+            allf = r.all_mail_folder(folders)
+            targets = [allf] if allf else [f for f in folders if not calendar_folder(acc,f) and not _excluded(acc, f, settings.imap_exclude_folders)]
+            if allf:
+                ctx.log(f"Gmail: sincronizzo solo '{allf['name']}' (le etichette diventano cartelle)")
+        else:
+            targets = [f for f in folders if not calendar_folder(acc,f) and not _excluded(acc, f, settings.imap_exclude_folders)]
+        plan = []
+        total = 0
+        for f in targets:
+            uv = r.select(f["raw"], readonly=True)
+            # Si scaricano tutti gli UID presenti sul server ma non ancora noti all'archivio: così
+            # un'email eliminata completamente dall'archivio viene riscaricata, mentre una nel
+            # cestino locale (che conserva la posizione cartella/UID) non viene riscaricata.
+            server_uids = set(r.uid_search(None, *_range_criteria(dt_from, dt_to)))
+            with db.conn() as c:
+                if ranged:
+                    known = {row["uid"] for row in c.execute(
+                        """SELECT uid FROM email_locations WHERE account_id=%s AND folder=%s AND uidvalidity=%s
+                           AND uid = ANY(%s)""", (acc["id"], f["raw"], uv, list(server_uids))).fetchall()}
+                else:
+                    known = {row["uid"] for row in c.execute(
+                        """SELECT uid FROM email_locations WHERE account_id=%s AND folder=%s AND uidvalidity=%s
+                           AND uid IS NOT NULL""", (acc["id"], f["raw"], uv)).fetchall()}
+            uids = sorted(server_uids - known)
+            if ranged and uids:
+                # filtro esatto su data e ora di ricezione, leggendo solo INTERNALDATE (veloce)
+                keep = []
+                for i in range(0, len(uids), 500):
+                    for it in r.fetch(uids[i:i + 500], "(UID INTERNALDATE)"):
+                        d = it["internal_date"]
+                        if d and (not dt_from or d >= dt_from) and (not dt_to or d <= dt_to):
+                            keep.append(it["uid"])
+                uids = sorted(keep)
+            plan.append((f, uv, uids))
+            total += len(uids)
+        ctx.update(total=total, progress=0, message=f"{total} messaggi da scaricare", force=True)
+
+        for f, uv, uids in plan:
+            r.select(f["raw"], readonly=True)
+            ctx.log(f"cartella {f['name']}: {len(uids)} nuovi")
+            items = "(UID FLAGS INTERNALDATE BODY.PEEK[]" + (" X-GM-LABELS X-GM-MSGID)" if r.is_gmail else ")")
+            for i in range(0, len(uids), 25):
+                chunk = uids[i:i + 25]
+                fetched = r.fetch(chunk, items)
+                if set(chunk) != {it["uid"] for it in fetched if it["body"] is not None}:
+                    err += 1
+                    ctx.log("Risposta IMAP incompleta, pulizia sospesa")
+                with db.conn() as c:
+                    for it in fetched:
+                        if it["body"] is None:
+                            continue
+                        if r.is_gmail and it["labels"]:
+                            vfs = [f"{acc['name']}/{GMAIL_LABEL_MAP.get(l.lower(), l)}" for l in it["labels"]]
+                        elif r.is_gmail:
+                            vfs = [f"{acc['name']}/Archivio"]
+                        else:
+                            vfs = [f"{acc['name']}/{f['name'].replace(f['delim'], '/')}"]
+                        locs = [{"vfolder": v, "source_type": "imap", "account_id": acc["id"], "folder": f["raw"],
+                                 "uidvalidity": uv, "uid": it["uid"], "internal_date": it["internal_date"]}
+                                for v in vfs]
+                        if acc["provider"]=="office365" and len(it["body"])<=65536:
+                            from email.parser import BytesHeaderParser
+                            from email import policy
+                            hdr=BytesHeaderParser(policy=policy.default).parsebytes(it["body"])
+                            if "retrieval using the imap4 protocol failed" in str(hdr.get("Subject","")).lower():
+                                err+=1
+                                ctx.log(f"Exchange non ha fornito il messaggio UID {it['uid']}, verrà ritentato")
+                                continue
+                        flags = {"seen": "\\Seen" in it["flags"], "flagged": "\\Flagged" in it["flags"]}
+                        try:
+                            with c.transaction(), c.cursor() as cur:
+                                _, is_new = store_message(cur, it["body"], locs, internal_date=it["internal_date"],
+                                                          flags=flags)
+                            new += is_new
+                            dup += not is_new
+                        except Exception as e:  # noqa: BLE001
+                            err += 1
+                            ctx.log(f"ERRORE uid {it['uid']} in {f['name']}: {e}")
+                    c.execute(
+                        """INSERT INTO account_folders(account_id, name, uidvalidity, last_uid) VALUES (%s,%s,%s,%s)
+                           ON CONFLICT (account_id, name) DO UPDATE SET uidvalidity=EXCLUDED.uidvalidity,
+                           last_uid=GREATEST(CASE WHEN account_folders.uidvalidity=EXCLUDED.uidvalidity
+                                                  THEN account_folders.last_uid ELSE 0 END, EXCLUDED.last_uid)""",
+                        (acc["id"], f["raw"], uv, max(chunk)),
+                    )
+                    c.commit()
+                processed += len(chunk)
+                ctx.update(progress=processed, message=f"nuove {new}, già presenti {dup}, errori {err}")
+        if ctx.params.get("scheduled") and not err and acc["retention_days"]:
+            cleaned = retain(ctx, r, acc, targets, r.trash_folder(folders))
+        with db.conn() as c:
+            if not err and not dt_to and (not ranged or ctx.params.get("scheduled")):
+                c.execute("UPDATE accounts SET last_sync_at=now(), last_error=NULL WHERE id=%s",(acc["id"],))
+            c.commit()
+    except Exception as e:
+        with db.conn() as c:
+            c.execute("UPDATE accounts SET last_error=%s WHERE id=%s", (str(e)[:1000], acc["id"]))
+            c.commit()
+        raise
+    finally:
+        r.close()
+    return {"new": new, "duplicates": dup, "errors": err, "cleaned":cleaned}, f"pulite {cleaned}, nuove {new}, già presenti {dup}, errori {err}"
+
+
+# ----------------------------------------------------------------------
+# Cancellazione dal server delle email archiviate
+
+def _imap_date(d: date) -> str:
+    return d.strftime("%d-%b-%Y") if d else ""
+
+
+def _resolve_targets(ctx: JobCtx) -> list[dict]:
+    from .search import resolve_ids
+
+    p = ctx.params
+    with db.conn() as c:
+        if p.get("email_ids"):
+            ids = [int(x) for x in p["email_ids"]]
+        elif p.get("search"):
+            ids = resolve_ids(p["search"])
+        elif p.get("date_from") or p.get("date_to"):
+            cond, args = [], []
+            if p.get("date_from"):
+                cond.append("date >= %s::date")
+                args.append(p["date_from"])
+            if p.get("date_to"):
+                cond.append("date < %s::date + 1")
+                args.append(p["date_to"])
+            ids = [r["id"] for r in c.execute(f"SELECT id FROM emails WHERE {' AND '.join(cond)}", args).fetchall()]
+        else:
+            raise ValueError("nessun criterio di selezione")
+        if not ids:
+            return []
+        return c.execute("SELECT id, msgid_norm, raw_sha256, purged_at FROM emails WHERE id = ANY(%s)",
+                         (ids,)).fetchall()
+
+
+def delete_job(ctx: JobCtx):
+    p = ctx.params
+    dry = bool(p.get("dry_run", True))
+    mode = p.get("mode", "trash")
+    acc = load_account(p["account_id"])
+    targets = _resolve_targets(ctx)
+    ctx.log(f"{len(targets)} email archiviate selezionate (modalità {'SIMULAZIONE' if dry else mode})")
+    if not targets:
+        return {"matched": 0, "folders": {}}, "nessuna email selezionata"
+
+    delete_local = bool(p.get("delete_local"))
+    purged = sum(1 for t in targets if t["purged_at"])
+    if purged:
+        targets = [t for t in targets if not t["purged_at"]]
+        ctx.log(f"Escluse {purged} email senza copia locale completa")
+    if not dry:
+        ok = []
+        with db.conn() as c, c.cursor() as cur:
+            for i, t in enumerate(targets):
+                if t["purged_at"] or verify_email(cur, t["id"]):
+                    ok.append(t)
+                else:
+                    ctx.log(f"email {t['id']} NON verificata: esclusa dalla cancellazione")
+                if i % 200 == 0:
+                    ctx.update(message=f"verifica integrità archivio {i}/{len(targets)}")
+        targets = ok
+
+    by_msgid: dict[str, list[int]] = {}
+    by_sha: dict[str, int] = {}
+    for t in targets:
+        if t["msgid_norm"]:
+            by_msgid.setdefault(t["msgid_norm"], []).append(t["id"])
+        by_sha[t["raw_sha256"]] = t["id"]
+    ids = [t["id"] for t in targets]
+    with db.conn() as c:
+        known = c.execute(
+            """SELECT email_id, folder, uidvalidity, uid FROM email_locations
+               WHERE account_id=%s AND email_id = ANY(%s) AND uid IS NOT NULL AND remote_deleted_at IS NULL""",
+            (acc["id"], ids),
+        ).fetchall()
+
+    r = Remote(acc).connect()
+    result = {"folders": {}, "matched": 0, "deleted": 0, "dry_run": dry, "mode": mode,
+              "delete_local": delete_local, "purged_selected": purged}
+    matched_emails: set[int] = set()
+    try:
+        folders = r.folders()
+        trash = r.trash_folder(folders)
+        if r.is_gmail:
+            allf = r.all_mail_folder(folders)
+            scan = [allf] if allf else [f for f in folders if "\\noselect" not in f["flags"]]
+        else:
+            scan = [f for f in folders if not calendar_folder(acc,f) and "\\noselect" not in f["flags"] and "\\nonexistent" not in f["flags"]]
+            if mode == "trash" and trash:
+                scan = [f for f in scan if f["raw"] != trash["raw"]]
+        if not dry and mode == "trash" and not trash:
+            raise RuntimeError("cartella Cestino non trovata sul server: usa la modalità 'definitiva'")
+
+        ctx.update(total=len(scan), progress=0, force=True)
+        for fi, f in enumerate(scan):
+            ctx.check_cancel()
+            uv = r.select(f["raw"], readonly=True)
+            cand: set[int] = set()
+            if p.get("date_from") or p.get("date_to"):
+                # data di ricezione (INTERNALDATE) o data dell'intestazione Date, con margine di 2 giorni
+                recv, sent = [], []
+                if p.get("date_from"):
+                    d = _imap_date(date.fromisoformat(p["date_from"]) - timedelta(days=2))
+                    recv += ["SINCE", d]
+                    sent += ["SENTSINCE", d]
+                if p.get("date_to"):
+                    d = _imap_date(date.fromisoformat(p["date_to"]) + timedelta(days=3))
+                    recv += ["BEFORE", d]
+                    sent += ["SENTBEFORE", d]
+                cand |= set(r.uid_search(None, *recv))
+                try:
+                    cand |= set(r.uid_search(None, *sent))
+                except Exception as e:  # noqa: BLE001
+                    ctx.log(f"SENTSINCE non supportato dal server ({e}): uso solo la data di ricezione")
+            elif len(by_msgid) > 150:
+                cand |= set(r.uid_search(None, "ALL"))
+            else:
+                for mid in by_msgid:
+                    q = mid.replace('"', "")
+                    if r.is_gmail:
+                        cand |= set(r.uid_search(None, "X-GM-RAW", imap_quote(f"rfc822msgid:{q}")))
+                    else:
+                        cand |= set(r.uid_search(None, "HEADER", "Message-ID", imap_quote(q)))
+            for k in known:
+                if k["folder"] == f["raw"] and k["uidvalidity"] == uv:
+                    cand.add(k["uid"])
+            if not cand:
+                ctx.update(progress=fi + 1)
+                continue
+
+            matches = []  # (uid, email_id, gm_msgid)
+            cand_l = sorted(cand)
+            items = "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]" + (" X-GM-MSGID)" if r.is_gmail else ")")
+            for i in range(0, len(cand_l), 500):
+                for it in r.fetch(cand_l[i:i + 500], items):
+                    hdr = (it["body"] or b"").decode("utf-8", "replace")
+                    mm = re.search(r"(?is)message-id:\s*(.*?)\s*$", hdr)
+                    mid = normalize_msgid(mm.group(1)) if mm else None
+                    if mid and mid not in by_msgid:
+                        continue
+                    full = r.fetch([it["uid"]], "(UID BODY.PEEK[])")
+                    if len(full)==1 and full[0]["uid"]==it["uid"] and full[0]["body"]:
+                        h = hashlib.sha256(full[0]["body"]).hexdigest()
+                        if h in by_sha:
+                            matches.append((it["uid"], by_sha[h], it["gm_msgid"]))
+            if not matches:
+                ctx.update(progress=fi + 1)
+                continue
+            result["folders"][f["name"]] = len(matches)
+            result["matched"] += len(matches)
+            matched_emails |= {m[1] for m in matches}
+            ctx.log(f"{f['name']}: {len(matches)} messaggi corrispondenti all'archivio")
+
+            if not dry:
+                deleted = _do_delete(r, f, trash, matches, mode, ctx, uv)
+                result["deleted"] += deleted
+                with db.conn() as c:
+                    c.execute(
+                        """UPDATE email_locations SET remote_deleted_at=now()
+                           WHERE account_id=%s AND folder=%s AND uid = ANY(%s)""",
+                        (acc["id"], f["raw"], [m[0] for m in matches]),
+                    )
+                    c.commit()
+            ctx.update(progress=fi + 1)
+    finally:
+        r.close()
+    result["emails_found"] = len(matched_emails)
+    result["emails_not_found"] = len(targets) - len(matched_emails)
+    if delete_local and not dry and matched_emails:
+        from .archive import delete_emails
+
+        with db.conn() as c, c.cursor() as cur:
+            n, freed = delete_emails(cur, sorted(matched_emails))
+            c.commit()
+        result["local_deleted"] = n
+        ctx.log(f"eliminate definitivamente anche dall'archivio locale: {n} email")
+    msg = (f"{'Simulazione: ' if dry else ''}{result['matched']} messaggi sul server corrispondono a "
+           f"{len(matched_emails)} email archiviate; {result['emails_not_found']} non trovate sul server")
+    if not dry:
+        msg += f"; cancellati {result['deleted']}"
+        if delete_local:
+            msg += f"; eliminate dall'archivio locale {result.get('local_deleted', 0)} (le non trovate sul server restano)"
+    elif delete_local:
+        msg += f"; con la conferma verranno eliminate per sempre anche dall'archivio locale {len(matched_emails)} email"
+    if purged:
+        msg += f"; {purged} della selezione sono nel cestino locale"
+    return result, msg
+
+
+def _do_delete(r, f, trash, matches, mode, ctx, expected_uv):
+    if not expected_uv or r.select(f["raw"], readonly=False)!=expected_uv:
+        raise RuntimeError("UIDVALIDITY cambiata, cancellazione sospesa")
+    if mode not in ("trash","permanent"):
+        raise ValueError("Modalità non valida")
+    move = mode=="trash" or r.is_gmail
+    if move and (not trash or "MOVE" not in r.caps):
+        raise RuntimeError("Servono IMAP MOVE e un cestino")
+    if mode=="permanent" and "UIDPLUS" not in r.caps:
+        raise RuntimeError("Cancellazione mirata non disponibile senza UIDPLUS")
+    if mode=="permanent" and r.is_gmail and any(not item[2] for item in matches):
+        raise RuntimeError("Gmail non ha fornito tutti gli identificativi")
+
+    def command(*args):
+        if r.M.uid(*args)[0]!="OK":
+            raise RuntimeError("Operazione IMAP fallita: "+args[0])
+
+    def remove(ids):
+        command("STORE",ids,"+FLAGS.SILENT",r"(\Deleted)")
+        command("EXPUNGE",ids)
+
+    for i in range(0,len(matches),100):
+        ctx.check_cancel()
+        batch=matches[i:i+100]
+        uidset=",".join(str(item[0]) for item in batch)
+        with db.conn() as c,c.cursor() as cur:
+            ids=sorted({m[1] for m in batch})
+            cur.execute("SELECT id FROM emails WHERE id=ANY(%s) ORDER BY id FOR UPDATE",(ids,))
+            if not all(verify_email(cur,mid) for mid in ids):
+                raise RuntimeError("Copia locale non verificabile")
+            if move:
+                command("MOVE",uidset,imap_quote(trash["raw"]))
+            else:
+                remove(uidset)
+    if mode=="permanent" and r.is_gmail:
+        r.select(trash["raw"],readonly=False)
+        for _,_,gmail_id in matches:
+            found=r.uid_search(None,"X-GM-MSGID",str(gmail_id))
+            if len(found)!=1:
+                raise RuntimeError("Messaggio Gmail non identificabile nel cestino")
+            remove(str(found[0]))
+    return len(matches)
+
+
+def retain(ctx, r, acc, targets, trash):
+    """Only act on a matching UID, server age and two identical verified message bodies."""
+    move = acc["retention_mode"] == "trash"
+    if move and (not trash or "MOVE" not in r.caps):
+        raise RuntimeError("Pulizia sospesa, serve MOVE e una cartella cestino")
+    if not move and ("UIDPLUS" not in r.caps or r.is_gmail):
+        raise RuntimeError("Per questo account usa il cestino. Eliminazione diretta riservata a UIDPLUS senza Gmail.")
+    limit = datetime.now(timezone.utc) - timedelta(days=acc["retention_days"])
+    count = 0
+    for folder in targets:
+        name = folder["raw"]
+        if trash and name == trash["raw"]:
+            continue
+        uv = r.select(name, readonly=False)
+        if not uv:
+            continue
+        last = 0
+        while True:
+            ctx.check_cancel()
+            with db.conn() as c:
+                rows = c.execute("""SELECT DISTINCT l.uid,e.id,e.raw_sha256 FROM email_locations l
+                    JOIN emails e ON e.id=l.email_id WHERE l.account_id=%s AND l.folder=%s
+                    AND l.uidvalidity=%s AND l.uid>%s AND l.internal_date<%s
+                    AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL ORDER BY l.uid LIMIT 25""",
+                    (acc["id"],name,uv,last,limit)).fetchall()
+            if not rows:
+                break
+            last = rows[-1]["uid"]
+            for row in rows:
+                uid = row["uid"]
+                got = r.fetch([uid], "(UID INTERNALDATE BODY.PEEK[])")
+                if len(got)!=1 or got[0]["uid"]!=uid or not got[0]["body"] or not got[0]["internal_date"]:
+                    continue
+                if got[0]["internal_date"] >= limit or hashlib.sha256(got[0]["body"]).hexdigest()!=row["raw_sha256"]:
+                    continue
+                with db.conn() as c,c.cursor() as cur:
+                    if not cur.execute("""SELECT id FROM accounts WHERE id=%s AND enabled AND sync_minutes>0
+                        AND retention_days=%s AND retention_mode=%s FOR SHARE""",
+                        (acc["id"],acc["retention_days"],acc["retention_mode"])).fetchone():
+                        return count
+                    cur.execute("SELECT id FROM emails WHERE id=%s FOR UPDATE",(row["id"],))
+                    if not verify_email(cur,row["id"]):
+                        continue
+                    def command(*args):
+                        if r.M.uid(*args)[0]!="OK":
+                            raise RuntimeError("Errore IMAP "+args[0])
+                    if move:
+                        command("MOVE",str(uid),imap_quote(trash["raw"]))
+                    else:
+                        command("STORE",str(uid),"+FLAGS.SILENT",r"(\Deleted)")
+                        command("EXPUNGE",str(uid))
+                    cur.execute("""UPDATE email_locations SET remote_deleted_at=now() WHERE account_id=%s
+                        AND folder=%s AND uidvalidity=%s AND uid=%s""",(acc["id"],name,uv,uid))
+                    c.commit()
+                    count+=1
+    return count

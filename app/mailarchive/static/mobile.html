@@ -1,0 +1,6 @@
+<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Posta · Mail Archiver</title><link rel="stylesheet" href="/assets/server.css">
+<body class="phone"><header><strong>Mail Archiver</strong><nav><a href="/desktop">Desktop</a><form action="/auth/logout" method="post"><button>Esci</button></form></nav></header>
+<main><form id="search"><div class="line"><input id="q" type="search" aria-label="Cerca" placeholder="Cerca in email e allegati"><button class="primary">Cerca</button></div><select id="folders" aria-label="Cartella"><option value="">Tutte le cartelle</option></select></form>
+<div id="items" aria-live="polite"></div><nav><button id="prev">Indietro</button><small id="pos"></small><button id="next">Avanti</button></nav>
+<div id="read" hidden><button id="back">← Posta</button><h2></h2><p></p><div id="files"></div><iframe sandbox="" referrerpolicy="no-referrer" title="Contenuto"></iframe></div>
+</main><script src="/assets/mobile.js"></script></body></html>

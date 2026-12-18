@@ -1,0 +1,148 @@
+"""Costruzione delle query di ricerca (libera + avanzata con AND/OR per campo)."""
+from __future__ import annotations
+
+from . import db
+from .expression import expression
+from .config import settings
+
+SORTS = {
+    "date": "e.date", "from": "lower(e.from_addr)", "to": "lower(e.to_addrs)", "cc": "lower(e.cc_addrs)",
+    "bcc": "lower(e.bcc_addrs)", "subject": "lower(e.subject)", "attachments": "lower(e.attachments)",
+}
+ADDR_COLS = {"from": "e.from_addr", "to": "e.to_addrs", "cc": "e.cc_addrs", "bcc": "e.bcc_addrs"}
+
+
+class _Q:
+    def __init__(self):
+        self.args: dict = {}
+        self.n = 0
+
+    def p(self, value) -> str:
+        self.n += 1
+        k = f"p{self.n}"
+        self.args[k] = value
+        return f"%({k})s"
+
+
+def _like(v: str) -> str:
+    v = v.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{v}%"
+
+
+def _free(q: _Q, text: str) -> str:
+    ts = f"websearch_to_tsquery('archive', {q.p(text)})"
+    ors = [f"e.tsv @@ {ts}", f"e.id IN (SELECT email_id FROM mime_parts WHERE tsv @@ {ts})"]
+    t = text.strip().strip('"')
+    if len(t) >= 3 and not any(c in t for c in ' "'):
+        lk = q.p(_like(t))
+        ors += [f"{c} ILIKE {lk}" for c in ADDR_COLS.values()]
+        ors += [f"e.subject ILIKE {lk}", f"e.attachments ILIKE {lk}"]
+    return "(" + " OR ".join(ors) + ")"
+
+
+def _field(q: _Q, field: str, value: str) -> str | None:
+    value = (value or "").strip()
+    if not value:
+        return None
+    role=field.removesuffix("_domain")
+    if role in ("sender","recipient","all"):
+        column="domain" if field.endswith("_domain") else "address"
+        restrict="" if role=="all" else f" AND role={q.p(role)}"
+        return f"e.id IN (SELECT email_id FROM address_book WHERE {column}={q.p(value.lower())}{restrict})"
+    if field in ADDR_COLS:
+        return f"{ADDR_COLS[field]} ILIKE {q.p(_like(value))}"
+    if field == "subject":
+        return f"e.subject ILIKE {q.p(_like(value))}"
+    if field == "text":
+        return f"e.body_tsv @@ websearch_to_tsquery('archive', {q.p(value)})"
+    if field == "attachments":
+        ts = f"websearch_to_tsquery('archive', {q.p(value)})"
+        return f"(e.id IN (SELECT email_id FROM mime_parts WHERE tsv @@ {ts}) OR e.attachments ILIKE {q.p(_like(value))})"
+    if field == "folder":
+        return f"e.id IN (SELECT email_id FROM email_locations WHERE NOT hidden AND vfolder ILIKE {q.p(_like(value))})"
+    if field == "any":
+        return _free(q, value)
+    return None
+
+
+def predicate(q, field, value, regex=False):
+    if regex:
+        if len(value)>512 or field not in ("any","text"):
+            raise ValueError("Regex non valida o oltre 512 caratteri")
+        arg=q.p(value)
+        if field=="text":
+            return f"e.body_text ~* {arg}"
+        return (f"(concat_ws(' ',e.subject,e.from_addr,e.to_addrs,e.cc_addrs,e.bcc_addrs,e.body_text,e.attachments) ~* {arg} "
+                f"OR e.id IN (SELECT email_id FROM mime_parts WHERE text_content ~* {arg}))")
+    if field in ("any","text"):
+        return expression(value,lambda term:_field(q,field,term))
+    result=_field(q,field,value)
+    if value and not result:
+        raise ValueError("Criterio non supportato: "+field)
+    return result
+
+
+def build_where(params: dict) -> tuple[str, dict]:
+    q = _Q()
+    conds = []
+    if (params.get("q") or "").strip():
+        conds.append(predicate(q, "any", params["q"].strip(),params.get("q_regex")))
+    expr = None
+    for c in params.get("adv") or []:
+        sub = predicate(q, c.get("field", ""), c.get("value", ""), c.get("regex"))
+        if not sub:
+            continue
+        if c.get("not"):
+            sub = f"NOT {sub}"
+        op = "OR" if str(c.get("op", "AND")).upper() == "OR" else "AND"
+        expr = sub if expr is None else f"({expr} {op} {sub})"
+    if expr:
+        conds.append(expr)
+    if params.get("date_from"):
+        conds.append(f"e.date >= ({q.p(params['date_from'])}::date)::timestamp AT TIME ZONE {q.p(settings.tz)}")
+    if params.get("date_to"):
+        conds.append(f"e.date < ({q.p(params['date_to'])}::date + 1)::timestamp AT TIME ZONE {q.p(settings.tz)}")
+    if params.get("has_attachments"):
+        conds.append("e.attachment_count > 0")
+    if params.get("vfolder"):
+        # la cartella include le sottocartelle
+        vf = params["vfolder"]
+        conds.append(f"e.id IN (SELECT email_id FROM email_locations WHERE NOT hidden AND (vfolder = {q.p(vf)} "
+                     f"OR vfolder LIKE {q.p(_like(vf)[1:-1] + '/%')}))")
+    conds.append("e.purged_at IS NOT NULL" if params.get("trash") else "e.purged_at IS NULL")
+    return " AND ".join(conds), q.args
+
+
+def count(params: dict) -> int:
+    where, args = build_where(params)
+    with db.conn() as c:
+        return c.execute(f"SELECT count(*) AS n FROM emails e WHERE {where}", args).fetchone()["n"]
+
+
+def search(params: dict, with_count: bool = True) -> dict:
+    where, args = build_where(params)
+    sort = SORTS.get(params.get("sort") or "date", "e.date")
+    direction = "ASC" if str(params.get("dir", "desc")).lower() == "asc" else "DESC"
+    size = max(1, min(int(params.get("size") or 50), 500))
+    page = max(1, int(params.get("page") or 1))
+    args.update(tz=settings.tz, lim=size, off=(page - 1) * size)
+    with db.conn() as c:
+        total = c.execute(f"SELECT count(*) AS n FROM emails e WHERE {where}", args).fetchone()["n"] \
+            if with_count else None
+        rows = c.execute(
+            f"""SELECT e.id, to_char(e.date AT TIME ZONE %(tz)s, 'YYYY-MM-DD HH24:MI') AS date,
+                       e.from_addr, e.to_addrs, e.cc_addrs, e.bcc_addrs, e.subject, e.attachments,
+                       e.attachment_count, e.seen, e.flagged, e.purged_at IS NOT NULL AS purged
+                FROM emails e WHERE {where}
+                ORDER BY {sort} {direction} NULLS LAST, e.id {direction}
+                LIMIT %(lim)s OFFSET %(off)s""",
+            args,
+        ).fetchall()
+    return {"total": total, "page": page, "size": size, "items": rows}
+
+
+def resolve_ids(params: dict, limit: int = 2_000_000) -> list[int]:
+    where, args = build_where(params)
+    with db.conn() as c:
+        rows = c.execute(f"SELECT e.id FROM emails e WHERE {where} LIMIT {int(limit)}", args).fetchall()
+    return [r["id"] for r in rows]

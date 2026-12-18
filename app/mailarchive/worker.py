@@ -1,0 +1,166 @@
+"""Processo worker: esegue i lavori in coda ed estrae/indicizza il testo delle parti."""
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+
+from . import db, jobs
+from .config import settings
+from .extract import extract
+from .store import part_content
+
+log = logging.getLogger("worker")
+
+
+def _handlers():
+    from .light import migrate
+    from .filters import filter_run_job
+
+    from .archive import archive_delete_job, assign_folder_job, export_selection_job, move_folder_job, vacuum_job
+    from .export import export_job, import_archive_job
+    from .imap_client import delete_job, sync_job
+    from .importers.files import run_import_job
+
+    def reindex(ctx):
+        from .indexing import BASE,criteria
+        group=ctx.params.get("group") or ("errors" if ctx.params.get("only_errors") else None)
+        where,args=criteria(group,ctx.params.get("mime")) if group else (BASE,())
+        with db.conn() as c:
+            n=c.execute(f"""UPDATE mime_parts p SET extract_status='pending'
+                WHERE {where} AND extract_status NOT IN ('running','pending')""",args).rowcount
+            c.commit()
+        return {"parts": n}, f"{n} parti rimesse in coda di indicizzazione"
+
+    return {
+        "import_path": run_import_job,
+        "light": migrate,
+        "imap_sync": sync_job,
+        "imap_delete": delete_job,
+        "export": export_job,
+        "import_archive": import_archive_job,
+        "reindex": reindex,
+        "archive_delete": archive_delete_job,
+        "vacuum": vacuum_job,
+        "assign_folder": assign_folder_job,
+        "filter_run": filter_run_job,
+        "move_folder": move_folder_job,
+        "export_selection": export_selection_job,
+    }
+
+
+def job_loop():
+    handlers = _handlers()
+    while True:
+        job = None
+        try:
+            job = jobs.claim()
+            if not job:
+                time.sleep(2)
+                continue
+            ctx = jobs.JobCtx(job)
+            fn = handlers.get(job["type"])
+            if not fn:
+                raise ValueError(f"tipo di lavoro sconosciuto: {job['type']}")
+            log.info("avvio job %s %s", job["id"], job["type"])
+            result, message = fn(ctx)
+            ctx.flush(force=True)
+            jobs.finish(job["id"], "done", message, result)
+        except jobs.Cancelled:
+            jobs.finish(job["id"], "cancelled", "annullato dall'utente")
+        except Exception as e:  # noqa: BLE001
+            log.exception("job fallito")
+            if job:
+                jobs.finish(job["id"], "error", str(e), log_tail=traceback.format_exc()[-4000:])
+            else:
+                time.sleep(5)
+
+
+def process_part(row: dict):
+    try:
+        with db.conn() as c, c.cursor() as cur:
+            meta, data = part_content(cur, row["email_id"], row["path"])
+        res = extract(row["content_type"], row["filename"], row["charset"], data)
+    except Exception as e:  # noqa: BLE001
+        log.exception("parte %s", row["id"])
+        res = {"text": None, "lang": None, "method": None, "ocr": False, "status": "error", "error": str(e)[:1000]}
+    with db.conn() as c:
+        c.execute(
+            """UPDATE mime_parts SET extract_status=%s, extract_method=%s, extract_error=%s, text_content=%s,
+                 text_lang=%s, ocr=%s, extracted_at=now(), tsv = CASE WHEN %s::text IS NULL THEN NULL ELSE safe_tsv(left(%s, 500000)) END
+               WHERE id=%s""",
+            (res["status"], res["method"], res["error"], res["text"], res["lang"], res["ocr"],
+             res["text"], res["text"], row["id"]),
+        )
+        c.commit()
+
+
+def extraction_loop():
+    n = max(1, settings.extract_workers)
+    with ThreadPoolExecutor(n) as pool:
+        while True:
+            try:
+                with db.conn() as c:
+                    rows = c.execute(
+                        """UPDATE mime_parts SET extract_status='running'
+                           WHERE id IN (SELECT id FROM mime_parts WHERE extract_status='pending'
+                                        ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED)
+                           RETURNING id, email_id, path, content_type, filename, charset""",
+                        (n * 4,),
+                    ).fetchall()
+                    c.commit()
+                if not rows:
+                    time.sleep(3)
+                    continue
+                list(pool.map(process_part, rows))
+            except Exception:  # noqa: BLE001
+                log.exception("ciclo di estrazione")
+                time.sleep(5)
+
+
+def scheduler_loop():
+    from datetime import datetime, timezone, timedelta
+    while True:
+        try:
+            with db.conn() as c:
+                due=c.execute("""SELECT id,sync_days FROM accounts a WHERE enabled AND sync_minutes>0
+                    AND (last_check_at IS NULL OR last_check_at+sync_minutes*interval '1 minute'<=now())
+                    AND NOT EXISTS (SELECT 1 FROM jobs WHERE type='imap_sync' AND status IN ('queued','running')
+                    AND (params->>'account_id')::int=a.id)""").fetchall()
+                for a in due:
+                    params={"account_id":a["id"],"scheduled":True}
+                    if a["sync_days"]:
+                        params["date_from"]=(datetime.now(timezone.utc)-timedelta(days=a["sync_days"])).isoformat()
+                    jobs.enqueue("imap_sync",params)
+                    c.execute("UPDATE accounts SET last_check_at=now() WHERE id=%s",(a["id"],))
+                c.commit()
+        except Exception:
+            log.exception("scheduler")
+        time.sleep(30)
+
+
+def main(init=True):
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    if init:
+        db.init_schema()
+    with db.conn() as c:
+        c.execute("UPDATE mime_parts SET extract_status='pending' WHERE extract_status='running'")
+        c.execute("UPDATE jobs SET status='error', message='interrotto dal riavvio', finished_at=now() "
+                  "WHERE status='running'")
+        c.commit()
+    for _ in range(int(os.environ.get("JOB_CONCURRENCY", "2"))):
+        threading.Thread(target=job_loop, daemon=True).start()
+    threading.Thread(target=scheduler_loop, daemon=True).start()
+    from .filters import filters_loop
+
+    threading.Thread(target=filters_loop, daemon=True).start()
+    from .addresses import loop
+    threading.Thread(target=loop,daemon=True).start()
+    extraction_loop()
+
+
+if __name__ == "__main__":
+    main()
