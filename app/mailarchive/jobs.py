@@ -76,7 +76,7 @@ class JobCtx:
         self._logbuf = []
         elapsed=max(.1,time.monotonic()-self.started)
         size=self.progress if self.job["type"]=="import_path" else self.bytes
-        rates=dict(mbps=round(size/elapsed/1e6,2),eps=round(self.messages/elapsed,2),
+        rates=dict(tar_entry=getattr(self,"tar_entry",None),mbps=round(size/elapsed/1e6,2),eps=round(self.messages/elapsed,2),
                    eta=max(0,round(elapsed*(self.total-self.progress)/self.progress)) if self.progress and self.total else None)
         with db.conn() as c:
             row = c.execute(

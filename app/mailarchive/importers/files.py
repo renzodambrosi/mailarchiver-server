@@ -334,6 +334,9 @@ def import_tar(imp, fp, vfolder):
             path=PurePosixPath(entry.name)
             if not entry.isfile() or path.is_absolute() or ".." in path.parts or path.suffix.lower()==".msf":
                 continue
+            if imp.ctx:
+                imp.ctx.tar_entry=entry.name[:512]
+                imp.ctx.update(progress=base+source.tell(),message=imp.summary())
             folder="/".join([vfolder]+[x.removesuffix(".sbd") for x in path.parts[:-1]])
             with archive.extractfile(entry) as stream:
                 ext=path.suffix.lower()
@@ -367,6 +370,8 @@ def import_tar(imp, fp, vfolder):
                         import_file(imp,target,folder)
             imp.bytes_done=base+source.tell()
     imp.bytes_done=base
+    if imp.ctx:
+        imp.ctx.tar_entry=None
 
 
 def import_file(imp: Importer, fp: str, vfolder: str):

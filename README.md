@@ -150,11 +150,19 @@ Migrazione Light e backup portabile conservano intervalli, regole di pulizia, im
 
 Dopo un backup aggiorna i sorgenti e avvia `docker compose up -d --build` con gli eventuali override abituali. Verifica la versione in alto a sinistra. Prima di riattivare automazioni distruttive verifica i filtri Regex con l’anteprima. RE2 usa al massimo 2048 byte per espressione, ignora normalmente le maiuscole e non supporta lookaround o riferimenti all’indietro. Una ricerca su tutti gli allegati può richiedere tempo.
 
-Da **Esporta** scegli SQLite per Light. In un profilo portatile vuoto di Light, a programma chiuso, colloca il file in `dati/archivio.sqlite`. Conserva una copia separata dei dati esistenti. Account e filtri sono disattivati e le credenziali sono escluse. Reinserisci password o ripeti OAuth. Per ripristinare Server usa il backup nativo.
+Da **Esporta** scegli SQLite per Light. In un profilo portatile vuoto di Light, a programma chiuso, colloca il file in `dati/archivio.sqlite`. Conserva una copia separata dei dati esistenti. Account e filtri sono disattivati. Le credenziali sono escluse per impostazione predefinita. Senza credenziali reinserisci le password o ripeti OAuth. Gli allegati Base64 di almeno 2048 byte che si possono ricostruire esattamente vengono deduplicati per SHA-256.
+
+**Credenziali per Light Linux e macOS**. Collegati via HTTPS. Seleziona Includi credenziali cifrate e genera una chiave nuova nel browser. Seleziona il file scaricato prima di avviare l’esportazione. Il server usa la chiave per cifrare le password e i token. La chiave non è nel file SQLite. Conservala separatamente. Nel nuovo profilo di Light installala in `dati/credentials.key` con permessi `0600`. Non sovrascrivere una chiave esistente. Messaggi e allegati rimangono leggibili. I certificati client sono esclusi. Per Light Windows esporta senza credenziali e autorizza nuovamente gli account. Per ripristinare Server usa il backup nativo.
 
 Per trasferire anche le credenziali da Windows usa soltanto una tua copia offline di Light esportata con credenziali. Nel profilo Windows originale installa Python recente con Tk e SQLite 3.43 o successivo. Dalla radice del progetto esegui `py -m pip install pywin32 pynacl` e poi `py tools/windows_migration.py`. Seleziona il backup e due cartelle distinte per la copia cifrata e la chiave. In Importa, tramite HTTPS, seleziona prima `credentials.key` e poi carica `migration.sqlite`. Proteggi la chiave separatamente e rimuovi le copie temporanee dopo la verifica.
 
 Su smartphone apri Ricerca avanzata per combinare campi, date ed eventuali esclusioni. Su entrambe le interfacce seleziona un PDF, un documento Office, RTF o OpenDocument per scaricare l’originale o sfogliare l’anteprima. Il servizio renderer, senza rete e senza volumi dell’archivio, genera un’immagine per pagina. Per allegati oltre 32 MiB, protetti o non convertibili scarica l’originale.
+
+## Controlli IMAP e attività
+
+Il rilevamento propone i metodi di autenticazione indicati da Autoconfig o dal server via TLS. Prima di salvare verifica host, metodo e utente. Dopo la configurazione il primo controllo automatico attende l’intervallo indicato. Gli account privi delle credenziali necessarie vengono ignorati. La tabella mostra la frequenza e le attività automatiche senza novità, errori o pulizia spariscono dalla cronologia. Il riepilogo della pulizia distingue spostamenti, eliminazioni definitive e messaggi saltati. Durante la lettura TAR compare il percorso del file in corso.
+
+I vecchi filtri di Light contrassegnati come precedenti alla ricerca booleana conservano il trattamento delle parentesi e degli operatori. PostgreSQL può interpretare termini e punteggiatura diversamente da SQLite. Verifica le corrispondenze prima di attivare azioni distruttive.
 
 ## Posta e manutenzione
 
@@ -195,6 +203,8 @@ docker compose -f docker-compose.yml -f compose.deposit.yml up -d --build
 ```
 
 In Importa attiva il deposito e copia subito la password dedicata. Usa il nome utente indicato e il nome host del certificato. Scegli TLS diretto su 1993 o STARTTLS su 1143. Personalizza DEPOSIT_TLS_PORT, DEPOSIT_STARTTLS_PORT e IMAP_MAX_APPEND_MB (100 di default). Le porte seguono BIND_ADDR. Le cartelle appaiono vuote per evitare la sincronizzazione dell'archivio sul client. Copia prima un messaggio e verificalo sul web. Per revocare la password disattiva il deposito nel profilo.
+
+Nella sezione Deposito IMAP puoi attivare i filtri automatici per i nuovi messaggi. Normalmente restano in attesa di conferma. Attivandoli, anche le cancellazioni verranno eseguite senza anteprima per ogni nuovo messaggio. Disattivare l’opzione riporta in attesa quelli ancora in indicizzazione e non annulla le azioni già accodate.
 
 ## Preparare una nuova release
 

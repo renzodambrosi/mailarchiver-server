@@ -52,6 +52,12 @@ def _handlers():
     }
 
 
+def quiet_sync(job,result):
+    return (job["type"]=="imap_sync" and not job["batch"] and job["params"].get("scheduled")
+            and result.get("new")==0 and result.get("errors")==0
+            and not result.get("cleaned") and not result.get("cleanup_skipped"))
+
+
 def job_loop():
     handlers = _handlers()
     while True:
@@ -69,6 +75,10 @@ def job_loop():
             result, message = fn(ctx)
             ctx.flush(force=True)
             if not job["batch"] and batches.stage(ctx,result,message):
+                continue
+            if quiet_sync(job,result):
+                with db.conn() as c:
+                    c.execute("DELETE FROM jobs WHERE id=%s",(ctx.id,))
                 continue
             jobs.finish(job["id"], "done", message, result)
         except jobs.Cancelled:
@@ -128,10 +138,12 @@ def scheduler_loop():
     while True:
         try:
             with db.conn() as c:
+                c.execute("UPDATE accounts SET last_check_at=now() WHERE enabled AND sync_minutes>0 AND last_check_at IS NULL")
                 due=c.execute("""SELECT id,sync_days,auto_filters FROM accounts a WHERE enabled AND sync_minutes>0
-                    AND (last_check_at IS NULL OR last_check_at+sync_minutes*interval '1 minute'<=now())
+                    AND (CASE WHEN auth_type='oauth2_ms' THEN oauth_enc IS NOT NULL ELSE secret_enc IS NOT NULL END)
+                    AND last_check_at+sync_minutes*interval '1 minute'<=now()
                     AND NOT EXISTS (SELECT 1 FROM jobs WHERE type='imap_sync' AND status IN ('queued','running','paused')
-                    AND (params->>'account_id')::int=a.id)""").fetchall()
+                    AND params->>'account_id'=a.id::text) FOR UPDATE OF a SKIP LOCKED""").fetchall()
                 for a in due:
                     params={"account_id":a["id"],"scheduled":True,"auto_filters":a["auto_filters"]}
                     if a["sync_days"]>0:

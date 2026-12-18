@@ -408,5 +408,7 @@
   "Regex nel testo": "Regex in body",
   "Usa & per richiedere entrambi i termini e | per le alternative. Esempio: scontrino & (carta | contanti).": "Use & to require both terms and | for alternatives. Example: receipt & (card | cash).",
   "Con Regex usi le espressioni regolari RE2 (massimo 2048 byte) senza distinzione tra maiuscole e minuscole. Esempio: fattura[ ]+[0-9]+. Le ricerche regex su tutto l’archivio possono richiedere tempo.": "Regex uses case-insensitive RE2 regular expressions (up to 2048 bytes). Example: invoice[ ]+[0-9]+. Searching the entire archive with a regex may take some time.",
-  "Eliminare definitivamente questo file da Importa? Le email archiviate resteranno intatte.": "Permanently remove this file from Import? Archived messages will be kept."
+  "Eliminare definitivamente questo file da Importa? Le email archiviate resteranno intatte.": "Permanently remove this file from Import? Archived messages will be kept.",
+  "Seleziona credentials.key di 32 byte": "Select a 32-byte credentials.key file",
+  "Deposito IMAP": "IMAP deposit"
 }

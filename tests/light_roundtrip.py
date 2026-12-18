@@ -1,7 +1,7 @@
 """Integration with an unmodified portable Light binary. Use a disposable stack."""
 import io,os,shutil,sqlite3,subprocess,sys,tempfile,time,socket
 from pathlib import Path
-import requests
+import requests,base64
 
 """Integration suite for a disposable server, using synthetic data only."""
 import gzip, io, os, secrets, time, zipfile, tarfile
@@ -44,6 +44,9 @@ def upload(name,data,password=""):
 try:
     s=fresh()
     raw=b"From: a@example.test\r\nSubject: Sunflower\r\nContent-Type: multipart/mixed; boundary=test\r\n\r\n--test\r\nContent-Type: text/plain\r\n\r\nExample message\r\n--test\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=proof.txt\r\n\r\nWatermelon\r\n--test--\r\n"
+    payload=base64.b64encode(b"fixture"*700)
+    part=b'--test\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=demo.bin\r\nContent-Transfer-Encoding: base64\r\n\r\n'+b"\r\n".join(payload[i:i+76] for i in range(0,len(payload),76))+b"\r\n"
+    raw=raw.replace(b"--test--",part*2+b"--test--")
     done(upload("mail.eml",raw))
     aid=api("accounts",dict(name="Fake",username="test",password="demo",host="imap.example.test",enabled=False))["id"]
     api(f"accounts/{aid}/automation",dict(sync_minutes=40,sync_days=7,retention_days=40,retention_mode="trash"))
@@ -52,6 +55,19 @@ try:
         time.sleep(1)
     job=done(api("export",{"format":"sqlite"})["job_id"])
     file=s.get(base+"/api/exports/"+job["result"]["file"]).content
+    secret=os.urandom(32)
+    encoded=base64.b64encode(secret).decode()
+    with tempfile.TemporaryDirectory() as tmp:
+        plain=Path(tmp)/"plain.sqlite"
+        plain.write_bytes(file)
+        with sqlite3.connect(plain) as conn:
+            assert conn.execute("SELECT secret_enc FROM accounts").fetchone()[0] is None
+            assert conn.execute("SELECT count(*) FROM blobs").fetchone()[0]==1
+            assert conn.execute("SELECT count(*) FROM email_blobs").fetchone()[0]==1
+    job=done(api("export",dict(format="sqlite",include_credentials=True,light_key=encoded))["job_id"])
+    assert encoded not in str(job)
+    file=s.get(base+"/api/exports/"+job["result"]["file"]).content
+    assert secret not in file
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
         exe=root/"MailArchiver"
@@ -59,6 +75,9 @@ try:
         (root/"dati").mkdir()
         db=root/"dati/archivio.sqlite"
         db.write_bytes(file)
+        keyfile=root/"dati/credentials.key"
+        keyfile.write_bytes(secret)
+        keyfile.chmod(0o600)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0))
             port=sock.getsockname()[1]
@@ -78,7 +97,7 @@ try:
             eid=r.json()["items"][0]["id"]
             assert requests.get(url+f"emails/{eid}/eml").content==raw
             acc=requests.get(url+"accounts").json()[0]
-            assert not acc["enabled"] and not acc["has_password"] and acc["sync_range"]=="7d"
+            assert not acc["enabled"] and acc["has_password"] and acc["sync_range"]=="7d"
             print("Light: EML identical, subject, body, attachment and disabled account OK",flush=True)
         finally:
             p.terminate()
@@ -88,7 +107,8 @@ try:
     key="uploads/"+meta["id"]
     s.put(base+"/api/"+key+"?offset=0",data=file).raise_for_status()
     path=api(key+"/finish",{})["path"]
-    done(api("light",dict(path=path,key=""))["job_id"])
+    done(api("light",dict(path=path,key=encoded))["job_id"])
+    assert api("accounts")[0]["has_password"]
     assert api("accounts")[0]["sync_minutes"]==40
     assert api("search",dict(q="Watermelon"))["total"]==1
     print("Light to PostgreSQL OK")

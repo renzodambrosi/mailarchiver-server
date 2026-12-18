@@ -794,7 +794,7 @@ async function startImport(path) {
 async function loadAccounts() {
   const accs = await api("__APP__/api/accounts");
   $("#acc-table tbody").innerHTML = accs.map((a) => `
-    <tr><td>${esc(a.name)}</td><td>${esc(a.provider)}</td><td>${esc(a.username)}</td><td>${esc(fmtTs(a.last_sync_at))}</td>
+    <tr><td>${esc(a.name)}${a.enabled && a.sync_minutes ? `<br><small>↻ ${a.sync_minutes} min</small>` : ""}</td><td>${esc(a.provider)}</td><td>${esc(a.username)}</td><td>${esc(fmtTs(a.last_sync_at))}</td>
       <td>${a.last_error ? `<span class="status-error" title="${esc(a.last_error)}">errore</span>` : a.auth_type === "oauth2_ms" && !a.authorized ? '<span class="status-error">da autorizzare</span>' : "ok"}</td>
       <td>
         <button data-auto="${a.id}">Automazione</button> <button data-act="sync" data-id="${a.id}">Sincronizza</button>
@@ -865,6 +865,9 @@ async function openOAuth(id) {
   catch (e) { st.textContent = e.message; return; }
   $("#oauth-open").href = d.auth_url;
   $("#oauth-redirect").textContent = d.redirect_uri;
+  const manual=/^https:\/\/localhost\/?$/i.test(d.redirect_uri);
+  $("#oauth-paste").closest("details").open=manual;
+  if(manual)$("#oauth-paste").placeholder="https://localhost/?code=…&state=…";
   window.open(d.auth_url, "_blank", "noopener");
   st.textContent = "In attesa dell'accesso nella scheda Microsoft… (se non si è aperta, usa il pulsante qui sopra)";
   $("#oauth-paste-go").onclick = async () => {
@@ -968,7 +971,7 @@ $("#range-form").addEventListener("submit", (e) => {
 });
 
 // ---------------------------------------------------------------- attività
-const JOB_NAMES = { light:"Importazione Light", filter_run: "Azioni del filtro", move_folder: "Spostamento cartella", assign_folder: "Assegnazione cartella", export_selection: "Esportazione selezione", archive_delete: "Eliminazione dall'archivio", vacuum: "Compattazione database", import_path: "Importazione", imap_sync: "Sincronizzazione IMAP", imap_delete: "Cancellazione dal server", export: "Esportazione", import_archive: "Import esportazione", reindex: "Reindicizzazione" };
+const JOB_NAMES = { deposit:"Deposito IMAP", light:"Importazione Light", filter_run: "Azioni del filtro", move_folder: "Spostamento cartella", assign_folder: "Assegnazione cartella", export_selection: "Esportazione selezione", archive_delete: "Eliminazione dall'archivio", vacuum: "Compattazione database", import_path: "Importazione", imap_sync: "Sincronizzazione IMAP", imap_delete: "Cancellazione dal server", export: "Esportazione", import_archive: "Import esportazione", reindex: "Reindicizzazione" };
 function jobDetail(j) {
   const d = jobDetail0(j) || "";
   return j.params && j.params.filter ? `filtro «${j.params.filter}»${d ? " · " + d : ""}` : d;
@@ -1114,16 +1117,38 @@ $("#vacuum").addEventListener("click", async () => {
   if (!confirm("Compattare il database? Durante l'operazione archivio e importazioni restano bloccati.")) return;
   const r = await api("__APP__/api/vacuum", { method: "POST" }); toast(`Compattazione avviata (#${r.job_id})`); refreshBadge();
 });
-$("#full-format").onchange=()=>{$("#vault").hidden=$("#full-format").value!=="backup"};
-$("#secrets").onchange=()=>{
-  $("#backup-password").hidden=!$("#secrets").checked;
-  $("#vault-warning").textContent=$("#secrets").checked?"Conserva la password separatamente. La cifratura protegge solo le credenziali.":"Dovrai reinserire le password e ripetere OAuth.";
+$("#new-light-key").onclick=()=>{
+  const link=document.createElement("a");
+  link.download="credentials.key";
+  link.href=URL.createObjectURL(new Blob([crypto.getRandomValues(new Uint8Array(32))]));
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 };
+function vaultOptions(){
+  const format=$("#full-format").value,include=$("#secrets").checked;
+  $("#vault").hidden=!["backup","sqlite"].includes(format);
+  $("#backup-password").hidden=!include||format!=="backup";
+  $("#sqlite-vault").hidden=!include||format!=="sqlite";
+  $("#vault-warning").hidden=include&&format==="sqlite";
+  $("#vault-warning").textContent=include?"Conserva la password separatamente. La cifratura protegge solo le credenziali.":"Dovrai reinserire le password e ripetere OAuth.";
+}
+$("#full-format").onchange=()=>{
+  $("#secrets").checked=false;
+  $("#backup-password").value=$("#export-light-key").value="";
+  vaultOptions();
+};
+$("#secrets").onchange=vaultOptions;
 $("#do-export").onclick=async()=>{
   try{
-    const format=$("#full-format").value,include_credentials=format==="backup" && $("#secrets").checked;
-    const r=await api("__APP__/api/export",{method:"POST",body:{format,include_credentials,password:include_credentials?$("#backup-password").value:""}});
-    $("#backup-password").value="";
+    const format=$("#full-format").value,include_credentials=["backup","sqlite"].includes(format)&&$("#secrets").checked;
+    const body={format,include_credentials};
+    if(include_credentials && format==="sqlite"){
+      const key=$("#export-light-key").files[0];
+      if(key?.size!==32)throw Error("Seleziona credentials.key di 32 byte");
+      body.light_key=btoa(String.fromCharCode(...new Uint8Array(await key.arrayBuffer())));
+    }else if(include_credentials)body.password=$("#backup-password").value;
+    const r=await api("__APP__/api/export",{method:"POST",body});
+    $("#full-format").onchange();
     toast("Esportazione avviata #"+r.job_id);refreshBadge();
   }catch(err){toast(err.message)}
 };
@@ -1150,7 +1175,7 @@ function jobControls(j){
   if(j.status==="waiting")return `<div><button data-batch="preview" data-id="${j.id}">Applica filtri</button> <button data-batch="skip" data-id="${j.id}">Concludi senza filtri</button></div>`;
   if(!["running","paused"].includes(j.status)||!["light","import_path","import_archive","imap_sync"].includes(j.type))return "";
   const m=j.metrics||{};
-  return `<div><button data-id="${j.id}" data-batch="${j.pause_requested?"resume":"pause"}">${j.pause_requested?"Riprendi":"Pausa"}</button> ${m.mbps||0} MB/s · ${m.eps||0} email/s · ${m.eta==null?"…":fmtEta(m.eta/60)}</div>`;
+  return `<div><button data-id="${j.id}" data-batch="${j.pause_requested?"resume":"pause"}">${j.pause_requested?"Riprendi":"Pausa"}</button> ${m.mbps||0} MB/s · ${m.eps||0} email/s · ${m.eta==null?"…":fmtEta(m.eta/60)}${m.tar_entry?`<br><small style="overflow-wrap:anywhere">TAR · ${esc(m.tar_entry)}</small>`:""}</div>`;
 }
 $("#jobs-table").addEventListener("click",async e=>{
   const b=e.target.closest("[data-batch]");if(!b)return;
@@ -1178,12 +1203,22 @@ $("#jobs-table").addEventListener("click",async e=>{
     loadJobs();
   }catch(err){toast(err.message,8000)}finally{b.disabled=false}
 });
+let microsoftSettings={};
+api("__APP__/api/config").then(config=>{microsoftSettings=config;authHint()}).catch(()=>{});
 function authHint(){
   const f=$("#acc-form"),auth=f.auth_type.value;
   $("#cert-field").hidden=auth!=="external";
   $("#auth-info").innerHTML=auth==="external"?"Indica la password del certificato.":auth==="oauth2_ms"?
     "Non serve una password. Dopo il salvataggio autorizza Microsoft e, se il browser si ferma su localhost, incolla l’URL completo con il codice.":
     f.provider.value==="gmail"&&auth==="password"?'<a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">Genera una password per le app Gmail</a>':"";
+  const note=$("#auth-info"),en=document.documentElement.lang==="en";
+  if(auth==="oauth2_ms" && microsoftSettings.ms_tenant){
+    note.textContent=(en?"No password required. Authorize Microsoft after saving.":"Password non necessaria. Autorizza Microsoft dopo il salvataggio.")+" ("+microsoftSettings.ms_tenant+")";
+    if(/^https:\/\/localhost\/?$/i.test(microsoftSettings.ms_redirect_uri))
+      note.append(en?" Paste the full localhost URL including the code.":" Incolla l’URL completo di localhost con il codice.");
+  }
+  if(auth==="scram")note.append(en?"SCRAM-SHA-256 requires compatible credentials and server support.":"SCRAM-SHA-256 richiede credenziali compatibili e il supporto del server.");
+  if(f.security.value==="none")note.append(en?" Warning: no encryption for mail or normal passwords.":" Attenzione, posta e password normali viaggiano in chiaro.");
 }
 $("#acc-form").onchange=authHint;
 $("#acc-form").onreset=()=>setTimeout(authHint);
@@ -1192,17 +1227,21 @@ $("#discover").onclick=async()=>{
   const f=$("#acc-form"),box=$("#detected");
   box.textContent="Ricerca…";
   try{
-    const domain=f.username.value.split("@")[1];
+    const address=f.username.value.trim(),domain=address.split("@")[1];
     const results=await api("__APP__/api/accounts/discover",{method:"POST",body:{domain,host:f.host.value.trim()}});
     box.replaceChildren();
     if(!results.length)box.textContent=document.documentElement.lang==="en"?"No verified IMAP settings":"Nessuna configurazione IMAP verificata";
     for(const r of results){
       const b=document.createElement("button");b.type="button";b.textContent=r.host+" · "+r.port+" · "+r.security+" ("+r.source+")";
+      const methods=[...f.auth_type.options].filter(o=>r.auth.includes(o.value));
+      b.textContent+=" · "+methods.map(o=>o.textContent).join(", ");
       b.onclick=()=>{
-        if(r.localpart)f.username.value=f.username.value.split("@")[0];
+        f.username.value=r.localpart?address.split("@")[0]:address;
+        f.tls_verify.checked=true;
         f.host.value=r.host;f.port.value=r.port;f.security.value=r.security;
         f.provider.value=r.host==="outlook.office365.com"?"office365":r.host==="imap.gmail.com"?"gmail":"generic";
-        f.provider.dispatchEvent(new Event("change",{bubbles:true}));
+        if(!r.auth.includes(f.auth_type.value)&&methods.length)f.auth_type.value=methods[0].value;
+        authHint();
       };
       box.append(b);
     }

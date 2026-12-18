@@ -124,11 +124,19 @@ Light migration and portable backups preserve schedules, retention settings, aut
 
 Back up first, update the sources and run `docker compose up -d --build` with your usual overrides. Check the version at the top left. Preview saved regex filters before resuming destructive automation. RE2 accepts expressions of up to 2048 bytes, defaults to case-insensitive matching and does not support lookaround or backreferences. Scanning attachments may take time.
 
-Choose SQLite in Export for Light. With Light closed, place the file in `dati/archivio.sqlite` in an empty portable profile. Keep existing data separately. Accounts and filters are disabled and credentials omitted. Enter passwords again or repeat OAuth. Use the native backup to restore Server.
+Choose SQLite in Export for Light. With Light closed, place the file in `dati/archivio.sqlite` in an empty portable profile. Keep existing data separately. Accounts and filters are disabled. Credentials are excluded by default. Without them, enter passwords again or repeat OAuth. Reversible Base64 bodies of at least 2048 bytes are deduplicated by SHA-256.
+
+**Credentials for Light on Linux and macOS**. Connect over HTTPS. Select Include encrypted credentials, generate a fresh key in the browser, then select the downloaded key file before starting the export. The server encrypts passwords and tokens using that key. The key is not stored in SQLite. Protect it separately. Install it as `dati/credentials.key` with mode `0600` in the new Light profile. Never overwrite an existing key. Mail and attachments remain readable. Client certificates are excluded. For Light on Windows, export without credentials and authorize accounts again. Use the native backup to restore Server.
 
 To migrate credentials from Windows, use only a trusted offline Light backup containing your credentials. In the original Windows profile install recent Python with Tk and SQLite 3.43 or later. Run `py -m pip install pywin32 pynacl` then `py tools/windows_migration.py` from the project root. Choose the backup and separate folders for the encrypted copy and key. In Import over HTTPS select `credentials.key` first, then upload `migration.sqlite`. Protect the key separately and remove temporary copies after verification.
 
 Use Advanced search on mobile to combine fields, dates and exclusions. Select PDF, Office, RTF or OpenDocument attachments in either interface to download the original or preview individual pages. The renderer runs without network or archive volumes. Download files over 32 MiB, protected documents or unsupported formats instead.
+
+## IMAP checks and activity
+
+Discovery suggests authentication methods from Autoconfig or IMAP over TLS. Check the hostname, method and username before saving. The first automatic check waits for the configured interval. Accounts with missing credentials are skipped. The account list shows the interval. Automatic checks with no changes, errors or cleanup disappear from history. Cleanup reports moves, permanent deletions and skipped messages separately. TAR imports display the current file path.
+
+Older Light filters marked as predating Boolean search retain their handling of parentheses and operators. SQLite and PostgreSQL may tokenize differently. Check results before enabling destructive actions.
 
 ## Mail and automation
 
@@ -155,6 +163,8 @@ docker compose -f docker-compose.yml -f compose.deposit.yml up -d --build
 ```
 
 Enable deposit in Import and copy the dedicated password immediately. Connect to the certificate hostname using the indicated username, TLS on 1993 or STARTTLS on 1143. Configure DEPOSIT_TLS_PORT, DEPOSIT_STARTTLS_PORT and IMAP_MAX_APPEND_MB (default 100). Ports follow BIND_ADDR. Folders appear empty to avoid downloading archived messages. Copy a sample and check it on the web before moving any mail. Disable deposit to revoke the password.
+
+IMAP deposit settings allow automatic filters on new messages. Confirmation is the default. When enabled, even deletions run without preview for each new message. Disabling restores confirmation for deposits still waiting for indexing. It does not cancel actions already queued.
 
 ## Release process
 

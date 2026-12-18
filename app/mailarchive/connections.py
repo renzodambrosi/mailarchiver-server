@@ -31,9 +31,10 @@ def discover(data:dict):
     if not discovery.HOST.fullmatch(domain) or len(domain)>253:
         raise HTTPException(400,"Indica un dominio valido")
     results=[]
-    def add(host,port=993,security="tls",source="Provider",localpart=False):
+    def add(host,port=993,security="tls",source="Provider",localpart=False,auth=None):
         if not any(r["host"]==host and r["port"]==port for r in results):
-            results.append(dict(host=host,port=port,security=security,source=tr(source),localpart=localpart))
+            results.append(dict(host=host,port=port,security=security,source=tr(source),localpart=localpart,
+                                auth=["oauth2_ms"] if host=="outlook.office365.com" else auth or ["password"]))
     if host:
         discovery.imap_settings(domain,add)
         return results

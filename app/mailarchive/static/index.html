@@ -217,11 +217,16 @@
 <!-- ============ EXPORT ============ -->
 <section id="tab-export" class="tab">
   <h2>Esporta l'intero archivio</h2>
-  <label>Formato <select id="full-format"><option value="sqlite">SQLite per Light senza credenziali</option><option value="backup" selected>Backup completo TAR.GZ con indici e OCR</option><option value="mbox">Mbox unico</option><option value="mbox.gz">Mbox compresso</option><option value="eml-folders">ZIP di EML per cartella</option><option value="mbox-folders">ZIP di mbox per cartella</option></select></label>
+  <label>Formato <select id="full-format"><option value="sqlite">SQLite per Light</option><option value="backup" selected>Backup completo TAR.GZ con indici e OCR</option><option value="mbox">Mbox unico</option><option value="mbox.gz">Mbox compresso</option><option value="eml-folders">ZIP di EML per cartella</option><option value="mbox-folders">ZIP di mbox per cartella</option></select></label>
   <div id="vault"><label><input id="secrets" type="checkbox"> Includi credenziali cifrate</label>
+  <div id="sqlite-vault" hidden>
+    <p>Solo Light Linux e macOS. Seleziona una chiave separata di 32 byte. La posta resta in chiaro e i certificati client sono esclusi.</p>
+    <button type="button" id="new-light-key">Genera e scarica credentials.key</button>
+    <label>Seleziona credentials.key<input id="export-light-key" type="file"></label>
+  </div>
   <input id="backup-password" type="password" autocomplete="new-password" placeholder="Password di almeno 12 caratteri" hidden>
   <p id="vault-warning">Senza le credenziali dovrai reinserire le password e ripetere OAuth. La posta resta in chiaro nel backup.</p></div>
-  <p>TAR.GZ e SQLite conservano testi estratti e OCR. In Light dovrai reinserire le credenziali. Nei file ZIP ogni assegnazione a una cartella genera una copia.</p>
+  <p>TAR.GZ e SQLite conservano testi estratti e OCR. Nei file ZIP ogni assegnazione a una cartella genera una copia.</p>
   <button id="do-export" class="primary">Avvia esportazione</button>
   <label>Password per ripristinare credenziali <input type="password" id="restore-file-password" autocomplete="off"></label><table class="grid" id="exports"><thead><tr><th>File</th><th>Dimensione</th><th></th></tr></thead><tbody></tbody></table>
   <h2>Indicizzazione</h2>

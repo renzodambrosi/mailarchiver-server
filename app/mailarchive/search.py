@@ -69,7 +69,7 @@ def predicate(q, field, value, regex=False):
     if regex and value:
         from .re2_search import match_ids
         return match_ids(q.conn,field,value,q.scope)
-    if field in ("any","text"):
+    if field in ("any","text") and not q.legacy:
         return expression(value,lambda term:_field(q,field,term))
     result=_field(q,field,value)
     if value and not result:
@@ -80,6 +80,7 @@ def predicate(q, field, value, regex=False):
 def build_where(params: dict, conn, intake=None) -> tuple[str, dict]:
     q = _Q()
     q.conn=conn
+    q.legacy=bool(params.get("legacy_search"))
     q.scope=("e.purged_at IS NOT NULL" if params.get("trash") else "e.purged_at IS NULL",{})
     if intake is not None:
         q.scope=(q.scope[0]+" AND e.intake=%(batch)s",{"batch":intake})

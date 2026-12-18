@@ -173,7 +173,12 @@ def migrate(ctx):
                 cur.execute("""INSERT INTO account_folders(account_id,name,uidvalidity,last_uid)
                   VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                   (ids[row["account_id"]],row["name"],row["uidvalidity"],row["last_uid"]))
+            has_meta=src.execute("SELECT 1 FROM sqlite_schema WHERE name='meta' AND type='table'").fetchone()
+            modern=has_meta and src.execute("SELECT 1 FROM meta WHERE key='boolean_filters' AND value='1'").fetchone()
             for f in src.execute("SELECT * FROM filters ORDER BY position"):
+                criteria=json.loads(f["criteria"])
+                if not modern:
+                    criteria["legacy_search"]=True
                 actions=json.loads(f["actions"])
                 for act in actions:
                     p=act.get("params",{})
@@ -181,7 +186,7 @@ def migrate(ctx):
                         p["account_id"]=ids.get(p["account_id"])
                 cur.execute("""INSERT INTO filters(name,position,enabled,criteria,actions,matched_total)
                   SELECT %s,%s,false,%s,%s,%s WHERE NOT EXISTS (SELECT 1 FROM filters WHERE name=%s)""",
-                  (f["name"],f["position"],Jsonb(json.loads(f["criteria"])),Jsonb(actions),f["matched_total"],f["name"]))
+                  (f["name"],f["position"],Jsonb(criteria),Jsonb(actions),f["matched_total"],f["name"]))
         return {"new":added,"duplicates":done-added,"accounts":len(ids),"missing":missing},(
             f"{done} messaggi, {added} nuovi. Account e filtri importati disattivati. Account senza credenziali: {missing}")
     finally:

@@ -132,7 +132,7 @@ def filter_run_job(ctx):
 
 
 def clean_criteria(c: dict) -> dict:
-    keep = ("q", "q_regex", "adv", "date_from", "date_to", "has_attachments", "vfolder")
+    keep = ("q", "q_regex", "legacy_search", "adv", "date_from", "date_to", "has_attachments", "vfolder")
     out = {k: c.get(k) for k in keep if c.get(k)}
     out["adv"] = [a for a in (c.get("adv") or []) if str(a.get("value", "")).strip()]
     return out

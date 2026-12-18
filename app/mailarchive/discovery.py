@@ -58,11 +58,33 @@ def autoconfig(domain,add):
             security={"SSL":"tls","STARTTLS":"starttls"}.get(item.findtext("socketType","").upper())
             port=item.findtext("port","")
             if security and HOST.fullmatch(target) and port.isascii() and port.isdigit() and len(port)<=5 and 0<int(port)<65536:
-                add(target,int(port),security,source,item.findtext("username")=="%EMAILLOCALPART%")
+                kinds={"scram-sha-256":"scram","client-ip-address":None,"external":"external",
+                       "password-cleartext":"password","plain":"password","password":"password"}
+                methods=list(dict.fromkeys(kinds[x] for x in
+                    ((v.text or "").strip().lower() for v in item.findall("authentication"))
+                    if kinds.get(x)))
+                add(target,int(port),security,source,item.findtext("username")=="%EMAILLOCALPART%",methods)
                 found=True
         if found:
             return True
     return False
+
+
+def capabilities(sock,reply):
+    sock.sendall(b"A2 CAPABILITY\r\n")
+    methods=[]
+    for _ in range(10):
+        line=reply.readline(8192).upper().split()
+        if not line or line[0]==b"A2":
+            break
+        if line[:2]!=[b"*",b"CAPABILITY"]:
+            continue
+        for key,name in ((b"AUTH=SCRAM-SHA-256","scram"),(b"AUTH=EXTERNAL","external")):
+            if key in line:
+                methods.append(name)
+        if b"LOGINDISABLED" not in line or b"AUTH=PLAIN" in line:
+            methods.append("password")
+    return methods
 
 
 def imap_settings(host,add):
@@ -76,8 +98,11 @@ def imap_settings(host,add):
                     sock.sendall(b"A1 STARTTLS\r\n")
                     if not reply.readline(8192).upper().startswith(b"A1 OK "):
                         continue
-                    with ssl.create_default_context().wrap_socket(sock,server_hostname=host):
-                        pass
-                add(host,port,security,"IMAP")
+                    with ssl.create_default_context().wrap_socket(sock,server_hostname=host) as tls:
+                        with tls.makefile("rb") as secured:
+                            methods=capabilities(tls,secured)
+                else:
+                    methods=capabilities(sock,reply)
+                add(host,port,security,"IMAP",auth=methods)
         except (ValueError,OSError):
             continue

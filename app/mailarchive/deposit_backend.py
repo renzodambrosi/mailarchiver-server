@@ -50,6 +50,12 @@ def _db_append(mailbox: str, data: bytes, seen: bool, flagged: bool, internal_da
             if new and cur.execute("SELECT id FROM filters WHERE enabled AND actions <> '[]' LIMIT 1").fetchone():
                 job=cur.execute("""INSERT INTO jobs(type,status,params,message) VALUES ('deposit','waiting','{}','IMAP APPEND') RETURNING id""").fetchone()
                 cur.execute("UPDATE emails SET intake=%s WHERE id=%s",(job["id"],eid))
+                from .batches import deposit_auto
+                if deposit_auto(cur):
+                    cur.execute("""INSERT INTO batch_work(job_id,snapshot)
+                        SELECT %s,jsonb_agg(r ORDER BY position,id) FROM
+                        (SELECT id,position,name,criteria,actions FROM filters WHERE enabled) r""",(job["id"],))
+                    cur.execute("UPDATE jobs SET status='filter_pending' WHERE id=%s",(job["id"],))
             elif new:
                 cur.execute("UPDATE emails SET filters_applied=true WHERE id=%s",(eid,))
             r = cur.execute("SELECT max(id) AS id FROM email_locations WHERE email_id=%s AND source_type='imap-in'",

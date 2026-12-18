@@ -1,6 +1,10 @@
-"""Portable SQLite snapshot for Light 1.2.26. No server keys or credentials."""
+"""Portable SQLite snapshot for Light 1.2.26. Optional credentials are re-encrypted for an independent Light key."""
 from datetime import datetime
+import base64
 import hashlib
+from nacl.secret import SecretBox
+from .util import decrypt
+from . import mime_store as mime
 import json
 from pathlib import Path
 import uuid
@@ -29,14 +33,51 @@ def insert(out,table,columns):
     return put
 
 
-def metadata(c,out):
-    write=insert(out,"accounts","""id name provider host port use_ssl tls_verify username auth_type
+def rewrap(box,value):
+    if not value:
+        return None
+    data=value if isinstance(value,str) else json.dumps(value)
+    return "sb1:"+base64.b64encode(box.encrypt(data.encode())).decode()
+
+
+def skeleton(raw,out):
+    tree=mime.parse(raw)
+    if tree.render()!=raw:
+        return zlib.compress(raw,3),[]
+    blocks=[]
+    for node in tree.walk():
+        if node.kind!="leaf" or node.cte.lower()!="base64" or len(node.body)<2048:
+            continue
+        compact=mime.compact_leaf(node.body,node.cte)
+        if compact:
+            blocks.append((node,*compact))
+    if not blocks:
+        return zlib.compress(raw,3),[]
+    removed={id(node.body):(data,params) for node,data,params in blocks}
+    skel=bytearray()
+    segments=[]
+    for chunk in tree._render_iter():
+        if id(chunk) not in removed:
+            skel.extend(chunk)
+            continue
+        data,p=removed[id(chunk)]
+        sha=hashlib.sha256(data).hexdigest()
+        out.execute("INSERT OR IGNORE INTO blobs(sha256,size,data) VALUES(?,?,?)",(sha,len(data),data))
+        segments.append(dict(o=len(skel),h=sha,l=p["ll"],e=p["eol"],s=p["suffix"]))
+    return zlib.compress(skel,3),segments
+
+
+def metadata(c,out,box):
+    write=insert(out,"accounts","""id name provider host port use_ssl tls_verify username auth_type secret_enc oauth_enc
         folders_exclude enabled created_at starttls sync_minutes sync_range retention_mode
         retention_days retention_scope sync_cursor auto_filters last_sync_at""")
     ranges={v:k for k,v in RANGES.items()}
-    for a in c.execute("""SELECT id,name,provider,host,port,use_ssl,tls_verify,username,auth_type,
+    for a in c.execute("""SELECT id,name,provider,host,port,use_ssl,tls_verify,username,auth_type,secret_enc,oauth_enc,
             folders_exclude,created_at,plain_imap,sync_minutes,sync_days,retention_mode,
             retention_days,retention_scope,sync_cursor,auto_filters,last_sync_at FROM accounts"""):
+        secret=(decrypt(a["secret_enc"]) or {}) if box else {}
+        a["secret_enc"]=rewrap(box,secret.get("password")) if a["auth_type"]!="external" else None
+        a["oauth_enc"]=rewrap(box,decrypt(a["oauth_enc"])) if box else None
         write(dict(a,enabled=False,starttls=not (a["plain_imap"] or a["use_ssl"]),sync_range=ranges[a["sync_days"]]))
     for table,cols in (("folders","path created_at"),("folder_moves","src dst created_at"),
                        ("imap_folders","name"),("account_folders","account_id name uidvalidity last_uid"),
@@ -52,8 +93,10 @@ def metadata(c,out):
 
 
 def copy_archive(c,out,ctx):
-    metadata(c,out)
-    put=insert(out,"emails","""id raw_sha256 raw_size skel message_id msgid_norm date date_header subject from_addr
+    token=ctx.params.get("ticket")
+    box=SecretBox(base64.b64decode(decrypt(token),validate=True)) if token else None
+    metadata(c,out,box)
+    put=insert(out,"emails","""id raw_sha256 raw_size skel segs message_id msgid_norm date date_header subject from_addr
         to_addrs cc_addrs bcc_addrs reply_to in_reply_to references_hdr attachments attachment_count lang preview
         seen flagged imported_at purged_at purged_headers filters_applied""")
     part=insert(out,"parts","""id email_id path content_type charset filename disposition content_id size
@@ -68,17 +111,19 @@ def copy_archive(c,out,ctx):
             preview,seen,flagged,imported_at,purged_at,purged_headers,body_text FROM emails ORDER BY id""")
         for i,e in enumerate(rows,1):
             eid=e["id"]
-            e.update(filters_applied=True,skel=None)
+            e.update(filters_applied=True,skel=None,segs=[])
             if e["purged_at"]:
                 e["purged_headers"]=zlib.compress(e["purged_headers"] or b"")
             else:
                 raw=store.load_raw(cur,eid)
                 if hashlib.sha256(raw).hexdigest()!=e["raw_sha256"]:
                     raise ValueError(f"Verifica SHA-256 fallita per il messaggio {eid}")
-                e["skel"]=zlib.compress(raw,3)
+                e["skel"],e["segs"]=skeleton(raw,out)
                 ctx.bytes+=len(raw)
                 del raw
             put(e)
+            for sha in {seg["h"] for seg in e["segs"]}:
+                out.execute("INSERT INTO email_blobs(email_id,sha256) VALUES(?,?)",(eid,sha))
             header=" ".join(e[k] for k in ("subject","from_addr","to_addrs","cc_addrs","bcc_addrs","attachments"))
             out.execute("INSERT INTO body_fts(rowid,hdr,body) VALUES(?,?,?)",(eid,header,e["body_text"]))
             for row in cur.execute("SELECT * FROM email_locations WHERE email_id=%s",(eid,)):

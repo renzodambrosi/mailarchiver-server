@@ -311,7 +311,7 @@ def sync_job(ctx: JobCtx):
     r = Remote(acc).connect()
     new = dup = err = 0
     processed = 0
-    cleaned = 0
+    cleaned = skipped = 0
     try:
         folders = r.folders()
         if r.is_gmail:
@@ -409,7 +409,7 @@ def sync_job(ctx: JobCtx):
                 ctx.update(progress=processed, message=f"nuove {new}, già presenti {dup}, errori {err}")
         scope="automatic" if ctx.params.get("scheduled") else "manual"
         if not err and acc["enabled"] and acc["retention_days"] and acc["retention_scope"] in ("all",scope):
-            cleaned = retain(ctx, r, acc, targets, r.trash_folder(folders))
+            cleaned, skipped = retain(ctx, r, acc, targets, r.trash_folder(folders))
         with db.conn() as c:
             if not err and not dt_to and (not ranged or ctx.params.get("scheduled")):
                 c.execute("UPDATE accounts SET sync_cursor=%s,last_sync_at=now(),last_error=NULL WHERE id=%s",(sync_start,acc["id"]))
@@ -421,7 +421,13 @@ def sync_job(ctx: JobCtx):
         raise
     finally:
         r.close()
-    return {"new": new, "duplicates": dup, "errors": err, "cleaned":cleaned}, f"pulite {cleaned}, nuove {new}, già presenti {dup}, errori {err}"
+    moved=cleaned if acc["retention_mode"]=="trash" else 0
+    summary=f"nuove {new}, già presenti {dup}, errori {err}"
+    if cleaned or skipped:
+        summary+=f" · cestino IMAP {moved}, eliminate definitivamente {cleaned-moved}, saltate {skipped}"
+    return dict(new=new,duplicates=dup,errors=err,cleaned=cleaned,moved_to_trash=moved,
+                permanently_deleted=cleaned-moved,cleanup_skipped=skipped),summary
+
 
 
 # ----------------------------------------------------------------------
@@ -663,7 +669,7 @@ def retain(ctx, r, acc, targets, trash):
     if not move and "UIDPLUS" not in r.caps:
         raise RuntimeError("Per questo account usa il cestino. Eliminazione definitiva non disponibile senza UIDPLUS.")
     limit = datetime.now(timezone.utc) - timedelta(days=acc["retention_days"])
-    count = 0
+    count = skipped = 0
     for folder in targets:
         name = folder["raw"]
         if trash and name == trash["raw"]:
@@ -684,6 +690,7 @@ def retain(ctx, r, acc, targets, trash):
                 break
             last = rows[-1]["uid"]
             for row in rows:
+                skipped+=1
                 uid = row["uid"]
                 got = r.fetch([uid], "(UID INTERNALDATE BODY.PEEK[] X-GM-MSGID)" if r.is_gmail else "(UID INTERNALDATE BODY.PEEK[])")
                 if len(got)!=1 or got[0]["uid"]!=uid or not got[0]["body"] or not got[0]["internal_date"]:
@@ -691,10 +698,10 @@ def retain(ctx, r, acc, targets, trash):
                 if got[0]["internal_date"] >= limit or hashlib.sha256(got[0]["body"]).hexdigest()!=row["raw_sha256"]:
                     continue
                 with db.conn() as c,c.cursor() as cur:
-                    if not cur.execute("""SELECT id FROM accounts WHERE id=%s AND retention_scope=%s AND (%s OR (enabled AND sync_minutes>0))
+                    if not cur.execute("""SELECT id FROM accounts WHERE id=%s AND retention_scope=%s AND enabled AND host=%s AND port=%s AND username=%s AND (%s OR sync_minutes>0)
                         AND retention_days=%s AND retention_mode=%s FOR SHARE""",
-                        (acc["id"],acc["retention_scope"],not ctx.params.get("scheduled"),acc["retention_days"],acc["retention_mode"])).fetchone():
-                        return count
+                        (acc["id"],acc["retention_scope"],acc["host"],acc["port"],acc["username"],not ctx.params.get("scheduled"),acc["retention_days"],acc["retention_mode"])).fetchone():
+                        return count, skipped
                     cur.execute("SELECT id FROM emails WHERE id=%s FOR UPDATE",(row["id"],))
                     if not verify_email(cur,row["id"]):
                         continue
@@ -727,4 +734,5 @@ def retain(ctx, r, acc, targets, trash):
                         AND folder=%s AND uidvalidity=%s AND uid=%s""",(acc["id"],name,uv,uid))
                     c.commit()
                     count+=1
-    return count
+                    skipped-=1
+    return count, skipped

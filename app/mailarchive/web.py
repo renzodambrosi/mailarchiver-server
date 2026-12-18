@@ -567,7 +567,7 @@ def update_account(aid: int, req: AccountReq):
         if changed and auth_type in ("scram","password") and not req.password:
             raise HTTPException(400,"Connessione modificata. Reinserisci la password")
         c.execute("""UPDATE accounts SET name=%s,provider=%s,host=%s,port=%s,use_ssl=%s,tls_verify=%s,username=%s,
-            auth_type=%s,folders_exclude=%s,enabled=%s,plain_imap=%s,secret_enc=%s,
+            auth_type=%s,folders_exclude=%s,enabled=%s,plain_imap=%s,secret_enc=%s,last_check_at=CASE WHEN NOT enabled THEN now() ELSE last_check_at END,
             oauth_enc=CASE WHEN %s THEN NULL ELSE oauth_enc END WHERE id=%s""",
             (req.name,req.provider,host,port,req.use_ssl,req.tls_verify,req.username,auth_type,req.folders_exclude,
              req.enabled,plain,encrypt(secret) if secret else None,changed,aid))
@@ -961,7 +961,7 @@ def automate(aid:int, req:Automation):
         raise HTTPException(400,"Parametri non validi")
     with db.conn() as c:
         if not c.execute("""UPDATE accounts SET retention_scope=%s,auto_filters=%s,sync_minutes=%s,sync_days=%s,retention_days=%s,
-                retention_mode=%s,last_check_at=NULL WHERE id=%s RETURNING id""",
+                retention_mode=%s,last_check_at=now() WHERE id=%s RETURNING id""",
                 (req.retention_scope,req.auto_filters,req.sync_minutes,req.sync_days,req.retention_days,req.retention_mode,aid)).fetchone():
             raise HTTPException(404)
         c.commit()
@@ -1076,8 +1076,18 @@ def cancel_job(jid: int):
 def start_export(compress: bool = True,data:dict|None=None):
     data=data or {}
     fmt=data.get("format","backup")
-    if fmt=="sqlite" and not data.get("include_credentials"):
-        return {"job_id":jobs.enqueue("export",{"sqlite":True})}
+    if fmt=="sqlite":
+        params={"sqlite":True}
+        if data.get("include_credentials") is True:
+            import base64
+            try:
+                key=data["light_key"]
+                if len(key)!=44 or len(base64.b64decode(key,validate=True))!=32:
+                    raise ValueError()
+            except (TypeError,KeyError,ValueError):
+                raise HTTPException(400,"credentials.key non valida") from None
+            params["ticket"]=encrypt(key)
+        return {"job_id":jobs.enqueue("export",params)}
     if fmt in FORMATS:
         return {"job_id":jobs.enqueue("export_selection",{"format":fmt,"search":{}})}
     if fmt!="backup" or data.get("include_credentials") and not data.get("password"):

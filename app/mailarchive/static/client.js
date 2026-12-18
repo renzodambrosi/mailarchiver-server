@@ -130,6 +130,18 @@ for(const button of $$("[data-sort-addr]"))button.onclick=()=>{
  const update=on=>{enable.textContent=on?(en?"Replace password":"Sostituisci password"):(en?"Enable":"Attiva");off.hidden=!on};
  off.textContent=en?"Disable":"Disattiva";update(info.enabled);
  panel.append(enable,off,pw);
+ const auto=document.createElement("input"),option=document.createElement("label");
+ auto.type="checkbox";
+ auto.checked=(await api("__APP__/api/deposit/filters")).enabled;
+ option.append(auto,en?" Apply filters automatically to new deposits":" Applica i filtri automaticamente ai nuovi messaggi depositati");
+ panel.append(option);
+ auto.onchange=async()=>{
+   if(auto.checked&&!confirm(en?"Run filters including deletions without confirmation?":"Eseguire i filtri, incluse le cancellazioni, senza conferma?")){auto.checked=false;return}
+   auto.disabled=true;
+   try{auto.checked=(await api("__APP__/api/deposit/filters",{method:"POST",body:{enabled:auto.checked}})).enabled}
+   catch(e){auto.checked=!auto.checked;toast(e.message)}
+   finally{auto.disabled=false}
+ };
  async function change(enabled){
   if(!off.hidden&&!confirm(en?"Revoke the current deposit password?":"Revocare la password di deposito attuale?"))return;
   try{

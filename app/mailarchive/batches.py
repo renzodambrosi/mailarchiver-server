@@ -62,8 +62,12 @@ def decide(jid,mode,token=None):
         if not job:
             raise HTTPException(409,"Attività non più in attesa")
         if mode=="automatic":
-            a=c.execute("SELECT enabled,auto_filters,sync_minutes FROM accounts WHERE id=%s",(job["params"]["account_id"],)).fetchone()
-            if not a or not all(a.values()):
+            if job["type"]=="deposit":
+                allowed=deposit_auto(c)
+            else:
+                a=c.execute("SELECT enabled,auto_filters,sync_minutes FROM accounts WHERE id=%s",(job["params"]["account_id"],)).fetchone()
+                allowed=a and all(a.values())
+            if not allowed:
                 c.execute("UPDATE jobs SET status='waiting' WHERE id=%s",(jid,))
                 return
         if mode!="skip":
@@ -160,3 +164,24 @@ def run(ctx):
     with db.conn() as c:
         c.execute("UPDATE emails SET filters_applied=true WHERE intake=%s",(ctx.id,))
     return result,ctx.job["message"]+" · filtri elaborati"
+
+
+def deposit_auto(c):
+    return bool(c.execute("SELECT 1 FROM meta WHERE key='deposit_auto' AND value='on'").fetchone())
+
+
+@router.get("/api/deposit/filters")
+def deposit_filters():
+    with db.conn() as c:
+        return {"enabled":deposit_auto(c)}
+
+
+@router.post("/api/deposit/filters")
+def configure_deposit(data:dict):
+    enabled=data.get("enabled") is True
+    with db.conn() as c:
+        c.execute("""INSERT INTO meta(key,value) VALUES('deposit_auto',%s)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value""",("on" if enabled else "off",))
+        if not enabled:
+            c.execute("UPDATE jobs SET status='waiting' WHERE type='deposit' AND status='filter_pending'")
+    return {"enabled":enabled}

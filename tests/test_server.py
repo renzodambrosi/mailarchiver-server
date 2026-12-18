@@ -89,14 +89,14 @@ def test_gmail_retention(monkeypatch,changed):
     remote.fetch.side_effect=[[dict(uid=uid,body=b"x" if changed==name else b"mail",
         gm_msgid=123,internal_date=datetime(2001,1,1,tzinfo=timezone.utc))]
         for uid,name in [(12,"source"),(41,"trash")]]
-    account=dict(id=1,retention_scope="all",retention_days=30,retention_mode="permanent")
+    account=dict(id=1,host="imap.example.test",port=993,username="demo",retention_scope="all",retention_days=30,retention_mode="permanent")
     def run():
         return im.retain(MagicMock(params={}),remote,account,[dict(raw="INBOX")],dict(raw="Trash"))
     if changed=="trash":
         with pytest.raises(RuntimeError,match="Verifica cestino"):
             run()
     else:
-        assert run()==int(changed is None)
+        assert run()==(int(changed is None),int(changed=="source"))
     calls=[c.args[:2] for c in remote.M.uid.call_args_list]
     assert calls==([] if changed=="source" else [("MOVE","12")] if changed else
                    [("MOVE","12"),("STORE","41"),("EXPUNGE","41")])
@@ -139,10 +139,11 @@ def test_autoconfig_xml(monkeypatch):
         if host=="autoconfig.thunderbird.net":
             return etree.fromstring(b"""<clientConfig><emailProvider><incomingServer type="imap">
                 <hostname>imap.%EMAILDOMAIN%</hostname><port>143</port><socketType>STARTTLS</socketType>
-                <username>%EMAILLOCALPART%</username></incomingServer></emailProvider></clientConfig>""")
+                <authentication>SCRAM-SHA-256</authentication><username>%EMAILLOCALPART%</username></incomingServer></emailProvider></clientConfig>""")
     monkeypatch.setattr(discovery,"read_config",config)
     choice=connections.discover({"domain":"example.test"})[0]
     assert len(urls)==3 and choice["host"]=="imap.example.test"
+    assert choice["auth"]==["scram"]
     assert choice["security"]=="starttls" and choice["localpart"]
 
 
@@ -150,3 +151,32 @@ def test_private_discovery_blocked():
     from mailarchive.discovery import connect
     with pytest.raises((ValueError,OSError)):
         connect("127.0.0.1",993)
+
+
+def test_scheduled_empty_jobs():
+    from mailarchive.worker import quiet_sync
+    job=dict(type="imap_sync",params=dict(scheduled=True),batch=False)
+    result=dict(new=0,errors=0)
+    assert quiet_sync(job,result)
+    for k in ("new","errors","cleaned","cleanup_skipped"):
+        assert not quiet_sync(job,dict(result,**{k:1}))
+    assert not quiet_sync(dict(job,params={}),result)
+    assert not quiet_sync(dict(job,batch=True),result)
+
+
+def test_discovery_methods():
+    from mailarchive.discovery import capabilities
+    from unittest.mock import Mock
+    from io import BytesIO
+    sock=Mock()
+    assert capabilities(sock,BytesIO(b"* CAPABILITY AUTH=SCRAM-SHA-256 AUTH=EXTERNAL LOGINDISABLED\r\nA2 OK\r\n"))==["scram","external"]
+    sock.sendall.assert_called_once_with(b"A2 CAPABILITY\r\n")
+
+
+def test_pre_boolean_rules():
+    from mailarchive.search import build_where
+    rule={"q":"a & b","adv":[{"field":"text","value":"c | d"}]}
+    _,args=build_where(dict(rule,legacy_search=True),None)
+    assert {"a & b","c | d"}<=set(args.values())
+    _,args=build_where(rule,None)
+    assert {"a","b","c","d"}<=set(args.values())
