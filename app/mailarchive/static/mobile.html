@@ -1,5 +1,18 @@
 <!doctype html><html lang="it"><meta charset="utf-8"><link rel="icon" href="data:,"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><script src="__APP__/assets/preferences.js"></script><title>Posta · Mail Archiver</title><link rel="stylesheet" href="__APP__/assets/server.css">
-<body class="phone"><header><strong>Mail Archiver <small>v__VERSION__</small></strong><nav><a href="__APP__/desktop">Desktop</a><form action="__APP__/auth/logout" method="post"><button>Esci</button></form></nav></header>
+<body class="phone">
+<header>
+  <strong>Mail Archiver <small>v__VERSION__</small></strong>
+  <nav>
+    <a href="__APP__/desktop" aria-label="Desktop" title="Desktop">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg>
+    </a>
+    <form action="__APP__/auth/logout" method="post">
+      <button aria-label="Esci" title="Esci">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5V3H4v18h10v-2M10 12h12m-5-5 5 5-5 5"/></svg>
+      </button>
+    </form>
+  </nav>
+</header>
 <main><form id="search"><div class="line"><input id="q" type="search" aria-label="Cerca" placeholder="Cerca in email e allegati"><button class="primary">Cerca</button></div><select id="folders" aria-label="Cartella"><option value="">Tutte le cartelle</option></select>
 <details id="advanced"><summary>Ricerca avanzata</summary>
 <div class="dates"><label>Dal<input id="since" type="date"></label><label>Al<input id="until" type="date"></label></div>

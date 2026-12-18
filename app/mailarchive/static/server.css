@@ -52,3 +52,17 @@ dialog{margin:auto;max-width:min(95vw,500px);width:100%}dialog::backdrop{backgro
 #search .options label{margin:6px 0}
 #search input[type=date]{max-width:100%;min-height:44px}
 #search #q{min-width:110px}
+
+.phone header{padding:0 6px;gap:0;flex-wrap:nowrap}
+.phone header strong{font-size:14px;line-height:1.1;white-space:nowrap}
+.phone header strong:before{display:none}
+.phone header small{font-size:11px;color:var(--hint);font-weight:500}
+.phone header nav,.phone header .preferences{padding:0;gap:0;flex-wrap:nowrap}
+.phone header form{margin:0;display:flex}
+.phone header :is(button,a){display:inline-flex;align-items:center;justify-content:center;gap:3px;border:0;padding:0;min-width:40px;height:40px;font-size:12px}
+.phone header :is(button,a):is(:hover,:active){background:var(--soft);text-decoration:none;border-radius:8px}
+.phone header svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.phone header .preferences button:last-child{width:56px}
+.phone header .preferences button:last-child svg{width:16px;height:16px}
+@media(max-width:350px){.phone header small{display:block}}
+@media(max-width:290px){.phone header strong{white-space:normal}}
