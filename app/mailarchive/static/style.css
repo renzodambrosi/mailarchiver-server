@@ -224,3 +224,11 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 #jobs-table td{white-space:normal;overflow-wrap:anywhere;height:auto}dialog{max-height:85vh;overflow:auto}
 
 .preferences{display:flex;gap:6px;align-items:center}.topbar{gap:10px}
+
+:root[data-theme=dark]{color-scheme:dark}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:22px;max-width:min(620px,94vw);box-shadow:0 12px 50px #0004}
+dialog::backdrop{background:#07172299}
+#password-box .form{grid-template-columns:1fr;min-width:min(330px,70vw);gap:16px}
+#password-box h2{margin:0}
+#password-box input{width:100%;padding:10px;background:var(--bg);color:var(--text);border:1px solid var(--line)}
+#password-box label{color:var(--text);gap:6px}

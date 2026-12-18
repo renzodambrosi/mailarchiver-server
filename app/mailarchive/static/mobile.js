@@ -3,14 +3,39 @@ let page=1,seq=0;
 async function api(url,body){
   const r=await fetch("__APP__/api/"+url,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});
   if(r.status===401) location.replace("__APP__/login?view=mobile");
-  if(!r.ok) throw Error("Archivio non disponibile. Riprova tra poco.");
+  if(!r.ok){
+    const detail=await r.json().catch(()=>({}));
+    throw Error(typeof detail.detail==="string"?detail.detail:"Archivio non disponibile. Riprova tra poco.");
+  }
   return r.json();
 }
 function el(tag,text){const node=document.createElement(tag);node.textContent=text;return node}
+const fields=[["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["all","Email esatta"], ["sender","Mittente esatto"], ["recipient","Destinatario esatto"], ["all_domain","Dominio esatto"], ["sender_domain","Dominio mittente"], ["recipient_domain","Dominio destinatario"]];
+for(const [field,title] of fields){
+  const line=el("div","");line.className="rule";line.dataset.field=field;
+  const op=document.createElement("select");op.setAttribute("aria-label","AND / OR · "+title);
+  for(const key of ["AND","OR"])op.add(new Option(key,key));
+  const value=document.createElement("input");value.placeholder=title;value.setAttribute("aria-label",title);
+  const inverse=document.createElement("input");inverse.type="checkbox";
+  const label=el("label","");label.append(inverse," NOT");
+  line.append(op,value,label);$("#conditions").append(line);
+}
+function criteria(){
+  const adv=Array.from(document.querySelectorAll(".rule"),line=>({
+    field:line.dataset.field,op:line.querySelector("select").value,
+    value:line.querySelector("input").value.trim(),not:line.querySelector("input[type=checkbox]").checked,
+    regex:line.dataset.field==="text"&&$("#body-regex").checked
+  })).filter(a=>a.value);
+  const from=$("#since").value,to=$("#until").value,files=$("#has-files").checked;
+  const count=adv.length+Number(!!from)+Number(!!to)+Number(files)+Number($("#any-regex").checked);
+  $("#criteria").textContent=count?" · "+count+" "+(document.documentElement.lang==="en"?"active options":"opzioni attive"):"";
+  return {adv,date_from:from||null,date_to:to||null,has_attachments:files,q_regex:$("#any-regex").checked,
+          q:$("#q").value,vfolder:$("#folders").value};
+}
 async function search(n=1){
   const current=++seq;page=n;list.textContent="Ricerca…";
   try{
-    const data=await api("search",{page,size:30,q:$("#q").value,vfolder:$("#folders").value});
+    const data=await api("search",{page,size:30,...criteria()});
     if(current!==seq)return;
     list.textContent=data.items.length?"":"Nessun messaggio";
     for(const item of data.items){
@@ -21,7 +46,7 @@ async function search(n=1){
     }
     $("#pos").textContent=page+" / "+Math.max(1,Math.ceil(data.total/30))+" · "+data.total+" email";
     $("#prev").disabled=page===1;$("#next").disabled=page*30>=data.total;scrollTo(0,0);
-  }catch(e){list.textContent=e.message}
+  }catch(e){if(current===seq)list.textContent=e.message}
 }
 async function read(){
   const id=location.hash.match(/^#mail-(\d+)$/)?.[1];
@@ -35,7 +60,8 @@ async function read(){
     $("#read p").textContent=msg.from_addr+" → "+msg.to_addrs+" · "+(msg.date||"");
     for(const part of msg.parts.filter(x=>x.is_attachment)){
       const a=el("a","📎 "+(part.filename||part.content_type));
-      a.href="__APP__/api/emails/"+id+"/parts/"+encodeURIComponent(part.path||"1");if(/^image\/(jpeg|png|gif|webp|bmp|avif|x-icon)$/i.test(part.content_type)){
+      a.dataset.file=part.filename||"";a.dataset.mime=part.content_type||"";
+      a.href="__APP__/api/emails/"+id+"/parts/"+encodeURIComponent(part.path||"root");if(/^image\/(jpeg|png|gif|webp|bmp|avif|x-icon)$/i.test(part.content_type)){
         const img=el("img","");img.src=a.href+"?inline=1";img.style="max-width:100%;max-height:35vh;display:block";a.prepend(img);
       }
       $("#files").append(a);
@@ -43,7 +69,8 @@ async function read(){
     frame.src="__APP__/api/emails/"+id+"/html";
   }catch(e){$("#read h2").textContent=e.message}
 }
-$("#search").onsubmit=e=>{e.preventDefault();search()};
+$("#search").onsubmit=e=>{e.preventDefault();$("#advanced").open=false;search()};
+$("#search").onreset=()=>setTimeout(()=>{$("#advanced").open=false;search()},0);
 $("#folders").onchange=()=>search();$("#prev").onclick=()=>search(page-1);$("#next").onclick=()=>search(page+1);
 $("#back").onclick=()=>{location.hash=""};onhashchange=read;
 async function init(){

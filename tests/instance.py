@@ -62,6 +62,7 @@ def main():
         mail["From"]="a@example.test"
         mail.set_content('<img src="cid:test-image">',subtype="html")
         mail.add_related(b"synthetic-image",maintype="image",subtype="png",cid="<test-image>")
+        mail.add_attachment(br"{\rtf1\ansi Example}",maintype="application",subtype="rtf",filename="example.rtf")
         raw=mail.as_bytes()
         archive=io.BytesIO()
         with tarfile.open(fileobj=archive,mode="w:gz") as t:
@@ -100,6 +101,23 @@ def main():
         found=post("search",q=username)
         assert found["total"]==1
         mid=found["items"][0]["id"]
+        assert post("search",q="^TEST-[a-f0-9]+$",q_regex=True)["total"]==1
+        assert post("search",q="z"*600,q_regex=True)["total"]==0
+        assert client.post(base+"/api/search",json={"q":"(?=abc)","q_regex":True}).status_code==400
+        url=base+f"/api/emails/{mid}"
+        part=next(x for x in client.get(url).json()["parts"] if x["filename"]=="example.rtf")
+        preview=client.get(url+"/parts/"+part["path"]+"/preview")
+        assert preview.status_code==200 and preview.content.startswith(b"\xff\xd8") and preview.headers["X-Pages"]=="1",preview.status_code
+        entry=next(x for x in client.get(base+"/api/import/browse?root=1").json()["entries"] if x["name"]==path)
+        delete=base+"/api/import/file"
+        data=dict(path=path,root="1",token=entry["token"])
+        assert admin.delete(delete,json=data).status_code==404
+        assert client.delete(delete,json=dict(data,path="../x")).status_code==400
+        assert client.delete(delete,json=dict(data,token="stale")).status_code==409
+        assert client.delete(delete,json=data).ok
+        assert client.delete(delete,json=data).status_code==404
+        assert post("search",q=username)["total"]==1
+        print("OK RE2, Office preview and isolated import removal")
         html=client.get(base+f"/api/emails/{mid}/html").text
         src=re.search(r'src="([^"]+)"',html)[1]
         assert src.startswith(prefix+f"/api/emails/{mid}/parts/"),src

@@ -243,7 +243,7 @@ def login(req:Request):
 
 @app.get("/assets/{name}")
 def assets(name:str,req:Request):
-    if name not in ("preferences.js","server.css","login.js","mobile.js","admin.js","client.js"):
+    if name not in ("preferences.js","server.css","login.js","mobile.js","attachments.js","admin.js","client.js"):
         raise HTTPException(404)
     return template(req,name) if name.endswith(".js") else FileResponse(STATIC/name)
 

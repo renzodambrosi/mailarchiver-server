@@ -1,4 +1,6 @@
 {
+  "EML per cartella (ZIP)": "EML by folder (ZIP)",
+  "Mbox per cartella (ZIP)": "Mbox by folder (ZIP)",
   "Sincronizzazione già in corso per questo account": "This account is already syncing",
   "nessuna email selezionata": "No messages selected",
   "spostate nel cestino locale (solo dati)": "moved to local trash (data only)",
@@ -175,7 +177,7 @@
   "rinnovo token fallito ({}): ripeti l'autorizzazione Microsoft": "Token refresh failed ({}). Authorize Microsoft again.",
   "Usa una password di backup tra 12 e 256 caratteri": "Use a backup password with 12 to 256 characters",
   "Password backup errata o credenziali danneggiate": "Incorrect backup password or damaged credentials",
-  "Regex non valida o oltre 512 caratteri": "Invalid regular expression or more than 512 characters",
+  "Regex non valida o oltre 2048 byte": "Invalid regular expression or more than 2048 bytes",
   "Criterio non supportato: ": "Unsupported criterion: ",
   "email {}: contenuto eliminato (cestino locale)": "Message {}: content removed (local trash)",
   "ID non valido": "Invalid ID",
@@ -244,5 +246,8 @@
   "timeout": "Timed out",
   "Formato non valido": "Invalid format",
   "SELECT {} fallita: {}": "SELECT {} failed: {}",
-  "Ghostscript: codice {}": "Ghostscript: exit code {}"
+  "Ghostscript: codice {}": "Ghostscript: exit code {}",
+  "File in uso da una importazione": "File in use by an import job",
+  "File cambiato. Aggiorna la cartella": "File changed. Refresh the folder",
+  "File non disponibile": "File unavailable"
 }

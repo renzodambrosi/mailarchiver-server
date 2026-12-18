@@ -106,11 +106,11 @@ For a subpath use the callback shown above. The following example uses the domai
 
 ## Import and migration
 
-Upload in 8 MiB blocks, up to 150 GiB by default (UPLOAD_MAX_GB). Select the unchanged file again to resume. Uploaded files remain under storage/<id>/import. On standard Linux Docker the owner UID and GID are 20000 plus the profile ID. Allow space for indexes, exports and temporary files. TGZ mail streams are read sequentially. ZIP and PST extraction may need more space.
+Upload in 8 MiB blocks, up to 150 GiB by default (UPLOAD_MAX_GB). Select the unchanged file again to resume. Uploaded files remain under storage/<id>/import. After verification, choose Delete file and confirm to permanently remove a source file while keeping archived messages. Files in active or paused imports are protected. On standard Linux Docker the owner UID and GID are 20000 plus the profile ID. Allow space for indexes, exports and temporary files. TGZ mail streams are read sequentially. ZIP and PST extraction may need more space.
 
 Import EML, EMLX, MSG, mbox, Takeout, PST/OST, ZIP, TAR, Thunderbird profiles with extensionless mailboxes and .sbd trees or Maildir cur/new. MSF indexes alone cannot restore mail. Deleted messages are skipped.
 
-Export a consistent SQLite backup from Light. In an empty profile choose the SQLite file in Import. For Linux or macOS sb1 credentials select the original 32-byte credentials.key first over HTTPS. For Windows DPAPI, backups without secrets or a missing key, enter credentials again. Message size is limited to 512 MiB for migration. Committed batches survive interruptions. The importer verifies hashes and restores messages, folders, flags, extracted text and supported settings. Review disabled accounts and filters before enabling them. Job history, INI files and external files stay behind.
+Export a consistent SQLite backup from Light. In an empty profile choose the SQLite file in Import. For Linux or macOS sb1 credentials select the original 32-byte credentials.key first over HTTPS. For unconverted Windows DPAPI, backups without secrets or a missing key, enter credentials again. Message size is limited to 512 MiB for migration. Committed batches survive interruptions. The importer verifies hashes and restores messages, folders, flags, extracted text and supported settings. Review disabled accounts and filters before enabling them. Job history, INI files and external files stay behind.
 
 ## Synchronization and migration in 1.1.0
 
@@ -120,6 +120,16 @@ One sync at a time is allowed per account. Incremental sync starts one hour befo
 
 Light migration and portable backups preserve schedules, retention settings, automatic filter preferences and folder UID state. Imported profiles and rules remain disabled. Review permanent deletion settings and provide any external Light client certificates before enabling accounts.
 
+## Updating to 1.2.0
+
+Back up first, update the sources and run `docker compose up -d --build` with your usual overrides. Check the version at the top left. Preview saved regex filters before resuming destructive automation. RE2 accepts expressions of up to 2048 bytes, defaults to case-insensitive matching and does not support lookaround or backreferences. Scanning attachments may take time.
+
+Choose SQLite in Export for Light. With Light closed, place the file in `dati/archivio.sqlite` in an empty portable profile. Keep existing data separately. Accounts and filters are disabled and credentials omitted. Enter passwords again or repeat OAuth. Use the native backup to restore Server.
+
+To migrate credentials from Windows, use only a trusted offline Light backup containing your credentials. In the original Windows profile install recent Python with Tk and SQLite 3.43 or later. Run `py -m pip install pywin32 pynacl` then `py tools/windows_migration.py` from the project root. Choose the backup and separate folders for the encrypted copy and key. In Import over HTTPS select `credentials.key` first, then upload `migration.sqlite`. Protect the key separately and remove temporary copies after verification.
+
+Use Advanced search on mobile to combine fields, dates and exclusions. Select PDF, Office, RTF or OpenDocument attachments in either interface to download the original or preview individual pages. The renderer runs without network or archive volumes. Download files over 32 MiB, protected documents or unsupported formats instead.
+
 ## Mail and automation
 
 Check the detected DNS or provider settings before connecting. Use TLS on 993 or STARTTLS on 143. Keep ALLOW_INSECURE_IMAP=false. SCRAM-SHA-256 and EXTERNAL with a PKCS#12 client certificate are available. For Gmail generate an app password at https://myaccount.google.com/apppasswords. Microsoft OAuth is separate from Keycloak. The default client ID and redirect follow the Thunderbird profile. If redirected to https://localhost paste the entire URL in the authorization dialog. For an organizational app register a permitted Entra client with delegated IMAP.AccessAsUser.All and configure MS_CLIENT_ID and MS_REDIRECT_URI. MS_TENANT accepts organizations, consumers, common or a tenant ID. Known Microsoft calendar trees are skipped. Exclude custom trees with a pattern like Agenda/*.
@@ -128,7 +138,7 @@ Choose a schedule in Automation. Zero minutes disables polling. Select since las
 
 When new messages arrive and filters have actions, preview matches in Jobs and confirm or finish without applying. The first matching rule wins. Actions run in order and earlier actions cannot be rolled back. Scheduled runs can opt into automatic batch processing including deletions. Pause and cancel take effect at checkpoints. Long pauses may time out an IMAP session. Rates and remaining time are estimates.
 
-Search with invoice & (paid | settled) or PostgreSQL regex. Addresses and domains count distinct messages and support CSV. Maintenance lists errors, empty text and OCR by MIME type. Reindex Office files to include embedded images. Tools include Tika, LibreOffice, Poppler, Ghostscript, Tesseract and readpst.
+Search with invoice & (paid | settled) or RE2 regex. Addresses and domains count distinct messages and support CSV. Maintenance lists errors, empty text and OCR by MIME type. Reindex Office files to include embedded images. Tools include Tika, LibreOffice, Poppler, Ghostscript, Tesseract and readpst.
 
 ## Export and recovery
 

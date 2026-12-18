@@ -6,6 +6,7 @@ import time
 from fastapi import APIRouter, HTTPException
 from psycopg.types.json import Jsonb
 from . import db, jobs, filters
+from .diagnostics import tr
 from .search import build_where
 
 router=APIRouter()
@@ -40,7 +41,7 @@ def plan(c,jid,rules=None):
     used=set()
     groups=[]
     for rule in rules:
-        where,params=build_where(rule["criteria"])
+        where,params=build_where(rule["criteria"],c,jid)
         params["batch"]=jid
         ids=[r["id"] for r in c.execute(f"SELECT e.id FROM emails e WHERE e.intake=%(batch)s AND {where} ORDER BY e.id",params)
              if r["id"] not in used]
@@ -52,7 +53,10 @@ def plan(c,jid,rules=None):
 
 def decide(jid,mode,token=None):
     with db.conn() as c:
-        c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        # Skipping needs only the locked job. Let UPDATE follow concurrent
+        # indexing changes to the messages instead of aborting the transaction.
+        if mode!="skip":
+            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         status="filter_pending" if mode=="automatic" else "waiting"
         job=c.execute("SELECT * FROM jobs WHERE id=%s AND status=%s FOR UPDATE",(jid,status)).fetchone()
         if not job:
@@ -72,8 +76,12 @@ def decide(jid,mode,token=None):
                 snapshot=saved["snapshot"]
             groups,digest=plan(c,jid,snapshot)
             if mode=="preview":
+                names={a["id"]:a["name"] for a in c.execute("SELECT id,name FROM accounts")}
+                def describe(action):
+                    return dict(type=action["type"],label=tr(filters.LABELS[action["type"]]),
+                                detail=filters.action_detail(action,names))
                 return dict(token=digest,items=[dict(name=g["rule"]["name"],count=len(g["ids"]),
-                            actions=g["rule"]["actions"]) for g in groups])
+                            actions=[describe(a) for a in g["rule"]["actions"]]) for g in groups])
             if mode!="automatic" and token!=digest:
                 raise HTTPException(409,"Risultati o filtri cambiati. Ripeti l’anteprima.")
             for group in groups:

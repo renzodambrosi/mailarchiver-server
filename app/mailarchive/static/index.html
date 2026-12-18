@@ -8,7 +8,7 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">Mail Archiver Server</div>
+  <div class="brand">Mail Archiver Server <small>v__VERSION__</small></div>
   <nav>
     <button data-tab="search" class="active">Archivio</button>
     <button data-tab="addresses">Indirizzi</button>
@@ -124,7 +124,7 @@
   <progress id="up-progress" value="0" max="1"></progress> <output id="up-result"></output>
   <details id="migration"><summary>Migrazione da Mail Archiver Light</summary>
   <p>Carica il backup SQLite oppure indica un percorso relativo alla tua cartella di importazione.
-  Per le credenziali Linux e macOS seleziona anche credentials.key. Senza chiave dovrai reinserire le credenziali. Account e filtri importati restano disattivati.</p>
+  Per le credenziali Linux e macOS seleziona anche credentials.key. Per Windows usa prima tools/windows_migration.py nel profilo originale. Senza chiave dovrai reinserire le credenziali. Account e filtri importati restano disattivati.</p>
   <label>Chiave facoltativa <input type="file" id="light-key"></label>
   <input id="light-path" placeholder="archivio.sqlite"><button id="light-go">Importa SQLite già sul server</button>
   </details></div>
@@ -217,11 +217,11 @@
 <!-- ============ EXPORT ============ -->
 <section id="tab-export" class="tab">
   <h2>Esporta l'intero archivio</h2>
-  <label>Formato <select id="full-format"><option value="backup">Backup completo TAR.GZ con indici e OCR</option><option value="mbox">Mbox unico</option><option value="mbox.gz">Mbox compresso</option><option value="eml-folders">ZIP di EML per cartella</option><option value="mbox-folders">ZIP di mbox per cartella</option></select></label>
+  <label>Formato <select id="full-format"><option value="sqlite">SQLite per Light senza credenziali</option><option value="backup" selected>Backup completo TAR.GZ con indici e OCR</option><option value="mbox">Mbox unico</option><option value="mbox.gz">Mbox compresso</option><option value="eml-folders">ZIP di EML per cartella</option><option value="mbox-folders">ZIP di mbox per cartella</option></select></label>
   <div id="vault"><label><input id="secrets" type="checkbox"> Includi credenziali cifrate</label>
   <input id="backup-password" type="password" autocomplete="new-password" placeholder="Password di almeno 12 caratteri" hidden>
   <p id="vault-warning">Senza le credenziali dovrai reinserire le password e ripetere OAuth. La posta resta in chiaro nel backup.</p></div>
-  <p>Solo il backup completo conserva indici, testi estratti e OCR. Nei file ZIP ogni assegnazione a una cartella genera una copia.</p>
+  <p>TAR.GZ e SQLite conservano testi estratti e OCR. In Light dovrai reinserire le credenziali. Nei file ZIP ogni assegnazione a una cartella genera una copia.</p>
   <button id="do-export" class="primary">Avvia esportazione</button>
   <label>Password per ripristinare credenziali <input type="password" id="restore-file-password" autocomplete="off"></label><table class="grid" id="exports"><thead><tr><th>File</th><th>Dimensione</th><th></th></tr></thead><tbody></tbody></table>
   <h2>Indicizzazione</h2>
@@ -485,6 +485,7 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
+<script src="__APP__/assets/attachments.js"></script>
 <script src="__APP__/static/app.js"></script>
 <dialog id="password-box"><form class="form"><h2>Cambia password</h2>
 <label>Attuale <input type="password" name="old" required></label>

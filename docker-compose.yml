@@ -20,8 +20,24 @@ services:
     networks: [private]
     mem_limit: 2g
     security_opt: ["no-new-privileges:true"]
+  renderer:
+    image: mailarchiver-renderer:1.2.0
+    build: ./app
+    command: ["python","-m","uvicorn","mailarchive.preview:app","--uds","/renderer/render.sock","--no-access-log"]
+    user: archive
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    mem_limit: 1g
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    volumes:
+      - render-socket:/renderer
   server:
-    image: mailarchiver-server:1.1.0
+    image: mailarchiver-server:1.2.0
     build: ./app
     restart: unless-stopped
     stop_grace_period: 45s
@@ -30,9 +46,12 @@ services:
     environment:
       SERVER_SECRET: ${SERVER_SECRET:?esegui ./setup.sh}
     depends_on:
+      renderer:
+        condition: service_started
       db:
         condition: service_healthy
     volumes:
+      - render-socket:/renderer:ro
       - ${STORAGE:-./storage}:/srv/archives
       - ${CERT_DIR:-./certs}:/certs:ro
     ports:
@@ -40,6 +59,7 @@ services:
     networks: [private,default]
 volumes:
   pg:
+  render-socket:
 networks:
   private:
     internal: true

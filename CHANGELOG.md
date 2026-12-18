@@ -1,5 +1,13 @@
 # Mail Archiver Server
 
+## 1.2.0
+
+- Esportazione SQLite per Light senza segreti, ricerca RE2, lettura diretta di EMLX, MSG e mbox.gz nei TAR e riepilogo delle azioni. Conversione locale facoltativa delle credenziali Windows.
+- Ricerca avanzata mobile, anteprime PDF e Office isolate, cambio password in tema scuro e versione su entrambe le interfacce.
+- Eliminazione con conferma dei file di importazione e stime in minuti interi. Risolto un conflitto fra indicizzazione e conclusione senza filtri.
+- Light SQLite export, Windows migration helper, streaming imports, RE2, mobile advanced search, document previews and source file removal.
+- Aggiorna con docker compose up -d --build. Review existing regex filters before running destructive actions.
+
 ## 1.1.0
 
 - Rilevamento Autoconfig e Thunderbird ISPDB, controllo IMAP e sincronizzazione esclusiva per account.

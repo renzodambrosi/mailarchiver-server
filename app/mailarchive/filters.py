@@ -81,7 +81,10 @@ def action_detail(a: dict, accnames: dict) -> str:
     if a["type"] == "assign":
         return p.get("folder", "") + (tr(" (solo questa)") if p.get("exclusive") else "")
     if a["type"] == "export":
-        return p.get("format","")
+        fmt=p.get("format","")
+        return {"mbox":"Mbox","mbox.gz":"Mbox gzip","tgz":"EML (TAR.GZ)",
+                "eml-folders":tr("EML per cartella (ZIP)"),
+                "mbox-folders":tr("Mbox per cartella (ZIP)")}.get(fmt,fmt)
     if a["type"] == "adel":
         return tr("completa" if p.get("mode") == "full" else "solo dati (cestino locale)")
     if a["type"] == "del":

@@ -14,6 +14,11 @@ class Cancelled(Exception):
 
 def enqueue(type_: str, params: dict | None = None) -> int:
     with db.conn() as c:
+        if type_ in ("import_path","import_archive","light"):
+            import os
+            c.execute("SELECT pg_advisory_xact_lock(749210)")
+            if not os.path.exists(params["path"]):
+                raise ValueError("File non disponibile")
         row = c.execute(
             "INSERT INTO jobs(type, params) VALUES (%s, %s) RETURNING id", (type_, Jsonb(params or {}))
         ).fetchone()

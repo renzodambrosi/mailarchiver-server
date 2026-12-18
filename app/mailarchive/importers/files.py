@@ -134,11 +134,19 @@ def _finish(buf):
     return msg
 
 
+def emlx_stream(f):
+    line=f.readline(32).strip()
+    if not line.isdigit() or int(line)>512*1024*1024:
+        raise ValueError("Dimensione fuori limite")
+    data=f.read(int(line))
+    if len(data)!=int(line):
+        raise ValueError("File incompleto")
+    return data
+
+
 def read_emlx(path) -> bytes:
-    with open(path, "rb") as f:
-        first = f.readline()
-        n = int(first.strip())
-        return f.read(n)
+    with open(path,"rb") as f:
+        return emlx_stream(f)
 
 
 def msg_to_eml(path_or_data) -> bytes:
@@ -333,13 +341,22 @@ def import_tar(imp, fp, vfolder):
                     continue
                 if path.parent.name in ("cur","new"):
                     imp.mailbox(stream.read(),folder.rsplit("/",1)[0],entry.name,path.name)
+                elif ext==".emlx":
+                    imp.ingest(emlx_stream(stream),folder,entry.name)
+                elif ext==".msg":
+                    imp.ingest(msg_to_eml(stream.read()),folder,entry.name)
+                elif path.name.lower().endswith((".mbox.gz",".mbx.gz")):
+                    with gzip.GzipFile(fileobj=stream) as nested:
+                        for raw in iter_mbox(nested):
+                            imp.bytes_done=base+source.tell()
+                            imp.mailbox(raw,folder+"/"+path.stem,entry.name)
                 elif ext in MBOX_EXT or stream.peek(5).startswith(b"From "):
                     for raw in iter_mbox(stream):
                         imp.bytes_done=base+source.tell()
                         imp.mailbox(raw,folder+"/"+path.stem,entry.name)
                 elif ext in EML_EXT or (not ext and HDR_RE.match(stream.peek(100))):
                     imp.ingest(stream.read(),folder,entry.name)
-                elif ext in (".pst",".ost",".msg",".emlx",".zip",".tgz",".tar",".gz"):
+                elif ext in (".pst",".ost",".zip") or path.name.lower().endswith(ARCH_EXT):
                     with tempfile.TemporaryDirectory(dir=settings.work_dir) as tmp:
                         target=os.path.join(tmp,path.name)
                         with open(target,"wb") as out:

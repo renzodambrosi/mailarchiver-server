@@ -400,5 +400,12 @@
   "Succede se il browser non è sulla stessa macchina di Mail Archive (il redirect va a": "This happens when the browser runs on another machine (redirect to",
   "Thunderbird (.msf con archivio, .sbd), Maildir, EML, EMLX, MSG, mbox, mbox.gz, Takeout, PST, OST, ZIP, TAR, TGZ e sottocartelle.": "Thunderbird (.msf with local store, .sbd), Maildir, EML, EMLX, MSG, mbox, mbox.gz, Takeout, PST, OST, ZIP, TAR, TGZ and subfolders.",
   "ZIP di EML per cartella": "ZIP with EML per folder",
-  "ZIP di mbox per cartella": "ZIP with mbox per folder"
+  "ZIP di mbox per cartella": "ZIP with mbox per folder",
+  "Con allegati": "With attachments",
+  "Regex ovunque": "Regex everywhere",
+  "Regex nel testo": "Regex in body",
+  "Ricerca avanzata": "Advanced search",
+  "Usa &amp; e | con le parentesi oppure Regex RE2.": "Use &amp; and | with parentheses or RE2 regex.",
+  "SQLite per Light senza credenziali": "SQLite for Light without credentials",
+  "TAR.GZ e SQLite conservano testi estratti e OCR. In Light dovrai reinserire le credenziali. Nei file ZIP ogni assegnazione a una cartella genera una copia.": "TAR.GZ and SQLite retain extracted text and OCR. Enter credentials again in Light. Folder ZIP exports include one copy per folder."
 }

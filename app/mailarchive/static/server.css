@@ -38,3 +38,17 @@ dialog{margin:auto;max-width:min(95vw,500px);width:100%}dialog::backdrop{backgro
 [hidden]{display:none!important}
 
 .preferences{display:flex;gap:6px;justify-content:center}.preferences select{margin:0;width:auto;padding:5px;font-size:14px}
+
+#search:has(details[open]){position:static}
+#search details{margin:10px 0 0;padding:8px 0}
+#search summary{color:var(--accent);font-weight:600;cursor:pointer;padding:5px 0}
+#search .dates{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#search .dates label{min-width:0}
+#search .rule{display:grid;grid-template-columns:70px minmax(0,1fr) auto;align-items:center;gap:6px;margin:6px 0}
+#search .rule select{margin:0}
+#search .rule input[type=checkbox],#search input[type=checkbox]{accent-color:var(--accent);vertical-align:middle;width:18px;height:18px}
+#search .rule label{white-space:nowrap;margin:0}
+#search .options{display:flex;flex-wrap:wrap;gap:8px 14px}
+#search .options label{margin:6px 0}
+#search input[type=date]{max-width:100%;min-height:44px}
+#search #q{min-width:110px}

@@ -35,22 +35,22 @@ def selection(ctx):
         prefix="filtro-"+_safe_name(ctx.params.get("filter"),40)
     file=Path(settings.export_dir)/f"{prefix}-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}.{FORMATS[fmt]}"
     tmp=file.with_name("."+file.name+".part")
-    if "email_ids" in ctx.params and ctx.params["email_ids"] is not None:
-        where,args="e.id=ANY(%(ids)s)",dict(ids=ctx.params["email_ids"])
-    else:
-        where,args=build_where(ctx.params["search"])
-    tree=fmt.endswith("-folders")
-    folder="coalesce(l.vfolder,'Archivio')" if tree else "'Archivio'::text"
-    join="LEFT JOIN email_locations l ON l.email_id=e.id AND NOT l.hidden" if tree else ""
-    if fmt=="tgz":
-        folder="coalesce((SELECT vfolder FROM email_locations WHERE email_id=e.id AND NOT hidden ORDER BY id LIMIT 1),'Archivio')"
-    query=f"""SELECT DISTINCT e.id,e.subject,e.date,e.from_addr,e.raw_sha256,{folder} AS folder
-        FROM emails e {join} WHERE e.purged_at IS NULL AND {where} ORDER BY folder,e.id"""
     total=n=0
     try:
         with ExitStack() as stack:
             c=stack.enter_context(db.conn())
             c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            if "email_ids" in ctx.params and ctx.params["email_ids"] is not None:
+                where,args="e.id=ANY(%(ids)s)",dict(ids=ctx.params["email_ids"])
+            else:
+                where,args=build_where(ctx.params["search"],c)
+            tree=fmt.endswith("-folders")
+            folder="coalesce(l.vfolder,'Archivio')" if tree else "'Archivio'::text"
+            join="LEFT JOIN email_locations l ON l.email_id=e.id AND NOT l.hidden" if tree else ""
+            if fmt=="tgz":
+                folder="coalesce((SELECT vfolder FROM email_locations WHERE email_id=e.id AND NOT hidden ORDER BY id LIMIT 1),'Archivio')"
+            query=f"""SELECT DISTINCT e.id,e.subject,e.date,e.from_addr,e.raw_sha256,{folder} AS folder
+                FROM emails e {join} WHERE e.purged_at IS NULL AND {where} ORDER BY folder,e.id"""
             total=c.execute("SELECT COUNT(*) AS n FROM ("+query+") q",args).fetchone()["n"]
             if ctx.params.get("filter") and not tree and total!=len(set(args["ids"])):
                 raise ValueError("Selezione cambiata, esportazione interrotta")

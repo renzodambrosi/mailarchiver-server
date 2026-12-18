@@ -15,19 +15,19 @@ html_tokens=re.compile(r'(?<=>)[^<>]+(?=<)|(?<=title=")[^"]+|(?<=placeholder=")[
 
 @lru_cache(maxsize=32)
 def render(name,en):
-    text = _localized(name, en)
+    text = _localized(name, en).replace("__VERSION__", (ROOT/"VERSION").read_text().strip())
     return text.replace("__APP__", PREFIX).replace("__LANG_COOKIE__", LANG_COOKIE)
 
 
 def _localized(name,en):
     text=(ROOT/"static"/name).read_text()
-    if not en or name == "preferences.js":
+    if not en or name in ("preferences.js","attachments.js"):
         return text
     if name.endswith(".html"):
         def replace(m):
             raw=m.group()
             key=raw.strip()
-            if key.startswith("Carica il backup SQLite"):return "Upload the SQLite backup or enter its server path. For Linux and macOS credentials also choose credentials.key. Without the key you need to reauthorize accounts. Imported accounts and filters stay disabled."
+            if key.startswith("Carica il backup SQLite"):return "Upload the SQLite backup or enter its server path. For Linux and macOS credentials also choose credentials.key. On Windows first use tools/windows_migration.py with your original profile. Without the key you need to reauthorize accounts. Imported accounts and filters stay disabled."
             if key.startswith(": immagini, documenti"):return ": images, Office files or PDF scans processed by optical character recognition."
             if key.startswith("Si apre la pagina"):return "Microsoft sign-in opens in another tab. Complete authorization and return to Mail Archiver."
             return raw.replace(key,labels[key]) if key in labels else raw

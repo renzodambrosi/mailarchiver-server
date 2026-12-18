@@ -41,6 +41,9 @@ def _jdump(o) -> bytes:
 
 
 def export_job(ctx: JobCtx):
+    if ctx.params.get("sqlite"):
+        from .light_export import export_sqlite
+        return export_sqlite(ctx)
     from .archive import ensure_writable
 
     ensure_writable(settings.export_dir)

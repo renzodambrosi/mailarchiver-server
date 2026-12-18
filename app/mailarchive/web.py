@@ -323,8 +323,39 @@ def email_source(eid: int):
     return Response(raw, media_type="text/plain; charset=utf-8", headers={"X-Content-Type-Options": "nosniff"})
 
 
+@app.get("/api/emails/{eid}/parts/{path}/preview")
+def preview_attachment(eid:int,path:str,page:int=1):
+    if path=="root": path=""
+    import httpx
+    import mimetypes
+    from .preview import MAX,OFFICE
+    with db.conn() as c,c.cursor() as cur:
+        row=cur.execute("SELECT size,content_type,filename FROM mime_parts WHERE email_id=%s AND path=%s AND kind='leaf'",
+                        (eid,path)).fetchone()
+        if not row:
+            raise HTTPException(404)
+        if (row["size"] or 0)>MAX:
+            raise HTTPException(413)
+        ext=os.path.splitext(row["filename"] or "")[1].lower().lstrip(".")
+        if ext not in OFFICE|{"pdf"}:
+            ext=(mimetypes.guess_extension(row["content_type"] or "") or "").lstrip(".")
+        if ext not in OFFICE|{"pdf"}:
+            raise HTTPException(415)
+        _,data=part_content(cur,eid,path)
+    try:
+        with httpx.Client(transport=httpx.HTTPTransport(uds="/renderer/render.sock"),timeout=90) as client:
+            response=client.post(f"http://renderer/page/{ext}/{page}",content=data)
+            response.raise_for_status()
+    except httpx.HTTPError:
+        raise HTTPException(422) from None
+    return Response(response.content,media_type="image/jpeg",headers={
+        "X-Pages":response.headers["X-Pages"],"Cache-Control":"private, no-store",
+        "X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'"})
+
+
 @app.get("/api/emails/{eid}/parts/{path}")
 def email_part(eid: int, path: str, inline: int = 0):
+    if path=="root": path=""
     with db.conn() as c, c.cursor() as cur:
         try:
             meta, data = part_content(cur, eid, path)
@@ -380,6 +411,14 @@ def import_roots():
     return [{"id": r["id"], "label": r["label"]} for r in settings.import_roots]
 
 
+from .import_files import RemoveFile, fingerprint, remove
+
+
+@app.delete("/api/import/file")
+def delete_import_file(req: RemoveFile):
+    return remove(req)
+
+
 @app.get("/api/import/browse")
 def import_browse(root: str, path: str = ""):
     p = _resolve_import_path(root, path)
@@ -389,8 +428,10 @@ def import_browse(root: str, path: str = ""):
     with os.scandir(p) as it:
         for d in it:
             try:
-                st = d.stat()
-                out.append({"name": d.name, "dir": d.is_dir(), "size": st.st_size if d.is_file() else None})
+                if d.is_symlink():
+                    continue
+                st = d.stat(follow_symlinks=False)
+                out.append({"token":fingerprint(st),"name": d.name, "dir": d.is_dir(), "size": st.st_size if d.is_file() else None})
             except OSError:
                 continue
     out.sort(key=lambda x: (not x["dir"], x["name"].lower()))
@@ -1035,6 +1076,8 @@ def cancel_job(jid: int):
 def start_export(compress: bool = True,data:dict|None=None):
     data=data or {}
     fmt=data.get("format","backup")
+    if fmt=="sqlite" and not data.get("include_credentials"):
+        return {"job_id":jobs.enqueue("export",{"sqlite":True})}
     if fmt in FORMATS:
         return {"job_id":jobs.enqueue("export_selection",{"format":fmt,"search":{}})}
     if fmt!="backup" or data.get("include_credentials") and not data.get("password"):

@@ -15,6 +15,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY mailarchive ./mailarchive
 
 ARG APP_UID=1000
-RUN useradd -u ${APP_UID} -m archive && mkdir -p /data /work /export && chown archive /data /work /export
+RUN useradd -u ${APP_UID} -m archive && mkdir -p /data /work /export /renderer && chown archive /data /work /export /renderer
 ENTRYPOINT ["/usr/bin/tini","-g","--"]
 CMD ["python","-m","mailarchive.gateway"]

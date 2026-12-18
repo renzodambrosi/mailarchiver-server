@@ -17,3 +17,6 @@ argon2-cffi>=23
 
 scramp==1.4.*
 dnspython>=2.6,<3
+
+apsw>=3.46,<4
+google-re2>=1.1

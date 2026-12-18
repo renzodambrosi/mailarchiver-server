@@ -52,7 +52,7 @@ function buildAdv() {
 buildAdv();
 $("#q").insertAdjacentHTML("afterend",'<label class="chk"><input type="checkbox" id="q-regex"> Regex</label><button type="button" class="query-info" aria-label="Guida ricerca">ⓘ</button>');
 $('[data-field="text"]').parentElement.insertAdjacentHTML("afterend",'<label class="chk"><input type="checkbox" id="text-regex"> Regex nel testo</label><button type="button" class="query-info" aria-label="Guida ricerca">ⓘ</button>');
-for(const b of $$(".query-info")) b.onclick=()=>alert("Usa & per richiedere entrambi i termini e | per le alternative. Esempio: scontrino & (carta | contanti).\n\nCon Regex usi le espressioni regolari PostgreSQL senza distinzione tra maiuscole e minuscole. Esempio: fattura[ ]+[0-9]+. Le ricerche regex su tutto l’archivio possono richiedere tempo.");
+for(const b of $$(".query-info")) b.onclick=()=>alert("Usa & per richiedere entrambi i termini e | per le alternative. Esempio: scontrino & (carta | contanti).\n\nCon Regex usi le espressioni regolari RE2 (massimo 2048 byte) senza distinzione tra maiuscole e minuscole. Esempio: fattura[ ]+[0-9]+. Le ricerche regex su tutto l’archivio possono richiedere tempo.");
 $("#adv-toggle").addEventListener("click", () => $("#adv").classList.toggle("hidden"));
 $("#reset").addEventListener("click", () => {
   $("#q").value = ""; $("#q-regex").checked=false;
@@ -451,13 +451,13 @@ async function openEmail(id) {
   $("#v-src").href = `__APP__/api/emails/${id}/source`;
   $("#v-frame").src = `__APP__/api/emails/${id}/html`;
   $("#v-atts").innerHTML = e.parts.filter((p) => p.is_attachment).map((p) =>
-    `<a class="att" href="__APP__/api/emails/${id}/parts/${encodeURIComponent(p.path)}" title="${esc(p.content_type)}">${/^image\/(jpeg|png|gif|webp|bmp|avif|x-icon)$/i.test(p.content_type)?`<img loading="lazy" alt="" style="max-width:160px;max-height:105px;display:block" src="__APP__/api/emails/${id}/parts/${encodeURIComponent(p.path)}?inline=1">`:""}📎 ${esc(p.filename || "senza nome")} <small>${fmtBytes(p.size)}${p.ocr ? " · OCR" : ""}</small></a>`).join("");
+    `<a class="att" data-file="${esc(p.filename)}" data-mime="${esc(p.content_type)}" href="__APP__/api/emails/${id}/parts/${encodeURIComponent(p.path||"root")}" title="${esc(p.content_type)}">${/^image\/(jpeg|png|gif|webp|bmp|avif|x-icon)$/i.test(p.content_type)?`<img loading="lazy" alt="" style="max-width:160px;max-height:105px;display:block" src="__APP__/api/emails/${id}/parts/${encodeURIComponent(p.path||"root")}?inline=1">`:""}📎 ${esc(p.filename || "senza nome")} <small>${fmtBytes(p.size)}${p.ocr ? " · OCR" : ""}</small></a>`).join("");
   $("#v-headers").innerHTML = `<table>${e.headers.map((h) => `<tr><td>${esc(h.name)}</td><td>${esc(h.value)}</td></tr>`).join("")}</table>`;
   $("#v-parts").innerHTML = e.parts.map((p) => `
     <div class="part">
       <div><b>${esc(p.path || "radice")}</b> · ${esc(p.content_type)} ${p.filename ? "· " + esc(p.filename) : ""} ${p.size != null ? "· " + fmtBytes(p.size) : ""}
         ${p.kind === "leaf" ? `· indicizzazione: <b>${esc(p.extract_status)}</b>${p.extract_method ? " (" + esc(p.extract_method) + ")" : ""}${p.text_lang ? " · lingua " + esc(p.text_lang) : ""}${p.ocr ? " · OCR" : ""}` : ""}
-        ${p.kind === "leaf" ? ` · <a href="__APP__/api/emails/${id}/parts/${encodeURIComponent(p.path)}">scarica</a>` : ""}</div>
+        ${p.kind === "leaf" ? ` · <a href="__APP__/api/emails/${id}/parts/${encodeURIComponent(p.path||"root")}">scarica</a>` : ""}</div>
       ${p.extract_error ? `<div class="status-error">${esc(p.extract_error)}</div>` : ""}
       ${p.text ? `<pre>${esc(p.text)}</pre>` : ""}
     </div>`).join("");
@@ -767,9 +767,18 @@ async function loadBrowse() {
   $("#entries").innerHTML = r.entries.map((e) => {
     const p = (browse.path ? browse.path + "/" : "") + e.name;
     return `<tr><td>${e.dir ? `📁 <a data-dir="${esc(p)}">${esc(e.name)}</a>` : "📄 " + esc(e.name)}</td><td>${e.dir ? "" : fmtBytes(e.size)}</td>
-      <td><button data-imp="${esc(p)}">Importa</button></td></tr>`;
+      <td><button data-imp="${esc(p)}">Importa</button> ${e.token ? `<button data-remove-import="${esc(p)}" data-token="${e.token}">Elimina file</button>` : ""}</td></tr>`;
   }).join("") || '<tr><td colspan="3" class="hint">cartella vuota</td></tr>';
   $$("#entries [data-dir]").forEach((a) => a.addEventListener("click", () => { browse.path = a.dataset.dir; loadBrowse(); }));
+  $$("#entries [data-remove-import]").forEach(b=>b.onclick=async()=>{
+    const path=b.dataset.removeImport;
+    if(!confirm("Eliminare definitivamente questo file da Importa? Le email archiviate resteranno intatte."+ "\n"+path))return;
+    b.disabled=true;
+    try{
+      await api("__APP__/api/import/file",{method:"DELETE",body:{root:browse.root,path,token:b.dataset.token}});
+    }catch(error){toast(error.message)}
+    finally{await loadBrowse()}
+  });
   $$("#entries [data-imp]").forEach((b) => b.addEventListener("click", () => startImport(b.dataset.imp)));
 }
 $("#import-here").addEventListener("click", () => startImport(browse.path));
@@ -1016,7 +1025,7 @@ async function loadExport() {
   const ex = await api("__APP__/api/exports");
   $("#exports tbody").innerHTML = ex.map((x) => `<tr><td>${esc(x.name)}</td><td>${fmtBytes(x.size)}</td>
     <td><a class="btn" href="__APP__/api/exports/${encodeURIComponent(x.name)}">Scarica</a>
-      ${x.name.startsWith("mailarchive-") ? `<button data-impx="${esc(x.name)}">Importa in questa istanza</button>` : ""}
+      ${x.name.startsWith("mailarchive-") && !x.name.endsWith(".sqlite") ? `<button data-impx="${esc(x.name)}">Importa in questa istanza</button>` : ""}
       <button data-delx="${esc(x.name)}">Elimina file</button></td></tr>`).join("")
     || '<tr><td colspan="3" class="hint">nessuna esportazione</td></tr>';
   $$("#exports [data-delx]").forEach((b) => b.addEventListener("click", async () => {
@@ -1038,6 +1047,7 @@ const nf = (n) => (n || 0).toLocaleString("it-IT");
 function fmtEta(min) {
   if (min == null) return "";
   if (min < 1) return "meno di un minuto";
+  min = Math.round(min);
   if (min < 60) return `circa ${min} min`;
   const h = Math.floor(min / 60), m = min % 60;
   if (h < 48) return `circa ${h} h ${m ? m + " min" : ""}`;
@@ -1152,11 +1162,10 @@ $("#jobs-table").addEventListener("click",async e=>{
       if(confirm("Concludere senza applicare alcun filtro?"))await request("/filters/skip");
     }else if(mode==="preview"){
       const preview=await request("/filters/preview"),dlg=document.createElement("dialog");
-      const labels={assign:"Assegna cartella",adel:"Elimina dall’archivio",del:"Elimina dal server",export:"Esporta"};
       dlg.innerHTML='<h2>Anteprima filtri</h2><p>Ogni email è contata solo nel primo filtro corrispondente.</p>';
       for(const row of preview.items){
         const line=document.createElement("p");
-        line.textContent=row.name+" · "+row.count+" email — "+(row.actions.map(a=>labels[a.type]+" "+JSON.stringify(a.params)).join(" → ")||"Nessuna azione");
+        line.textContent=row.name+" · "+row.count+" email — "+(row.actions.map(a=>a.label+(a.detail?" · "+a.detail:"")).join(" → ")||"Nessuna azione");
         dlg.append(line);
       }
       const danger=preview.items.some(x=>x.count&&x.actions.some(a=>["adel","del"].includes(a.type)));

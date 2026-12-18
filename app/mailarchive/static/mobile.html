@@ -1,6 +1,16 @@
 <!doctype html><html lang="it"><meta charset="utf-8"><link rel="icon" href="data:,"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><script src="__APP__/assets/preferences.js"></script><title>Posta · Mail Archiver</title><link rel="stylesheet" href="__APP__/assets/server.css">
-<body class="phone"><header><strong>Mail Archiver</strong><nav><a href="__APP__/desktop">Desktop</a><form action="__APP__/auth/logout" method="post"><button>Esci</button></form></nav></header>
-<main><form id="search"><div class="line"><input id="q" type="search" aria-label="Cerca" placeholder="Cerca in email e allegati"><button class="primary">Cerca</button></div><select id="folders" aria-label="Cartella"><option value="">Tutte le cartelle</option></select></form>
+<body class="phone"><header><strong>Mail Archiver <small>v__VERSION__</small></strong><nav><a href="__APP__/desktop">Desktop</a><form action="__APP__/auth/logout" method="post"><button>Esci</button></form></nav></header>
+<main><form id="search"><div class="line"><input id="q" type="search" aria-label="Cerca" placeholder="Cerca in email e allegati"><button class="primary">Cerca</button></div><select id="folders" aria-label="Cartella"><option value="">Tutte le cartelle</option></select>
+<details id="advanced"><summary>Ricerca avanzata</summary>
+<div class="dates"><label>Dal<input id="since" type="date"></label><label>Al<input id="until" type="date"></label></div>
+<div class="options">
+<label><input id="has-files" type="checkbox"> Con allegati</label>
+<label><input id="any-regex" type="checkbox"> Regex ovunque</label>
+<label><input id="body-regex" type="checkbox"> Regex nel testo</label></div>
+<small>Usa &amp; e | con le parentesi oppure Regex RE2.</small>
+<div id="conditions"></div>
+<div class="line"><button class="primary">Cerca</button><button type="reset">Azzera</button></div>
+</details><small id="criteria" role="status"></small></form>
 <div id="items" aria-live="polite"></div><nav><button id="prev">Indietro</button><small id="pos"></small><button id="next">Avanti</button></nav>
 <div id="read" hidden><button id="back">← Posta</button><h2></h2><p></p><div id="files"></div><iframe sandbox="" referrerpolicy="no-referrer" title="Contenuto"></iframe></div>
-</main><script src="__APP__/assets/mobile.js"></script></body></html>
+</main><script src="__APP__/assets/attachments.js"></script><script src="__APP__/assets/mobile.js"></script></body></html>

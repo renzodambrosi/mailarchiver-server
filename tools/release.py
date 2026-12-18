@@ -14,7 +14,7 @@ if len(sys.argv)>1:
     compose=Path("docker-compose.yml")
     old="mailarchiver-server:"+v
     assert old in compose.read_text()
-    compose.write_text(compose.read_text().replace(old,"mailarchiver-server:"+new))
+    compose.write_text(compose.read_text().replace(old,"mailarchiver-server:"+new).replace("mailarchiver-renderer:"+v,"mailarchiver-renderer:"+new))
     version_file.write_text(new+"\n")
     print(new)
     sys.exit()

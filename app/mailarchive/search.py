@@ -66,14 +66,9 @@ def _field(q: _Q, field: str, value: str) -> str | None:
 
 
 def predicate(q, field, value, regex=False):
-    if regex:
-        if len(value)>512 or field not in ("any","text"):
-            raise ValueError("Regex non valida o oltre 512 caratteri")
-        arg=q.p(value)
-        if field=="text":
-            return f"e.body_text ~* {arg}"
-        return (f"(concat_ws(' ',e.subject,e.from_addr,e.to_addrs,e.cc_addrs,e.bcc_addrs,e.body_text,e.attachments) ~* {arg} "
-                f"OR e.id IN (SELECT email_id FROM mime_parts WHERE text_content ~* {arg}))")
+    if regex and value:
+        from .re2_search import match_ids
+        return match_ids(q.conn,field,value,q.scope)
     if field in ("any","text"):
         return expression(value,lambda term:_field(q,field,term))
     result=_field(q,field,value)
@@ -82,9 +77,17 @@ def predicate(q, field, value, regex=False):
     return result
 
 
-def build_where(params: dict) -> tuple[str, dict]:
+def build_where(params: dict, conn, intake=None) -> tuple[str, dict]:
     q = _Q()
+    q.conn=conn
+    q.scope=("e.purged_at IS NOT NULL" if params.get("trash") else "e.purged_at IS NULL",{})
+    if intake is not None:
+        q.scope=(q.scope[0]+" AND e.intake=%(batch)s",{"batch":intake})
     conds = []
+    if params.get("q_regex") or any(a.get("regex") for a in params.get("adv") or []):
+        common=dict(params,q=None,q_regex=False,adv=[])
+        where,args=build_where(common,conn)
+        q.scope=(q.scope[0]+" AND "+where,dict(q.scope[1],**args))
     if (params.get("q") or "").strip():
         conds.append(predicate(q, "any", params["q"].strip(),params.get("q_regex")))
     expr = None
@@ -114,19 +117,19 @@ def build_where(params: dict) -> tuple[str, dict]:
 
 
 def count(params: dict) -> int:
-    where, args = build_where(params)
     with db.conn() as c:
+        where,args=build_where(params,c)
         return c.execute(f"SELECT count(*) AS n FROM emails e WHERE {where}", args).fetchone()["n"]
 
 
 def search(params: dict, with_count: bool = True) -> dict:
-    where, args = build_where(params)
     sort = SORTS.get(params.get("sort") or "date", "e.date")
     direction = "ASC" if str(params.get("dir", "desc")).lower() == "asc" else "DESC"
     size = max(1, min(int(params.get("size") or 50), 500))
     page = max(1, int(params.get("page") or 1))
-    args.update(tz=settings.tz, lim=size, off=(page - 1) * size)
     with db.conn() as c:
+        where,args=build_where(params,c)
+        args.update(tz=settings.tz, lim=size, off=(page - 1) * size)
         total = c.execute(f"SELECT count(*) AS n FROM emails e WHERE {where}", args).fetchone()["n"] \
             if with_count else None
         rows = c.execute(
@@ -142,8 +145,8 @@ def search(params: dict, with_count: bool = True) -> dict:
 
 
 def resolve_ids(params: dict) -> list[int]:
-    where, args = build_where(params)
     with db.conn() as c:
+        where,args=build_where(params,c)
         with c.cursor(name="target_ids") as cur:
             cur.execute(f"SELECT e.id FROM emails e WHERE {where}",args)
             return [r["id"] for r in cur]
