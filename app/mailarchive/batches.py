@@ -100,11 +100,11 @@ def loop():
                     if e.status_code!=409:
                         raise
                 except Exception:
-                    logging.exception("Filtri automatici")
+                    logging.exception("Automatic filters")
                     with db.conn() as c:
                         c.execute("UPDATE jobs SET status='waiting',message='Verifica i filtri' WHERE id=%s AND status='filter_pending'",(item["id"],))
         except Exception:
-            logging.exception("Pianificazione filtri")
+            logging.exception("Filter scheduling")
         time.sleep(5)
 
 

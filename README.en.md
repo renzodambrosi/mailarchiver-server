@@ -18,7 +18,7 @@ docker compose logs -f server
 
 Open http://localhost:8080 with admin and the password printed by setup. Click the username to change it. Initial credentials apply only when the registry is created. Password changes revoke sessions. The default bind address is loopback. Update a clone with git pull --ff-only and repeat the Compose command. Stop with docker compose down. Adding -v removes databases. Keep the same Compose project name and storage paths when upgrading a release.
 
-The root page chooses a layout by device. Use /desktop for full management, /mobile for folders, search and reading, /admin to manage users, roles and identity links. Disabling users closes sessions and stops their processes while retaining data. Language and theme follow the browser unless overridden in the menu. Some diagnostic messages are in Italian.
+The root page chooses a layout by device. Use /desktop for full management, /mobile for folders, search and reading, /admin to manage users, roles and identity links. Disabling users closes sessions and stops their processes while retaining data. Language and theme follow the browser unless overridden in the menu. Application diagnostics and job history follow the selected language. Docker log labels and IMAP deposit protocol replies use English. External tools and providers may return messages in their own language.
 
 ## HTTPS and reverse proxy
 

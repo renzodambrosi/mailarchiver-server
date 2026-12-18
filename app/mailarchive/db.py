@@ -40,7 +40,7 @@ def wait_for_db(timeout=120):
         except Exception as e:  # noqa: BLE001
             if time.time() - start > timeout:
                 raise
-            log.info("attendo il database: %s", e)
+            log.info("Waiting for the database: %s", e)
             time.sleep(2)
 
 

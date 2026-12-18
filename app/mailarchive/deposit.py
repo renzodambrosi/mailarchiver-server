@@ -54,7 +54,7 @@ def tokenize(pieces: list) -> list:
                 stack.append([])
             elif m.group(2):
                 if len(stack) == 1:
-                    raise ProtocolError("parentesi non bilanciate")
+                    raise ProtocolError("Unbalanced parentheses")
                 lst = stack.pop()
                 stack[-1].append(lst)
             elif m.group(3) is not None:
@@ -62,7 +62,7 @@ def tokenize(pieces: list) -> list:
             elif m.group(4):
                 stack[-1].append(m.group(4).decode("utf-8", "replace"))
     if len(stack) != 1:
-        raise ProtocolError("parentesi non bilanciate")
+        raise ProtocolError("Unbalanced parentheses")
     return stack[0]
 
 
@@ -70,20 +70,20 @@ def _astr(tok) -> str:
     if isinstance(tok, Literal):
         return bytes(tok).decode("utf-8", "replace")
     if isinstance(tok, list):
-        raise ProtocolError("atteso stringa")
+        raise ProtocolError("Expected a string")
     return tok
 
 
 def norm_mailbox(name: str) -> str:
     name = imap_utf7_decode(name).strip("/")
     if not name or len(name)>1024 or any(ord(c)<32 for c in name):
-        raise ProtocolError("nome cartella non valido")
+        raise ProtocolError("Invalid folder name")
     return "INBOX" if name.upper() == "INBOX" else name
 
 
 def _match(pattern: str, name: str) -> bool:
     if len(pattern)>1024 or pattern.count("*")+pattern.count("%")>8:
-        raise ProtocolError("pattern troppo lungo")
+        raise ProtocolError("Pattern too long")
     rx = "^" + "".join(".*" if c == "*" else "[^/]*" if c == "%" else re.escape(c) for c in pattern) + "$"
     return re.match(rx, name, re.I if name.upper().startswith("INBOX") else 0) is not None
 
@@ -134,7 +134,7 @@ class Session:
             if not line:
                 return None
             if len(line) > MAX_LINE:
-                raise ProtocolError("riga troppo lunga")
+                raise ProtocolError("Line too long")
             line = line.rstrip(b"\r\n")
             m = re.search(rb"\{(\d+)(\+?)\}$", line)
             if not m:
@@ -143,16 +143,16 @@ class Session:
             n = int(m.group(1))
             total += n+len(line)
             if self.state=="nonauth" and total>4096:
-                raise ProtocolError("literal troppo grande")
+                raise ProtocolError("Literal too large")
             if total > MAX_APPEND:
-                raise ProtocolError("messaggio troppo grande")
+                raise ProtocolError("Message too large")
             pieces.append(line[: m.start()])
             if not m.group(2):
-                await self.send("+ pronto")
+                await self.send("+ Ready")
             pieces.append(Literal(await self.r.readexactly(n)))
 
     async def run(self):
-        await self.send(f"* OK [CAPABILITY {self.caps()}] Mail Archive IMAP (deposito) pronto")
+        await self.send(f"* OK [CAPABILITY {self.caps()}] Mail Archive IMAP deposit ready")
         while True:
             try:
                 pieces = await asyncio.wait_for(self.read_command(), timeout=1800)
@@ -169,19 +169,19 @@ class Session:
                 await self.send(f"* BAD {e}")
                 continue
             if len(toks) < 2 or not isinstance(toks[0], str) or not isinstance(toks[1], str):
-                await self.send("* BAD comando non valido")
+                await self.send("* BAD Invalid command")
                 continue
             tag, cmd, args = toks[0], toks[1].upper(), toks[2:]
             try:
                 if await self.dispatch(tag, cmd, args) == "logout":
                     return
             except PermissionError:
-                await self.send(f"{tag} NO Accesso revocato")
+                await self.send(f"{tag} NO Access revoked")
             except ProtocolError as e:
                 await self.send(f"{tag} BAD {e}")
             except Exception as e:  # noqa: BLE001
-                log.exception("errore comando %s", cmd)
-                await self.send(f"{tag} NO operazione fallita")
+                log.exception("Command %s failed", cmd)
+                await self.send(f"{tag} NO Operation failed")
 
     # ------------------------------------------------------------------
     async def dispatch(self, tag, cmd, args):
@@ -190,20 +190,20 @@ class Session:
 
         if cmd == "CAPABILITY":
             await self.send(f"* CAPABILITY {self.caps()}")
-            return await self.send(f"{tag} OK CAPABILITY completato")
+            return await self.send(f"{tag} OK CAPABILITY completed")
         if cmd == "NOOP" or cmd == "CHECK":
-            return await self.send(f"{tag} OK {cmd} completato")
+            return await self.send(f"{tag} OK {cmd} completed")
         if cmd == "LOGOUT":
-            await self.send("* BYE arrivederci")
-            await self.send(f"{tag} OK LOGOUT completato")
+            await self.send("* BYE Goodbye")
+            await self.send(f"{tag} OK LOGOUT completed")
             return "logout"
         if cmd == "ID":
             await self.send('* ID ("name" "mailarchive")')
-            return await self.send(f"{tag} OK ID completato")
+            return await self.send(f"{tag} OK ID completed")
         if cmd == "STARTTLS":
             if self.is_tls or self.tls_ctx is None:
-                return await self.send(f"{tag} BAD STARTTLS non disponibile")
-            await self.send(f"{tag} OK avvio TLS")
+                return await self.send(f"{tag} BAD STARTTLS unavailable")
+            await self.send(f"{tag} OK Begin TLS")
             await self.w.start_tls(self.tls_ctx)
             self.is_tls = True
             return None
@@ -213,11 +213,11 @@ class Session:
                 return await self.send(f"{tag} NO TLS required")
             if cmd == "LOGIN":
                 if len(args) < 2:
-                    raise ProtocolError("LOGIN richiede utente e password")
+                    raise ProtocolError("LOGIN requires a username and password")
                 return await self._login(tag, _astr(args[0]), _astr(args[1]))
             if cmd == "AUTHENTICATE":
                 if not args or str(args[0]).upper() != "PLAIN":
-                    return await self.send(f"{tag} NO meccanismo non supportato")
+                    return await self.send(f"{tag} NO Unsupported mechanism")
                 if len(args) > 1:
                     resp = _astr(args[1])
                 else:
@@ -227,105 +227,105 @@ class Session:
                     parts = base64.b64decode(resp).split(b"\x00")
                     user, pw = parts[1].decode(), parts[2].decode()
                 except Exception:  # noqa: BLE001
-                    return await self.send(f"{tag} BAD credenziali non decodificabili")
+                    return await self.send(f"{tag} BAD Cannot decode credentials")
                 return await self._login(tag, user, pw)
-            return await self.send(f"{tag} NO autenticazione richiesta")
+            return await self.send(f"{tag} NO Authentication required")
 
         if cmd == "ENABLE":
             await self.send("* ENABLED")
-            return await self.send(f"{tag} OK ENABLE completato")
+            return await self.send(f"{tag} OK ENABLE completed")
         if cmd == "NAMESPACE":
             await self.send('* NAMESPACE (("" "/")) NIL NIL')
-            return await self.send(f"{tag} OK NAMESPACE completato")
+            return await self.send(f"{tag} OK NAMESPACE completed")
         if cmd in ("LIST", "LSUB", "XLIST"):
             if len(args) < 2:
-                raise ProtocolError("argomenti mancanti")
+                raise ProtocolError("Missing arguments")
             ref, pat = _astr(args[0]) if not isinstance(args[0], list) else "", _astr(args[-1])
             pattern = imap_utf7_decode(ref + pat)
             if pattern == "":
                 await self.send(f'* {cmd} (\\Noselect) "/" ""')
-                return await self.send(f"{tag} OK {cmd} completato")
+                return await self.send(f"{tag} OK {cmd} completed")
             names = ["INBOX"] + await run("folders")
             children = {n.rsplit("/", 1)[0] for n in names if "/" in n}
             for n in names:
                 if _match(pattern, n):
                     flag = "\\HasChildren" if n in children else "\\HasNoChildren"
                     await self.send(f'* {cmd} ({flag}) "/" {imap_quote(_enc(n))}')
-            return await self.send(f"{tag} OK {cmd} completato")
+            return await self.send(f"{tag} OK {cmd} completed")
         if cmd in ("SUBSCRIBE", "UNSUBSCRIBE"):
-            return await self.send(f"{tag} OK {cmd} completato")
+            return await self.send(f"{tag} OK {cmd} completed")
         if cmd == "CREATE":
             name = norm_mailbox(_astr(args[0]))
             if name == "INBOX":
-                return await self.send(f"{tag} NO INBOX esiste già")
+                return await self.send(f"{tag} NO INBOX already exists")
             # crea anche le cartelle intermedie
             segs = name.split("/")
             for i in range(1, len(segs) + 1):
                 await run("create", "/".join(segs[:i]))
-            return await self.send(f"{tag} OK CREATE completato")
+            return await self.send(f"{tag} OK CREATE completed")
         if cmd == "DELETE":
             name = norm_mailbox(_astr(args[0]))
             if name == "INBOX":
-                return await self.send(f"{tag} NO impossibile eliminare INBOX")
+                return await self.send(f"{tag} NO Cannot delete INBOX")
             await run("delete", name)
-            return await self.send(f"{tag} OK DELETE completato (le email archiviate restano)")
+            return await self.send(f"{tag} OK DELETE completed (archived messages retained)")
         if cmd == "RENAME":
             old, new = norm_mailbox(_astr(args[0])), norm_mailbox(_astr(args[1]))
             if "INBOX" in (old, new):
-                return await self.send(f"{tag} NO operazione non consentita su INBOX")
+                return await self.send(f"{tag} NO Operation not permitted on INBOX")
             await run("rename", old, new)
-            return await self.send(f"{tag} OK RENAME completato")
+            return await self.send(f"{tag} OK RENAME completed")
         if cmd == "STATUS":
             name = norm_mailbox(_astr(args[0]))
             if not await self._exists(name):
-                return await self.send(f"{tag} NO cartella inesistente")
+                return await self.send(f"{tag} NO Folder does not exist")
             items = [str(x).upper() for x in (args[1] if len(args) > 1 and isinstance(args[1], list) else [])]
             uidnext = await run("uidnext")
             vals = {"MESSAGES": 0, "RECENT": 0, "UNSEEN": 0, "UIDNEXT": uidnext, "UIDVALIDITY": UIDVALIDITY}
             out = " ".join(f"{k} {vals[k]}" for k in items if k in vals)
             await self.send(f"* STATUS {imap_quote(_enc(name))} ({out})")
-            return await self.send(f"{tag} OK STATUS completato")
+            return await self.send(f"{tag} OK STATUS completed")
         if cmd in ("SELECT", "EXAMINE"):
             name = norm_mailbox(_astr(args[0]))
             if not await self._exists(name):
                 self.selected, self.state = None, "auth"
-                return await self.send(f"{tag} NO cartella inesistente")
+                return await self.send(f"{tag} NO Folder does not exist")
             uidnext = await run("uidnext")
             self.selected, self.state = name, "selected"
             await self.send("* FLAGS (\\Answered \\Flagged \\Deleted \\Seen \\Draft)")
             await self.send("* OK [PERMANENTFLAGS (\\Seen \\Flagged)] flag")
             await self.send("* 0 EXISTS")
             await self.send("* 0 RECENT")
-            await self.send(f"* OK [UIDVALIDITY {UIDVALIDITY}] UID validi")
-            await self.send(f"* OK [UIDNEXT {uidnext}] prossimo UID")
+            await self.send(f"* OK [UIDVALIDITY {UIDVALIDITY}] Valid UIDs")
+            await self.send(f"* OK [UIDNEXT {uidnext}] Next UID")
             mode = "READ-ONLY" if cmd == "EXAMINE" else "READ-WRITE"
-            return await self.send(f"{tag} OK [{mode}] {cmd} completato")
+            return await self.send(f"{tag} OK [{mode}] {cmd} completed")
         if cmd == "APPEND":
             return await self._append(tag, args)
         if cmd == "IDLE":
-            await self.send("+ in attesa")
+            await self.send("+ Waiting")
             while True:
                 line = await self.r.readline()
                 if not line or line.strip().upper() == b"DONE":
                     break
-            return await self.send(f"{tag} OK IDLE terminato")
+            return await self.send(f"{tag} OK IDLE terminated")
 
         if self.state != "selected":
-            return await self.send(f"{tag} BAD nessuna cartella selezionata")
+            return await self.send(f"{tag} BAD No folder selected")
         if cmd in ("CLOSE", "UNSELECT"):
             self.selected, self.state = None, "auth"
-            return await self.send(f"{tag} OK {cmd} completato")
+            return await self.send(f"{tag} OK {cmd} completed")
         if cmd == "EXPUNGE":
-            return await self.send(f"{tag} OK EXPUNGE completato")
+            return await self.send(f"{tag} OK EXPUNGE completed")
         if cmd == "SEARCH" or (cmd == "UID" and args and str(args[0]).upper() == "SEARCH"):
             await self.send("* SEARCH")
-            return await self.send(f"{tag} OK SEARCH completato")
+            return await self.send(f"{tag} OK SEARCH completed")
         if cmd in ("FETCH", "STORE") or cmd == "UID":
             # la cartella è sempre vuota: nessun messaggio da restituire
-            return await self.send(f"{tag} OK {cmd} completato")
+            return await self.send(f"{tag} OK {cmd} completed")
         if cmd in ("COPY", "MOVE"):
-            return await self.send(f"{tag} NO nessun messaggio da copiare")
-        return await self.send(f"{tag} BAD comando sconosciuto")
+            return await self.send(f"{tag} NO No messages to copy")
+        return await self.send(f"{tag} BAD Unknown command")
 
     def lookup(self,user,pw):
         with self.registry() as c:
@@ -339,7 +339,7 @@ class Session:
 
     async def call(self,op,*args,**kwargs):
         if not await asyncio.to_thread(self.active):
-            raise PermissionError("Accesso revocato")
+            raise PermissionError("Access revoked")
         uid=self.identity["id"]
         sock=f"/run/archives/{uid}/api"
         async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=sock),timeout=600) as client:
@@ -352,10 +352,10 @@ class Session:
         ok=self.identity is not None
         if not ok:
             await asyncio.sleep(2)
-            log.warning("login IMAP fallito da %s", self.peer)
-            return await self.send(f"{tag} NO [AUTHENTICATIONFAILED] credenziali non valide")
+            log.warning("IMAP login failed from %s", self.peer)
+            return await self.send(f"{tag} NO [AUTHENTICATIONFAILED] Invalid credentials")
         self.state = "auth"
-        return await self.send(f"{tag} OK [CAPABILITY {self.caps()}] accesso eseguito")
+        return await self.send(f"{tag} OK [CAPABILITY {self.caps()}] Logged in")
 
     async def _exists(self, name: str) -> bool:
         if name == "INBOX":
@@ -365,13 +365,13 @@ class Session:
 
     async def _append(self, tag, args):
         if len(args) < 2:
-            raise ProtocolError("APPEND richiede cartella e messaggio")
+            raise ProtocolError("APPEND requires a folder and a message")
         name = norm_mailbox(_astr(args[0]))
         if not await self._exists(name):
-            return await self.send(f"{tag} NO [TRYCREATE] cartella inesistente")
+            return await self.send(f"{tag} NO [TRYCREATE] Folder does not exist")
         data = args[-1]
         if not isinstance(data, Literal):
-            raise ProtocolError("messaggio atteso come literal")
+            raise ProtocolError("Expected message as a literal")
         flags, idate = [], None
         for a in args[1:-1]:
             if isinstance(a, list):
@@ -381,8 +381,8 @@ class Session:
         loop = asyncio.get_running_loop()
         uid=await self.call("append",content=bytes(data),params=dict(folder=name,
             seen=int("\\seen" in flags),flag=int("\\flagged" in flags),date=idate.isoformat() if idate else ""))
-        log.info("APPEND %s: %d byte archiviati", name, len(data))
-        return await self.send(f"{tag} OK [APPENDUID {UIDVALIDITY} {uid}] APPEND completato: archiviato")
+        log.info("APPEND %s: %d bytes archived", name, len(data))
+        return await self.send(f"{tag} OK [APPENDUID {UIDVALIDITY} {uid}] APPEND completed, message archived")
 
 
 def _enc(name: str) -> str:

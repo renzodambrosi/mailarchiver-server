@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [Manuale RTF](Manuale.it.rtf) · [Versioni](CHANGELOG.md)
 
-Per piccoli gruppi e famiglie. Il menu permette di scegliere tema e lingua, oppure di seguire il browser. Ogni utente ha un archivio PostgreSQL, un ruolo database, un processo Linux con UID dedicato e cartelle private. Il gateway Python espone una sola porta. L'archivio continua a sincronizzarsi anche quando il browser è chiuso.
+Per piccoli gruppi e famiglie. Il menu permette di scegliere tema e lingua, oppure di seguire il browser. Anche i messaggi diagnostici e lo storico delle attività seguono la lingua scelta. Le diciture dei log Docker e le risposte del deposito IMAP sono in inglese. I messaggi di strumenti esterni e provider mantengono la lingua originale. Ogni utente ha un archivio PostgreSQL, un ruolo database, un processo Linux con UID dedicato e cartelle private. Il gateway Python espone una sola porta. L'archivio continua a sincronizzarsi anche quando il browser è chiuso.
 
 ## Avvio
 

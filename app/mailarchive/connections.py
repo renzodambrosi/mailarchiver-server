@@ -6,6 +6,7 @@ import ssl
 import tempfile
 from pathlib import Path
 import dns.resolver
+from .diagnostics import tr
 from fastapi import APIRouter, HTTPException
 from scramp import ScramClient
 from cryptography.hazmat.primitives.serialization import pkcs12,Encoding,PrivateFormat,NoEncryption
@@ -27,7 +28,7 @@ def discover(data:dict):
     results=[]
     def add(host,port=993,security="tls",source="Provider"):
         if not any(r["host"]==host and r["port"]==port for r in results):
-            results.append(dict(host=host,port=port,security=security,source=source))
+            results.append(dict(host=host,port=port,security=security,source=tr(source)))
     if domain in PRESETS:
         add(PRESETS[domain])
     else:

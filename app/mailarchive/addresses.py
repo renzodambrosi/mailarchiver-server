@@ -47,7 +47,7 @@ def loop():
             if batch():
                 continue
         except Exception:
-            logging.exception("Indicizzazione indirizzi")
+            logging.exception("Address indexing")
         time.sleep(5)
 
 

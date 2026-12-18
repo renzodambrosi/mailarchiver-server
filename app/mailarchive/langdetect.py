@@ -24,7 +24,7 @@ def _get():
                             codes.append(c)
                     _detector = LanguageDetectorBuilder.from_iso_codes_639_1(*codes).build()
                 except Exception as e:  # noqa: BLE001
-                    log.warning("lingua non disponibile: %s", e)
+                    log.warning("Language unavailable: %s", e)
                     _detector = False
     return _detector or None
 
@@ -45,7 +45,7 @@ def detect_lang_conf(text: str) -> tuple[str | None, float]:
         lang = best.language.iso_code_639_1.name.lower()
         return lang, float(best.value)
     except Exception as e:  # noqa: BLE001
-        log.debug("detect fallito: %s", e)
+        log.debug("Detection failed: %s", e)
         return None, 0.0
 
 

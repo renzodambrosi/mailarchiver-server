@@ -65,7 +65,7 @@ def job_loop():
             fn = handlers.get(job["type"])
             if not fn:
                 raise ValueError(f"tipo di lavoro sconosciuto: {job['type']}")
-            log.info("avvio job %s %s", job["id"], job["type"])
+            log.info("Starting job %s %s", job["id"], job["type"])
             result, message = fn(ctx)
             ctx.flush(force=True)
             if batches.stage(ctx,result,message):
@@ -74,7 +74,7 @@ def job_loop():
         except jobs.Cancelled:
             jobs.finish(job["id"], "cancelled", "annullato dall'utente")
         except Exception as e:  # noqa: BLE001
-            log.exception("job fallito")
+            log.exception("Job failed")
             if job:
                 jobs.finish(job["id"], "error", str(e), log_tail=traceback.format_exc()[-4000:])
             else:
@@ -87,7 +87,7 @@ def process_part(row: dict):
             meta, data = part_content(cur, row["email_id"], row["path"])
         res = extract(row["content_type"], row["filename"], row["charset"], data)
     except Exception as e:  # noqa: BLE001
-        log.exception("parte %s", row["id"])
+        log.exception("Part %s", row["id"])
         res = {"text": None, "lang": None, "method": None, "ocr": False, "status": "error", "error": str(e)[:1000]}
     with db.conn() as c:
         c.execute(
@@ -119,7 +119,7 @@ def extraction_loop():
                     continue
                 list(pool.map(process_part, rows))
             except Exception:  # noqa: BLE001
-                log.exception("ciclo di estrazione")
+                log.exception("Extraction loop")
                 time.sleep(5)
 
 
@@ -140,7 +140,7 @@ def scheduler_loop():
                     c.execute("UPDATE accounts SET last_check_at=now() WHERE id=%s",(a["id"],))
                 c.commit()
         except Exception:
-            log.exception("scheduler")
+            log.exception("Scheduler")
         time.sleep(30)
 
 

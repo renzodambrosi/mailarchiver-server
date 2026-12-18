@@ -755,7 +755,7 @@ const browse = { root: null, path: "" };
 async function loadImport() {
   const roots = await api("/api/import/roots");
   $("#import-roots").innerHTML = roots.length ? roots.map((r) => `<button data-root="${r.id}">📁 ${esc(r.label)}</button>`).join("")
-    : '<div class="card">Nessuna cartella di import configurata. Imposta <code>IMPORT_DIR_1=/percorso/sul/server</code> nel file <code>.env</code> e riavvia con <code>docker compose up -d</code>.</div>';
+    : '<div class="card">Nessuna cartella di import configurata.</div>';
   $$("#import-roots [data-root]").forEach((b) => b.addEventListener("click", () => { browse.root = b.dataset.root; browse.label = b.textContent; browse.path = ""; loadBrowse(); }));
 }
 async function loadBrowse() {

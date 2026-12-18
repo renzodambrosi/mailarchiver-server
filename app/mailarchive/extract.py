@@ -228,12 +228,12 @@ def extract(ct: str, filename: str | None, charset: str | None, data: bytes) -> 
             try:
                 res.update(text=tika_extract(data, filename, t), method="tika")
             except Exception as e:  # noqa: BLE001
-                log.info("tika non disponibile (%s), uso estrattore interno", e)
+                log.info("Tika unavailable (%s), using built-in extractor", e)
                 res.update(text=native_office(data, filename), method="native")
     except subprocess.TimeoutExpired:
         res.update(status="error", error="timeout")
     except Exception as e:  # noqa: BLE001
-        log.exception("estrazione fallita")
+        log.exception("Extraction failed")
         res.update(status="error", error=str(e)[:1000])
 
     ext = os.path.splitext(filename or "")[1].lower()
@@ -251,7 +251,7 @@ def extract(ct: str, filename: str | None, charset: str | None, data: bytes) -> 
                     text, used, lang = pdf_extract((root/"source.pdf").read_bytes())
                     res.update(text=text,ocr=used,lang=lang,status="done",error=None,method="libreoffice")
             except Exception:
-                log.info("Conversione LibreOffice non riuscita")
+                log.info("LibreOffice conversion failed")
         if settings.ocr_enabled and ext in {".doc",".ppt",".xls",".rtf"}:
             from pathlib import Path
             target={".doc":"odt",".rtf":"odt",".xls":"ods",".ppt":"odp"}[ext]
@@ -265,7 +265,7 @@ def extract(ct: str, filename: str | None, charset: str | None, data: bytes) -> 
                         capture_output=True,timeout=settings.extract_timeout,check=True)
                     data=src.with_suffix("."+target).read_bytes()
             except Exception:
-                log.info("Immagini Office legacy non disponibili")
+                log.info("Legacy Office images unavailable")
         if settings.ocr_enabled and zipfile.is_zipfile(io.BytesIO(data)):
             try:
                 with zipfile.ZipFile(io.BytesIO(data)) as archive:

@@ -16,7 +16,8 @@ from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
-from .localization import template
+from .localization import template, english
+from .diagnostics import install, tr
 import jwt
 import psycopg
 import uvicorn
@@ -142,7 +143,7 @@ def manage():
         try:
             children[uid]=provision(uid)
         except Exception:
-            log.exception("Avvio archivio %s fallito",uid)
+            log.exception("Archive %s failed to start",uid)
 
 
 async def supervisor():
@@ -150,7 +151,7 @@ async def supervisor():
         try:
             await run_in_threadpool(manage)
         except Exception:
-            log.exception("Supervisore")
+            log.exception("Supervisor")
         await asyncio.sleep(3)
 
 
@@ -188,17 +189,17 @@ async def protect(req,call_next):
     from fastapi.responses import JSONResponse
     path=req.url.path
     if req.method not in ("GET","HEAD") and (req.headers.get("origin")!=PUBLIC or req.headers.get("sec-fetch-site")=="cross-site"):
-        return JSONResponse({"detail":"Origine non valida, controlla PUBLIC_URL"},403)
+        return JSONResponse({"detail":tr("Origine non valida, controlla PUBLIC_URL")},403)
     public=path in ("/login","/auth/local","/auth/keycloak","/auth/callback","/health","/assets/server.css","/assets/login.js","/assets/preferences.js")
     if not public:
         token=req.cookies.get(COOKIE,"")
         user=await run_in_threadpool(current,token) if token else None
         if not user:
             if path.startswith(("/api/","/auth/","/manage/")):
-                return JSONResponse({"detail":"Accedi nuovamente"},401)
+                return JSONResponse({"detail":tr("Accedi nuovamente")},401)
             return RedirectResponse("/login?view="+("mobile" if path=="/mobile" else "desktop" if path=="/desktop" else "auto"),303)
         if (path=="/admin" or path.startswith("/manage/")) and not user["admin"]:
-            return JSONResponse({"detail":"Accesso riservato"},403)
+            return JSONResponse({"detail":tr("Accesso riservato")},403)
         req.state.user=user
     response=await call_next(req)
     response.headers["Cache-Control"]="no-store"
@@ -206,6 +207,9 @@ async def protect(req,call_next):
     response.headers["X-Content-Type-Options"]="nosniff"
     response.headers["X-Frame-Options"]="SAMEORIGIN"
     return response
+
+
+install(app)
 
 
 def session(uid,view):
@@ -454,6 +458,7 @@ async def forward(req:Request,path:str):
         return template(req,"index.html" if not path else "app.js")
     client=httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=sock),timeout=600)
     headers={k:v for k,v in req.headers.items() if k in ("content-type","accept","accept-language","range","content-length")}
+    headers["accept-language"] = "en" if english(req) else "it"
     url="http://archive/"+quote(path,safe="/")+"?"+req.url.query
     try:
         request=client.build_request(req.method,url,content=req.stream() if req.method in ("POST","PUT","PATCH","DELETE") else None,headers=headers)

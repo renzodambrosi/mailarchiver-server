@@ -29,10 +29,14 @@ def render(name,en):
     return tokens.sub(lambda m:scripts[m.group()],text)
 
 
-def template(req,name,status=200):
+def english(req):
     locale=req.cookies.get("archive_lang","auto")
     if locale not in ("it","en"):
         locale=req.headers.get("accept-language","en").lower().split(",")[0].split("-")[0].split(";")[0]
-    return Response(render(name,locale!="it"),status_code=status,
+    return locale != "it"
+
+
+def template(req,name,status=200):
+    return Response(render(name,english(req)),status_code=status,
                     media_type="text/html" if name.endswith(".html") else "application/javascript",
                     headers={"Vary":"Cookie, Accept-Language"})

@@ -78,7 +78,7 @@ class Importer:
                 self.dup += 1
         except Exception as e:  # noqa: BLE001
             self.errors += 1
-            log.exception("errore importando %s", source_path)
+            log.exception("Error importing %s", source_path)
             if self.ctx:
                 self.ctx.log(f"ERRORE {source_path}: {e}")
         self._pending += 1
@@ -220,7 +220,7 @@ def _msg_obj_to_eml(m) -> EmailMessage:
             out.add_attachment(bytes(data), maintype=maintype or "application",
                                subtype=subtype or "octet-stream", **kwargs)
         except Exception as e:  # noqa: BLE001
-            log.warning("allegato msg non convertibile: %s", e)
+            log.warning("Cannot convert MSG attachment: %s", e)
     return out
 
 

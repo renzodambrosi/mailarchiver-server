@@ -62,6 +62,18 @@ def main():
             if job["status"] in ("done","error"): break
             time.sleep(.5)
         assert job["status"]=="done",job["message"]
+        for lang, access, count, bad_domain in (
+            ("en", "Restricted access", "New 1", "Enter a valid domain"),
+            ("it", "Accesso riservato", "nuove 1", "Indica un dominio valido"),
+        ):
+            client.cookies.set("archive_lang",lang)
+            client.headers["Accept-Language"]="it" if lang=="en" else "en"
+            assert client.get(manage).json()["detail"]==access
+            err=client.post(base+"/api/accounts/discover",json={"domain":"invalid!"})
+            assert err.json()["detail"]==bad_domain,err.text
+            assert client.get(base+f"/api/jobs/{jid}").json()["message"].startswith(count)
+            assert client.get(base+"/api/jobs").json()[0]["message"].startswith(count)
+        print("OK gateway and worker language switching on the same job")
         assert post("search",q=username)["total"]==1
         assert admin.post(base+"/api/search",json={"q":username}).json()["total"]==0
         print("OK mobile, permissions, resume, TGZ, isolation")

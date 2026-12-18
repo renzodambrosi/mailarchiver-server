@@ -208,7 +208,7 @@ def store_message(cur, raw: bytes, locations: list[dict] | None = None, internal
 
     fallback = None
     if root.render() != raw:  # non dovrebbe mai accadere: rete di sicurezza
-        log.warning("ricostruzione non esatta, conservo l'originale integrale")
+        log.warning("Inexact reconstruction, retaining the entire original")
         fallback = _put_blob(cur, raw)
 
     cur.execute(
@@ -376,7 +376,7 @@ def verify_email(cur, email_id: int) -> bool:
     try:
         return sha256(load_raw(cur, email_id)) == row["raw_sha256"]
     except Exception:  # noqa: BLE001
-        log.exception("verifica email %s", email_id)
+        log.exception("Verifying message %s", email_id)
         return False
 
 

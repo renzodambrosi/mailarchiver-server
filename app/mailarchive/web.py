@@ -7,6 +7,7 @@ from datetime import datetime
 import re
 import secrets
 
+from .diagnostics import install, tr, job
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -37,6 +38,7 @@ def auth(creds: HTTPBasicCredentials | None = Depends(_basic)):
 
 
 app = FastAPI(title="Mail Archive", dependencies=[Depends(auth)])
+install(app)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
@@ -169,7 +171,8 @@ def index_errors(limit: int = 500):
                WHERE p.extract_status='error' ORDER BY p.id DESC LIMIT %s""", (min(max(limit, 1), 5000),)
         ).fetchall()
     for r in rows:
-        r["category"] = _error_category(r["extract_error"])
+        r["category"] = tr(_error_category(r["extract_error"]))
+        r["extract_error"] = tr(r["extract_error"])
     return rows
 
 
@@ -240,6 +243,8 @@ def email_detail(eid: int):
         e["headers"] = []
     e.pop("purged_headers", None)
     e["purged"] = e["purged_at"] is not None
+    for part in parts:
+        part["extract_error"] = tr(part["extract_error"])
     e["parts"] = parts
     e["locations"] = locs
     return e
@@ -269,9 +274,9 @@ def email_html(eid: int, remote: int = 0):
     if root is None and purged is not None:
         return HTMLResponse(
             '<meta charset="utf-8"><div style="font-family:system-ui,sans-serif;color:#555;padding:16px">'
-            "<p><b>Email nel cestino locale.</b> Allegati e contenuto sono stati eliminati per liberare spazio; "
-            "restano i dati per riconoscerla e per non riscaricarla dal server.</p>"
-            f'<p style="color:#888">Anteprima: {htmlmod.escape(purged["preview"] or "")}…</p></div>',
+            f'<p><b>{tr("Email nel cestino locale.")}</b> '
+            f'{tr("Allegati e contenuto sono stati eliminati per liberare spazio. Restano i dati per riconoscerla e per non riscaricarla dal server.")}</p>'
+            f'<p style="color:#888">{tr("Anteprima")}: {htmlmod.escape(purged["preview"] or "")}…</p></div>',
             headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"})
     if root is None:
         raise HTTPException(404)
@@ -460,6 +465,7 @@ def _public_acc(a):
     keys = ("retention_scope","auto_filters","sync_minutes","sync_days","retention_mode","retention_days","id", "name", "provider", "host", "port", "use_ssl", "tls_verify", "username", "auth_type", "folders_exclude",
             "enabled", "last_sync_at", "last_error", "created_at")
     d = {k: a[k] for k in keys}
+    d["last_error"] = tr(d["last_error"])
     d["security"]="none" if a["plain_imap"] else "tls" if a["use_ssl"] else "starttls"
     d["has_password"] = bool(a.get("secret_enc"))
     d["authorized"] = bool(a.get("oauth_enc"))
@@ -541,7 +547,7 @@ def account_test(aid: int):
     try:
         return {"ok": True, "folders": test_account(load_account(aid))}
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": tr(str(e))}
 
 
 class SyncReq(BaseModel):
@@ -588,8 +594,8 @@ def _oauth_page(ok: bool, msg: str) -> HTMLResponse:
     color = "#2e9a52" if ok else "#c0392b"
     body = (f'<!DOCTYPE html><meta charset="utf-8"><title>Mail Archive</title>'
             f'<body style="font-family:system-ui,sans-serif;padding:40px;max-width:640px">'
-            f'<h2 style="color:{color}">{"Autorizzazione completata" if ok else "Autorizzazione non riuscita"}</h2>'
-            f'<p>{htmlmod.escape(msg)}</p><p>Puoi chiudere questa scheda e tornare a Mail Archive.</p>'
+            f'<h2 style="color:{color}">{tr("Autorizzazione completata" if ok else "Autorizzazione non riuscita")}</h2>'
+            f'<p>{htmlmod.escape(tr(msg))}</p><p>{tr("Puoi chiudere questa scheda e tornare a Mail Archive.")}</p>'
             f'<script>setTimeout(()=>window.close(),{3000 if ok else 600000})</script></body>')
     return HTMLResponse(body, status_code=200 if ok else 400)
 
@@ -607,7 +613,9 @@ def oauth_callback(state: str = "", code: str | None = None, error: str | None =
 
 @app.get("/api/oauth/ms/status")
 def oauth_status(state: str):
-    return oauth.pending_status(state)
+    status = oauth.pending_status(state)
+    status["error"] = tr(status["error"])
+    return status
 
 
 class OAuthPaste(BaseModel):
@@ -744,7 +752,7 @@ def folder_delete(path: str):
 def _filter_out(f: dict, accnames: dict) -> dict:
     from .filters import LABELS, action_detail, describe, is_terminal
 
-    acts = [{**a, "label": LABELS.get(a["type"], a["type"]), "detail": action_detail(a, accnames)}
+    acts = [{**a, "label": tr(LABELS.get(a["type"], a["type"])), "detail": action_detail(a, accnames)}
             for a in f["actions"] or []]
     return {**f, "summary": describe(f["criteria"] or {}), "actions": acts,
             "can_add": not (acts and is_terminal(acts[-1]))}
@@ -978,9 +986,10 @@ def vacuum():
 @app.get("/api/jobs")
 def list_jobs(limit: int = 50):
     with db.conn() as c:
-        return c.execute(
+        rows = c.execute(
             """SELECT id,type,metrics,pause_requested,(params - 'ticket' - 'email_ids') || jsonb_build_object('count',jsonb_array_length(CASE WHEN jsonb_typeof(params->'email_ids')='array' THEN params->'email_ids' ELSE '[]' END)) AS params,status,progress, total, message, result, created_at, started_at, finished_at
                FROM jobs ORDER BY (status IN ('waiting','filter_pending','paused','running')) DESC,id DESC LIMIT %s""", (limit,)).fetchall()
+    return [job(row) for row in rows]
 
 
 class JobsClean(BaseModel):
@@ -1005,7 +1014,7 @@ def get_job(jid: int):
     if not j:
         raise HTTPException(404)
     j["params"].pop("ticket",None)
-    return j
+    return job(j)
 
 
 @app.post("/api/jobs/{jid}/cancel")
@@ -1095,12 +1104,12 @@ def config():
 
 @app.exception_handler(PurgedError)
 def _purged(_req: Request, exc: PurgedError):
-    return JSONResponse({"detail": str(exc)}, status_code=410)
+    return JSONResponse({"detail": tr(str(exc))}, status_code=410)
 
 
 @app.exception_handler(KeyError)
 def _keyerr(_req: Request, exc: KeyError):
-    return JSONResponse({"detail": f"non trovato: {exc}"}, status_code=404)
+    return JSONResponse({"detail": tr(f"non trovato: {exc}")}, status_code=404)
 
 
 

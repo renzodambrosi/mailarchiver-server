@@ -18,6 +18,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
+from .diagnostics import tr
 from . import db, jobs
 from .search import build_where
 
@@ -78,15 +79,15 @@ def validate_actions(actions: list) -> list:
 def action_detail(a: dict, accnames: dict) -> str:
     p = a.get("params") or {}
     if a["type"] == "assign":
-        return p.get("folder", "") + (" (solo questa)" if p.get("exclusive") else "")
+        return p.get("folder", "") + (tr(" (solo questa)") if p.get("exclusive") else "")
     if a["type"] == "export":
         return p.get("format","")
     if a["type"] == "adel":
-        return "completa" if p.get("mode") == "full" else "solo dati (cestino locale)"
+        return tr("completa" if p.get("mode") == "full" else "solo dati (cestino locale)")
     if a["type"] == "del":
         return (f'{accnames.get(p.get("account_id"), "?")} · '
-                + ("definitiva" if p.get("mode") == "permanent" else "cestino del server")
-                + (" · anche dall'archivio locale" if p.get("delete_local") else ""))
+                + tr("definitiva" if p.get("mode") == "permanent" else "cestino del server")
+                + (tr(" · anche dall'archivio locale") if p.get("delete_local") else ""))
     return ""
 
 
@@ -146,19 +147,19 @@ def describe(criteria: dict) -> str:
              "attachments": "Allegati", "folder": "Cartella"}
     parts = []
     if criteria.get("q"):
-        parts.append(f'ovunque "{criteria["q"]}"')
+        parts.append(tr('ovunque "{}"').format(criteria["q"]))
     for i, a in enumerate(criteria.get("adv") or []):
-        s = f'{names.get(a.get("field"), a.get("field"))} {"non contiene" if a.get("not") else "contiene"} "{a.get("value")}"'
+        s = f'{tr(names.get(a.get("field"), a.get("field")))} {tr("non contiene" if a.get("not") else "contiene")} "{a.get("value")}"'
         if i:
-            s = ("O " if str(a.get("op")).upper() == "OR" else "E ") + s
+            s = tr("O " if str(a.get("op")).upper() == "OR" else "E ") + s
         parts.append(s)
     if criteria.get("date_from") or criteria.get("date_to"):
-        parts.append(f'date {criteria.get("date_from") or "…"} → {criteria.get("date_to") or "…"}')
+        parts.append(tr("date {} → {}").format(criteria.get("date_from") or "…", criteria.get("date_to") or "…"))
     if criteria.get("has_attachments"):
-        parts.append("con allegati")
+        parts.append(tr("con allegati"))
     if criteria.get("vfolder"):
-        parts.append(f'cartella {criteria["vfolder"]}')
-    return " · ".join(parts) or "tutte le email"
+        parts.append(tr("cartella {}").format(criteria["vfolder"]))
+    return " · ".join(parts) or tr("tutte le email")
 
 
 def jsonb(v):

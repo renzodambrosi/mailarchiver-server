@@ -1,4 +1,5 @@
 """Shared criteria for paginated diagnostics and reprocessing the same selection."""
+from .diagnostics import tr
 from fastapi import APIRouter, HTTPException
 from . import db, jobs
 
@@ -37,6 +38,8 @@ def listing(group:str,mime:str="",page:int=1,office:bool=False):
         items=c.execute(f"""SELECT p.email_id,p.filename,p.content_type,p.size,p.extract_method,p.extract_error,
             e.subject,e.from_addr,e.date FROM mime_parts p JOIN emails e ON e.id=p.email_id
             WHERE {where} ORDER BY p.id DESC LIMIT 100 OFFSET %s""",args+((page-1)*100,)).fetchall()
+    for item in items:
+        item["extract_error"] = tr(item["extract_error"])
     return dict(types=types,total=total,pages=pages,page=page,items=items)
 
 
