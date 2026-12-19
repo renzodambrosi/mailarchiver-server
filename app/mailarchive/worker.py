@@ -35,6 +35,7 @@ def _handlers():
             c.commit()
         return {"parts": n}, f"{n} parti rimesse in coda di indicizzazione"
 
+    from .integrity import check
     return {
         "import_path": run_import_job,
         "light": migrate,
@@ -45,6 +46,7 @@ def _handlers():
         "reindex": reindex,
         "archive_delete": archive_delete_job,
         "vacuum": vacuum_job,
+        "integrity": check,
         "assign_folder": assign_folder_job,
         "filter_run": filter_run_job,
         "move_folder": move_folder_job,
@@ -73,6 +75,9 @@ def job_loop():
                 raise ValueError(f"tipo di lavoro sconosciuto: {job['type']}")
             log.info("Starting job %s %s", job["id"], job["type"])
             result, message = fn(ctx)
+            if ctx.params.get("recovered") and job["type"] in ("import_path","imap_sync"):
+                with db.conn() as c:
+                    result["new"]=c.execute("SELECT count(*) n FROM emails WHERE intake=%s",(ctx.id,)).fetchone()["n"]
             ctx.flush(force=True)
             if not job["batch"] and batches.stage(ctx,result,message):
                 continue
@@ -162,6 +167,8 @@ def main(init=True):
         db.init_schema()
     with db.conn() as c:
         c.execute("UPDATE mime_parts SET extract_status='pending' WHERE extract_status='running'")
+        from .recovery import restart
+        restart(c)
         c.execute("UPDATE jobs SET status='error', message='interrotto dal riavvio', finished_at=now() "
                   "WHERE status IN ('running','paused')")
         c.commit()

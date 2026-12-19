@@ -206,3 +206,7 @@ To restore client certificates in Light 1.2.27 on Linux/macOS, export SQLite wit
 ### 1.8.0
 
 In IMAP accounts choose Reconcile Gmail. It checks All Mail via Message-ID and X-GM-MSGID and links UIDs only after byte-exact SHA-256 and local verification, without deleting or changing the sync date. UID + shows verified links versus candidates. Even minor Takeout differences prevent linking. Takeout checks numbered volume sequences, read errors and skipped files before advancing the checkpoint. Without a manifest it cannot detect a missing final volume. Always confirm completeness.
+
+### 1.9.0
+
+Interrupted path imports and syncs resume after restart, excluding destructive operations. Direct mbox files resume from the saved block. Folders and compressed archives replay a verified prefix without storing it again. Keep input unchanged. Under Export, verify EML and blob integrity via SHA-256 and download a CSV. Avoid concurrent changes. SQLite credentials support a portable password of at least 12 characters across Light 1.4 and Server 1.9. Mail remains unencrypted. Protect the file and only use trusted copies. Enter the password in Server migration or open the offline database in Light and unlock credentials under Export. Review accounts before enabling them.

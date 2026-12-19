@@ -107,7 +107,7 @@ def test_takeout_sync_window():
 
 def test_takeout_cancel_before_checkpoint(monkeypatch,tmp_path):
     from mailarchive.importers import files
-    imp=Mock(gmail_id=7)
+    imp=Mock(gmail_id=7,position=None)
     ctx=Mock(params=dict(path=str(tmp_path),gmail_account_id=7))
     ctx.check_cancel.side_effect=RuntimeError("cancel")
     monkeypatch.setattr(files,"Importer",Mock(return_value=imp))

@@ -133,7 +133,7 @@ def loop():
 def pause(jid:int,data:dict):
     with db.conn() as c:
         if not c.execute("""UPDATE jobs SET pause_requested=%s WHERE id=%s AND status IN ('running','paused')
-                AND type IN ('import_path','imap_sync','light','import_archive') RETURNING id""",
+                AND type IN ('import_path','imap_sync','light','import_archive','integrity') RETURNING id""",
                 (data.get("pause") is True,jid)).fetchone():
             raise HTTPException(409,"Attività non sospendibile")
     return {"ok":True}

@@ -35,6 +35,7 @@ class Importer:
         self.ctx = ctx
         self.gmail_id = getattr(ctx,"params",{}).get("gmail_account_id")
         self.latest = 0
+        self.position=None
         # cartella sotto cui vanno le etichette di Google Takeout ("Gmail" o la destinazione scelta)
         self.label_root = label_root
         self.new = self.dup = self.errors = 0
@@ -67,6 +68,9 @@ class Importer:
                                           "flagged":bool(status&4 or "F" in flags)})
 
     def ingest(self, raw: bytes, vfolder: str, source_path: str, flags=None, internal_date=None):
+        if self.position and not self.position.process(raw):
+            self.ctx.check_cancel()
+            return
         locs = [{"vfolder": v, "source_type": "file", "source_path": source_path} for v in self._vfolders(raw, vfolder)]
         if self.gmail_id:
             if b"\n\n" not in raw and b"\r\n\r\n" not in raw:
@@ -92,8 +96,10 @@ class Importer:
                 self.ctx.log(f"ERRORE {source_path}: {e}")
         self._pending += 1
         if self._pending >= 50:
+            if self.position: self.position.save(self)
             self.conn.commit()
             self._pending = 0
+            if self.position: self.conn.execute("SELECT 1")
         if self.ctx:
             self.ctx.messages+=1
             self.ctx.update(progress=self.bytes_done, message=self.summary())
@@ -115,13 +121,14 @@ class Importer:
 
 # ----------------------------------------------------------------------
 
-def iter_mbox(f):
+def iter_mbox(f,position=None):
     buf: list[bytes] = []
     started = False
     prev_blank = True
     for line in f:
         if line.startswith(b"From ") and (prev_blank or not started):
             if started:
+                if position: position.offset=f.tell()-len(line)
                 yield _finish(buf)
             buf, started, prev_blank = [], True, False
             continue
@@ -131,6 +138,7 @@ def iter_mbox(f):
             buf.append(line)
         prev_blank = line in (b"\n", b"\r\n")
     if started and buf:
+        if position: position.offset=f.tell()
         yield _finish(buf)
 
 
@@ -469,7 +477,9 @@ def import_file(imp: Importer, fp: str, vfolder: str):
             vf = f"{vfolder}/{name}"
             base = imp.bytes_done
             with open(fp, "rb") as f:
-                for raw in iter_mbox(f):
+                pos=imp.position if imp.position and fp==imp.position.path else None
+                if pos: f.seek(pos.offset)
+                for raw in iter_mbox(f,pos):
                     imp.bytes_done = base + f.tell()
                     imp.mailbox(raw, vf, fp)
                     if imp.ctx:
@@ -535,7 +545,13 @@ def run_import_job(ctx: JobCtx):
     try:
         if imp.gmail_id:
             takeout.volumes(path)
+        from ..recovery import Position
+        if isinstance(getattr(ctx,"job",None),dict):
+            imp.position=Position(imp)
+            imp.conn.execute("SELECT 1")
         import_path(imp, path, vfolder)
+        if imp.position and imp.position.skip:
+            raise ValueError("Incomplete import prefix")
     finally:
         imp.close()
     if ctx.params.get("delete_after"):

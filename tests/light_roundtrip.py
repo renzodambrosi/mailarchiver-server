@@ -162,6 +162,60 @@ try:
         assert next(root.glob('client-*.p12')).read_bytes()==cert
     print("History, filters, IMAP folders and PKCS#12 OK")
     print("Light to PostgreSQL OK")
+    integrity=done(api("integrity",{})["job_id"])["result"]
+    assert integrity["errors"]==0 and integrity["checked"]>=1
+    password=secrets.token_urlsafe(24)
+    opts=dict(format="sqlite",include_credentials=True,password=password)
+    job=done(api("export",opts)["job_id"])
+    file=s.get(base+"/api/exports/"+job["result"]["file"]).content
+    assert password.encode() not in file
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp)
+        exe=root/"MailArchiver"
+        shutil.copy(sys.argv[1],exe)
+        (root/"dati").mkdir()
+        db=root/"dati/archivio.sqlite"
+        db.write_bytes(file)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0))
+            port=sock.getsockname()[1]
+        (root/"MailArchiver.ini").write_text(f"[generale]\nporta={port}\n")
+        p=subprocess.Popen([exe,"--no-browser"],cwd=tmp,stdout=subprocess.DEVNULL)
+        try:
+            url=f"http://127.0.0.1:{port}/api/"
+            for _ in range(40):
+                time.sleep(.25)
+                assert p.poll() is None
+                try:
+                    if requests.get(url+"config",timeout=2).ok:break
+                except requests.ConnectionError:pass
+            assert not requests.post(url+"vault/unlock",json=dict(password="wrong")).ok
+            requests.post(url+"vault/unlock",json=dict(password=password)).raise_for_status()
+            def run_job(route,options):
+                r=requests.post(url+route,json=options)
+                r.raise_for_status()
+                for _ in range(100):
+                    row=requests.get(url+"jobs/"+str(r.json()["job_id"])).json()
+                    if row["status"]=="done":return row["result"]
+                    assert row["status"]!="error",row["message"]
+                    time.sleep(.25)
+                raise AssertionError("timeout")
+            assert run_job("integrity",{})["errors"]==0
+            name=run_job("export",opts)["file"]
+            file=(root/"esportazioni"/name).read_bytes()
+            assert password.encode() not in file
+        finally:
+            p.terminate()
+            p.wait(timeout=10)
+    s=fresh()
+    meta=api("uploads",dict(name="light.sqlite",size=len(file),stamp=time.time(),sample="light"))
+    key="uploads/"+meta["id"]
+    s.put(base+"/api/"+key+"?offset=0",data=file).raise_for_status()
+    path=api(key+"/finish",{})["path"]
+    done(api("light",dict(path=path,portable_password=password))["job_id"])
+    assert api("accounts")[0]["has_password"]
+    assert api("search",dict(q="Watermelon"))["total"]==1
+    print("Portable credentials and integrity Server -> Light -> Server OK")
 finally:
     for uid in users:
         admin.post(base+"/manage/users",json=dict(id=uid,enabled=False)).raise_for_status()

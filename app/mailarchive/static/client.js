@@ -22,7 +22,7 @@ async function migrate(path){
     for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.slice(i,i+8192));
     certs[file.name]=btoa(raw);
   }
-  await post("__APP__/api/light",{path,key,certs});$("#light-certs").value="";$("#light-key").value="";showTab("jobs");
+  await post("__APP__/api/light",{path,key,certs,portable_password:$("#portable-read").value});$("#portable-read").value="";$("#light-certs").value="";$("#light-key").value="";showTab("jobs");
 }
 $("#light-go").onclick=guard(()=>migrate($("#light-path").value));
 stop.onclick=()=>{paused=true};

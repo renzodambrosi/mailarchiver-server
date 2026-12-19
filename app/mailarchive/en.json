@@ -1,4 +1,6 @@
 {
+  "Password per Light 1.4+ oppure credentials.key per Linux e macOS. Solo le credenziali sono cifrate.":"Password for Light 1.4+ or credentials.key for Linux and macOS. Only credentials are encrypted.",
+"Verifica integrità archivio":"Verify archive integrity",
   "Archivio": "Archive",
   "Importa": "Import",
   "Se ci sono email nuove e filtri con azioni attive, al termine vai in Attività e scegli Applica filtri oppure Concludi senza filtri. I duplicati sono esclusi.": "If there are new messages and enabled filters with actions, open Jobs after the import and choose Apply filters or Finish without filters. Duplicates are excluded.",

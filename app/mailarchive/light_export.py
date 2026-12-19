@@ -95,6 +95,11 @@ def metadata(c,out,box):
 
 def copy_archive(c,out,ctx):
     token=ctx.params.get("ticket")
+    if ctx.params.get("portable"):
+        from . import vault
+        data=vault.pack(c.execute("SELECT * FROM accounts"),decrypt(token))
+        out.execute("INSERT INTO meta(key,value) VALUES(?,?)",(vault.NAME,data))
+        token=None
     box=SecretBox(base64.b64decode(decrypt(token),validate=True)) if token else None
     metadata(c,out,box)
     # Only terminal jobs, never transfer tickets, live queues or internal parameters.

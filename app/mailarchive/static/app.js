@@ -999,7 +999,7 @@ $("#range-form").addEventListener("submit", (e) => {
 });
 
 // ---------------------------------------------------------------- attività
-const JOB_NAMES = { deposit:"Deposito IMAP", light:"Importazione Light", filter_run: "Azioni del filtro", move_folder: "Spostamento cartella", assign_folder: "Assegnazione cartella", export_selection: "Esportazione selezione", archive_delete: "Eliminazione dall'archivio", vacuum: "Compattazione database", import_path: "Importazione", imap_sync: "Sincronizzazione IMAP", imap_delete: "Cancellazione dal server", export: "Esportazione", import_archive: "Import esportazione", reindex: "Reindicizzazione" };
+const JOB_NAMES = { integrity:"Verifica integrità archivio", deposit:"Deposito IMAP", light:"Importazione Light", filter_run: "Azioni del filtro", move_folder: "Spostamento cartella", assign_folder: "Assegnazione cartella", export_selection: "Esportazione selezione", archive_delete: "Eliminazione dall'archivio", vacuum: "Compattazione database", import_path: "Importazione", imap_sync: "Sincronizzazione IMAP", imap_delete: "Cancellazione dal server", export: "Esportazione", import_archive: "Import esportazione", reindex: "Reindicizzazione" };
 function jobDetail(j) {
   const d = jobDetail0(j) || "";
   return j.params && j.params.filter ? `filtro «${j.params.filter}»${d ? " · " + d : ""}` : d;
@@ -1156,7 +1156,7 @@ $("#new-light-key").onclick=()=>{
 function vaultOptions(){
   const format=$("#full-format").value,include=$("#secrets").checked;
   $("#vault").hidden=!["backup","sqlite"].includes(format);
-  $("#backup-password").hidden=!include||format!=="backup";
+  $("#backup-password").hidden=!include;
   $("#sqlite-vault").hidden=!include||format!=="sqlite";
   $("#vault-warning").hidden=include&&format==="sqlite";
   $("#vault-warning").textContent=include?"Conserva la password separatamente. La cifratura protegge solo le credenziali.":"Dovrai reinserire le password e ripetere OAuth.";
@@ -1171,7 +1171,7 @@ $("#do-export").onclick=async()=>{
   try{
     const format=$("#full-format").value,include_credentials=["backup","sqlite"].includes(format)&&$("#secrets").checked;
     const body={format,include_credentials};
-    if(include_credentials && format==="sqlite"){
+    if(include_credentials && format==="sqlite" && !$("#backup-password").value){
       const key=$("#export-light-key").files[0];
       if(key?.size!==32)throw Error("Seleziona credentials.key di 32 byte");
       body.light_key=btoa(String.fromCharCode(...new Uint8Array(await key.arrayBuffer())));
@@ -1202,7 +1202,7 @@ refreshStats(); refreshBadge(); loadFolders(); doSearch();
 
 function jobControls(j){
   if(j.status==="waiting")return `<div><button data-batch="preview" data-id="${j.id}">Applica filtri</button> <button data-batch="skip" data-id="${j.id}">Concludi senza filtri</button></div>`;
-  if(!["running","paused"].includes(j.status)||!["light","import_path","import_archive","imap_sync"].includes(j.type))return "";
+  if(!["running","paused"].includes(j.status)||!["light","import_path","import_archive","imap_sync","integrity"].includes(j.type))return "";
   const m=j.metrics||{};
   return `<div><button data-id="${j.id}" data-batch="${j.pause_requested?"resume":"pause"}">${j.pause_requested?"Riprendi":"Pausa"}</button> ${m.mbps||0} MB/s · ${m.eps||0} email/s · ${m.eta==null?"…":fmtEta(m.eta/60)}${m.zip_progress?`<br>ZIP · ${fmtBytes(m.zip_progress.done)} / ${fmtBytes(m.zip_progress.total)} · ${esc(m.zip_progress.file)}`:""}${m.tar_entry?`<br><small style="overflow-wrap:anywhere">TAR · ${esc(m.tar_entry)}</small>`:""}</div>`;
 }
@@ -1275,4 +1275,9 @@ $("#discover").onclick=async()=>{
       box.append(b);
     }
   }catch(e){box.textContent=e.message}
+};
+
+$("#integrity").onclick=async()=>{
+  try{await api("__APP__/api/integrity",{method:"POST"});showTab("jobs")}
+  catch(e){toast(e.message)}
 };

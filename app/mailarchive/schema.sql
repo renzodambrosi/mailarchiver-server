@@ -284,3 +284,5 @@ ALTER TABLE accounts ADD COLUMN IF NOT EXISTS takeout_at timestamptz;
 
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS light_history_key text;
 CREATE UNIQUE INDEX IF NOT EXISTS imported_history ON jobs(light_history_key);
+
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS resume_state jsonb;

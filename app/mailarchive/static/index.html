@@ -134,6 +134,7 @@
   <p>Carica il backup SQLite oppure indica un percorso relativo alla tua cartella di importazione.
   Per le credenziali Linux e macOS seleziona anche credentials.key. Per Windows usa prima tools/windows_migration.py nel profilo originale. Senza chiave dovrai reinserire le credenziali. Account e filtri importati restano disattivati.</p>
   <label>PKCS#12 (.p12 / .pfx) <input id="light-certs" type="file" multiple accept=".p12,.pfx"></label>
+  <label>Password SQLite Light 1.4+ <input id="portable-read" type="password" autocomplete="off"></label>
   <label>Chiave facoltativa <input type="file" id="light-key"></label>
   <input id="light-path" placeholder="archivio.sqlite"><button id="light-go">Importa SQLite già sul server</button>
   </details></div>
@@ -229,7 +230,7 @@
   <label>Formato <select id="full-format"><option value="sqlite">SQLite per Light</option><option value="backup" selected>Backup completo TAR.GZ con indici e OCR</option><option value="mbox">Mbox unico</option><option value="mbox.gz">Mbox compresso</option><option value="eml-folders">ZIP di EML per cartella</option><option value="mbox-folders">ZIP di mbox per cartella</option></select></label>
   <div id="vault"><label><input id="secrets" type="checkbox"> Includi credenziali cifrate</label>
   <div id="sqlite-vault" hidden>
-    <p>Solo Light Linux e macOS. Seleziona una chiave separata di 32 byte. La posta resta in chiaro e i certificati client sono esclusi.</p>
+    <p>Password per Light 1.4+ oppure credentials.key per Linux e macOS. Solo le credenziali sono cifrate.</p>
     <button type="button" id="new-light-key">Genera e scarica credentials.key</button>
     <label>Seleziona credentials.key<input id="export-light-key" type="file"></label>
   </div>
@@ -278,6 +279,7 @@
   <p class="hint">Dopo aver eliminato molte email lo spazio viene riutilizzato dal database, ma non restituito al disco.
     "Compatta database" lo restituisce (VACUUM FULL): durante l'operazione archivio e importazioni restano bloccati,
     eseguila quando non ci sono altre attività.</p>
+<button id="integrity">Verifica integrità archivio</button>
   <button id="vacuum">Compatta database</button>
 </section>
 </main>

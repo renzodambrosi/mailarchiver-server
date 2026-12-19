@@ -1102,6 +1102,11 @@ def start_export(compress: bool = True,data:dict|None=None):
     if fmt=="sqlite":
         params={"sqlite":True}
         if data.get("include_credentials") is True:
+            if data.get("password"):
+                if data.get("light_key"):
+                    raise HTTPException(400,"Parametri non validi")
+                params.update(ticket=ticket(data["password"]),portable=True)
+                return {"job_id":jobs.enqueue("export",params)}
             import base64
             try:
                 key=data["light_key"]
@@ -1205,3 +1210,8 @@ from .batches import router as batch_router
 app.include_router(batch_router)
 from .deposit_backend import router as deposit_router
 app.include_router(deposit_router)
+
+
+@app.post("/api/integrity")
+def check_archive():
+    return {"job_id":jobs.enqueue("integrity",{})}

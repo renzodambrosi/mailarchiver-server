@@ -246,3 +246,7 @@ Per riportare i certificati in Light 1.2.27 su Linux/macOS, esporta SQLite con c
 ### 1.8.0
 
 In Account IMAP scegli Riconcilia Gmail. Cerca in Tutti i messaggi tramite Message-ID e X-GM-MSGID. Collega gli UID solo con SHA-256 identico e copia locale verificata, senza cancellare o spostare la data di sincronizzazione. Nel riepilogo UID + indica i collegamenti verificati rispetto ai candidati. Differenze anche minime tra Takeout e Gmail lasciano il messaggio scollegato. La verifica Takeout controlla sequenza dei volumi numerati, errori di lettura e file ignorati prima di aggiornare la data. Senza un manifesto non può rilevare un ultimo volume assente. Conferma sempre la completezza.
+
+### 1.9.0
+
+Dopo un arresto ripartono importazioni da percorso e sincronizzazioni interrotte, escluse le operazioni distruttive. Gli mbox diretti ripartono dal blocco salvato. Per cartelle e archivi compressi si rilegge il prefisso verificato senza archiviare due volte. Conserva invariata la sorgente. In Esporta scegli Verifica integrità archivio per controllare EML e allegati SHA-256 e ottenere un CSV. Durante il controllo evita modifiche. Esportando SQLite con credenziali scegli una password portabile di almeno 12 caratteri per Light 1.4 e Server 1.9. La posta resta in chiaro. Usa solo copie fidate e proteggi il file. Su Server inserisci la password nella migrazione, su Light apri la copia offline come archivio e sblocca le credenziali da Esporta. Controlla gli account prima di riattivarli.

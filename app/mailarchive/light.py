@@ -81,19 +81,27 @@ def unseal(value,box):
         raise ValueError("credentials.key errata o credenziali non valide") from None
 
 
-def setup(src,c,box,certs=None):
+def setup(src,c,box,certs=None,password=None):
+    from . import vault
+    secrets=None
+    if password:
+        row=src.execute("SELECT value FROM meta WHERE key=?",(vault.NAME,)).fetchone()
+        if not row:
+            raise ValueError("Archivio senza credenziali portabili")
+        secrets=vault.unpack(row[0],password)
     ids={}
     missing=0
     for row in src.execute("SELECT * FROM accounts"):
         a=dict(row)
-        pwd=unseal(a["secret_enc"],box)
-        tok=unseal(a["oauth_enc"],box)
+        entry=vault.match(a,secrets) if secrets is not None else {}
+        pwd=entry.get("password") or unseal(a["secret_enc"],box)
+        tok=entry.get("oauth") or unseal(a["oauth_enc"],box)
         secret={"password":pwd} if pwd else {}
         if a["auth_type"]=="external":
             from .connections import load_certificate
             import ssl
             name=(a.get("cert_path") or "").replace(chr(92),"/").split("/")[-1]
-            cert=unseal(a.get("certificate_enc"),box) or (certs or {}).get(name)
+            cert=entry.get("p12") or unseal(a.get("certificate_enc"),box) or (certs or {}).get(name)
             if cert:
                 secret["p12"]=cert
                 load_certificate(ssl.create_default_context(),secret)
@@ -176,6 +184,7 @@ def message(src,cur,e,ids):
 def migrate(ctx):
     path=Path(ctx.params["path"])
     ticket=Path(settings.data_dir)/ctx.params["ticket"]
+    info={}
     certs={}
     box=None
     if ticket.is_file():
@@ -198,7 +207,7 @@ def migrate(ctx):
         total=src.execute("SELECT count(*) FROM emails").fetchone()[0]
         added=done=0
         with db.conn() as c,c.cursor() as cur:
-            ids,missing=setup(src,c,box,certs)
+            ids,missing=setup(src,c,box,certs,info.get("password"))
             history(src,c,ctx)
             for row in src.execute("SELECT * FROM emails ORDER BY id"):
                 added+=int(message(src,cur,dict(row),ids))
