@@ -1,4 +1,5 @@
 """Read-only import of Mail Archiver Light snapshots, one message at a time."""
+import os
 import base64
 import hashlib
 import json
@@ -13,7 +14,7 @@ from . import db,store,portable
 from .config import settings
 from .util import encrypt,decrypt
 
-MAX=512*1024*1024
+MAX=min(950,max(1,int(os.getenv("MAX_LIGHT_MESSAGE_MB","900"))))*1024*1024
 
 
 def timestamp(n):
@@ -24,11 +25,13 @@ def inflate(b):
     z=zlib.decompressobj()
     out=z.decompress(b,MAX+1)
     if not z.eof or len(out)>MAX:
-        raise ValueError("Dati compressi non validi o oltre 512 MiB")
+        raise ValueError("Dati compressi non validi o oltre MAX_LIGHT_MESSAGE_MB")
     return out
 
 
 def rebuild(src,e):
+    if not 0<=e["raw_size"]<=MAX:
+        raise ValueError("EML oltre MAX_LIGHT_MESSAGE_MB")
     raw=bytearray()
     skel=inflate(e["skel"])
     pos=0
@@ -39,16 +42,28 @@ def rebuild(src,e):
             raise ValueError("Segmento non valido")
         raw.extend(skel[pos:offset])
         pos=offset
-        blob=src.execute("SELECT data FROM blobs WHERE sha256=?",(seg["h"],)).fetchone()[0]
-        enc=base64.b64encode(blob)
         sep=seg["e"].encode()
-        if len(sep)>2 or len(raw)+len(enc)+len(sep)*((len(enc)-1)//width)>MAX:
+        suffix=seg["s"].encode()
+        size=src.execute("SELECT length(data) FROM blobs WHERE sha256=?",(seg["h"],)).fetchone()[0]
+        n=4*((size+2)//3)
+        if len(sep)>2 or len(raw)+n+len(sep)*max(0,(n-1)//width)+len(suffix)+len(skel)-pos>e["raw_size"]:
             raise ValueError("Allegato troppo grande")
-        for i in range(0,len(enc),width):
-            if i:
-                raw.extend(sep)
-            raw.extend(enc[i:i+width])
-        raw.extend(seg["s"].encode())
+        # Work on multiples of three bytes to avoid padding across chunk boundaries.
+        column=0
+        chunk=3*1024*1024
+        for start in range(0,size,chunk):
+            block=src.execute("SELECT substr(data,?,?) FROM blobs WHERE sha256=?",(start+1,chunk,seg["h"])).fetchone()[0]
+            enc=base64.b64encode(block)
+            index=0
+            while index<len(enc):
+                if column==width:
+                    raw.extend(sep)
+                    column=0
+                count=min(width-column,len(enc)-index)
+                raw.extend(enc[index:index+count])
+                column+=count
+                index+=count
+        raw.extend(suffix)
     raw.extend(skel[pos:])
     if len(raw)!=e["raw_size"] or hashlib.sha256(raw).hexdigest()!=e["raw_sha256"]:
         raise ValueError(f"Verifica SHA-256 fallita per il messaggio {e['id']}")
@@ -66,14 +81,25 @@ def unseal(value,box):
         raise ValueError("credentials.key errata o credenziali non valide") from None
 
 
-def setup(src,c,box):
+def setup(src,c,box,certs=None):
     ids={}
     missing=0
     for row in src.execute("SELECT * FROM accounts"):
         a=dict(row)
         pwd=unseal(a["secret_enc"],box)
         tok=unseal(a["oauth_enc"],box)
-        if not pwd and not tok:
+        secret={"password":pwd} if pwd else {}
+        if a["auth_type"]=="external":
+            from .connections import load_certificate
+            import ssl
+            name=(a.get("cert_path") or "").replace(chr(92),"/").split("/")[-1]
+            cert=unseal(a.get("certificate_enc"),box) or (certs or {}).get(name)
+            if cert:
+                secret["p12"]=cert
+                load_certificate(ssl.create_default_context(),secret)
+            else:
+                secret={}
+        if not secret and not tok:
             missing+=1
         # Do not silently redirect secrets to a different pre-existing account.
         saved=c.execute("""INSERT INTO accounts(name,provider,host,port,use_ssl,username,auth_type,secret_enc,
@@ -81,7 +107,7 @@ def setup(src,c,box):
           VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,false,%s,%s)
           ON CONFLICT(name) DO NOTHING RETURNING id""",
           (a["name"],a["provider"],a["host"],a["port"],bool(a["use_ssl"]),a["username"],a["auth_type"],
-           encrypt({"password":pwd}) if pwd else None,encrypt(json.loads(tok)) if tok else None,
+           encrypt(secret) if secret else None,encrypt(json.loads(tok)) if tok else None,
            a["folders_exclude"],bool(a["tls_verify"]),timestamp(a["last_sync_at"]))).fetchone()
         if saved:
             for field in ("last_sync_at","sync_cursor","takeout_at"):
@@ -92,9 +118,9 @@ def setup(src,c,box):
                             (a["name"],a["host"],a["username"])).fetchone()
             if not saved:
                 raise ValueError("Conflitto account: "+a["name"])
-            if pwd or tok:
+            if secret or tok:
                 c.execute("UPDATE accounts SET secret_enc=coalesce(%s,secret_enc),oauth_enc=coalesce(%s,oauth_enc) WHERE id=%s",
-                          (encrypt({"password":pwd}) if pwd else None,encrypt(json.loads(tok)) if tok else None,saved["id"]))
+                          (encrypt(secret) if secret else None,encrypt(json.loads(tok)) if tok else None,saved["id"]))
         ids[a["id"]]=saved["id"]
     for row in src.execute("SELECT * FROM folders"):
         c.execute("INSERT INTO folders(path) VALUES(%s) ON CONFLICT DO NOTHING",(row["path"],))
@@ -150,10 +176,14 @@ def message(src,cur,e,ids):
 def migrate(ctx):
     path=Path(ctx.params["path"])
     ticket=Path(settings.data_dir)/ctx.params["ticket"]
+    certs={}
     box=None
     if ticket.is_file():
         try:
-            box=SecretBox(base64.b64decode(decrypt(ticket.read_text())["key"],validate=True))
+            info=decrypt(ticket.read_text())
+            certs=info.get("certs",{})
+            if info.get("key"):
+                box=SecretBox(base64.b64decode(info["key"],validate=True))
         finally:
             ticket.unlink()
     src=sqlite3.connect(path.resolve().as_uri()+"?mode=ro&immutable=1",uri=True)
@@ -168,7 +198,8 @@ def migrate(ctx):
         total=src.execute("SELECT count(*) FROM emails").fetchone()[0]
         added=done=0
         with db.conn() as c,c.cursor() as cur:
-            ids,missing=setup(src,c,box)
+            ids,missing=setup(src,c,box,certs)
+            history(src,c,ctx)
             for row in src.execute("SELECT * FROM emails ORDER BY id"):
                 added+=int(message(src,cur,dict(row),ids))
                 done+=1
@@ -192,10 +223,26 @@ def migrate(ctx):
                     p=act.get("params",{})
                     if "account_id" in p:
                         p["account_id"]=ids.get(p["account_id"])
-                cur.execute("""INSERT INTO filters(name,position,enabled,criteria,actions,matched_total)
-                  SELECT %s,%s,false,%s,%s,%s WHERE NOT EXISTS (SELECT 1 FROM filters WHERE name=%s)""",
-                  (f["name"],f["position"],Jsonb(criteria),Jsonb(actions),f["matched_total"],f["name"]))
+                cur.execute("""INSERT INTO filters(name,position,enabled,criteria,actions,matched_total,last_matched_at,created_at)
+                  SELECT %s,%s,false,%s,%s,%s,%s,coalesce(%s,now()) WHERE NOT EXISTS (SELECT 1 FROM filters WHERE name=%s)""",
+                  (f["name"],f["position"],Jsonb(criteria),Jsonb(actions),f["matched_total"],timestamp(dict(f).get("last_matched_at")),timestamp(dict(f).get("created_at")),f["name"]))
         return {"new":added,"duplicates":done-added,"accounts":len(ids),"missing":missing},(
             f"{done} messaggi, {added} nuovi. Account e filtri importati disattivati. Account senza credenziali: {missing}")
     finally:
         src.close()
+
+
+def history(src,c,ctx):
+    tables={r[0] for r in src.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    if "jobs" in tables:
+        for i,row in enumerate(src.execute("""SELECT type,status,progress,total,message,log,created_at,started_at,finished_at,id
+                FROM jobs WHERE status IN ('done','cancelled','error')""")):
+            if i%100==0:
+                ctx.check_cancel()
+            key=hashlib.sha256(json.dumps(tuple(row),ensure_ascii=False).encode()).hexdigest()
+            c.execute("""INSERT INTO jobs(type,status,progress,total,message,log,created_at,started_at,finished_at,light_history_key)
+               VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+               (*row[:5],(row["log"] or "")[-200000:],*(timestamp(t) for t in row[6:9]),key))
+    if "imap_folders" in tables:
+        for row in src.execute("SELECT name FROM imap_folders"):
+            c.execute("INSERT INTO imap_folders(name) VALUES(%s) ON CONFLICT DO NOTHING",(row[0],))

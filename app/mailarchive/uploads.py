@@ -93,6 +93,9 @@ def migrate(data:dict):
     if len(secret)>100:
         raise HTTPException(400,"Chiave non valida")
     nonce=secrets.token_hex(24)
-    if secret:
-        (Path(settings.data_dir)/nonce).write_text(encrypt({"key":secret}))
+    certs=data.get("certs",{})
+    if not isinstance(certs,dict) or len(json.dumps(certs))>8*1024*1024:
+        raise HTTPException(400,"Certificati non validi")
+    if secret or certs:
+        (Path(settings.data_dir)/nonce).write_text(encrypt({"key":secret,"certs":certs}))
     return {"job_id":jobs.enqueue("light",{"path":str(p),"ticket":nonce,"display":p.name})}

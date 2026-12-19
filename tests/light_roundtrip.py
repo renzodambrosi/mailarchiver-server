@@ -122,15 +122,45 @@ try:
             p.terminate()
             p.wait(timeout=10)
     s=fresh()
+    # Enrich a snapshot using the previous Light schema and a self-signed test credential.
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp)
+        db=root/"archive.sqlite"
+        db.write_bytes(file)
+        subprocess.run(["openssl","req","-newkey","rsa:2048","-nodes","-x509","-subj","/CN=test.invalid","-days","1","-keyout",str(root/"key"),"-out",str(root/"crt")],check=True,stderr=subprocess.DEVNULL)
+        cert=subprocess.check_output(["openssl","pkcs12","-export","-in",str(root/"crt"),"-inkey",str(root/"key"),"-passout","pass:"])
+        with sqlite3.connect(db) as c:
+            c.execute("INSERT INTO accounts(name,host,username,auth_type,cert_path,enabled,created_at) VALUES('ZZclient','test.invalid','user','external','C:\\test\\mail.p12',0,1234567890)")
+            c.execute("INSERT INTO imap_folders VALUES('TEST/deposit')")
+            c.execute("INSERT INTO jobs(type,status,message,created_at) VALUES('import_path','done','history-marker',1234567890)")
+            c.execute("INSERT INTO jobs(type,status,message,created_at) VALUES('import_path','running','never-run',1234567890)")
+            c.execute("INSERT INTO filters(name,matched_total,last_matched_at,created_at) VALUES('stats',9,1600000000,1500000000)")
+        file=db.read_bytes()
     meta=api("uploads",dict(name="light.sqlite",size=len(file),stamp=time.time(),sample="light"))
     key="uploads/"+meta["id"]
     s.put(base+"/api/"+key+"?offset=0",data=file).raise_for_status()
     path=api(key+"/finish",{})["path"]
-    done(api("light",dict(path=path,key=encoded))["job_id"])
+    for _ in range(2):
+        done(api("light",dict(path=path,key=encoded,certs={"mail.p12":base64.b64encode(cert).decode()}))["job_id"])
     assert api("accounts")[0]["takeout_cursor_at"].startswith("2025-12-08")
     assert api("accounts")[0]["has_password"]
     assert api("accounts")[0]["sync_minutes"]==40
     assert api("search",dict(q="Watermelon"))["total"]==1
+    job=done(api("export",dict(format="sqlite",include_credentials=True,light_key=encoded))["job_id"])
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp)
+        db=root/"archive.sqlite"
+        db.write_bytes(s.get(base+"/api/exports/"+job["result"]["file"]).content)
+        with sqlite3.connect(db) as c:
+            assert c.execute("SELECT count(*) FROM jobs WHERE message='history-marker'").fetchone()[0]==1
+            assert not c.execute("SELECT 1 FROM jobs WHERE message='never-run'").fetchone()
+            assert c.execute("SELECT 1 FROM imap_folders WHERE name='TEST/deposit'").fetchone()
+            assert c.execute("SELECT matched_total,last_matched_at,created_at FROM filters WHERE name='stats'").fetchone()==(9,1600000000,1500000000)
+            assert cert not in db.read_bytes()
+        (root/"credentials.key").write_bytes(secret)
+        subprocess.run([sys.executable,"tools/light_certificates.py",str(db),str(root/"credentials.key")],check=True)
+        assert next(root.glob('client-*.p12')).read_bytes()==cert
+    print("History, filters, IMAP folders and PKCS#12 OK")
     print("Light to PostgreSQL OK")
 finally:
     for uid in users:

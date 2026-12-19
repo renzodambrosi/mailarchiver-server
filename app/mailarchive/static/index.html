@@ -133,6 +133,7 @@
   <details id="migration"><summary>Migrazione da Mail Archiver Light</summary>
   <p>Carica il backup SQLite oppure indica un percorso relativo alla tua cartella di importazione.
   Per le credenziali Linux e macOS seleziona anche credentials.key. Per Windows usa prima tools/windows_migration.py nel profilo originale. Senza chiave dovrai reinserire le credenziali. Account e filtri importati restano disattivati.</p>
+  <label>PKCS#12 (.p12 / .pfx) <input id="light-certs" type="file" multiple accept=".p12,.pfx"></label>
   <label>Chiave facoltativa <input type="file" id="light-key"></label>
   <input id="light-path" placeholder="archivio.sqlite"><button id="light-go">Importa SQLite già sul server</button>
   </details></div>

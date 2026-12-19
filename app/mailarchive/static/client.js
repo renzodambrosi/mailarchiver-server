@@ -15,7 +15,14 @@ async function migrate(path){
   const f=$("#light-key").files[0];
   if(f&&f.size!==32)throw Error("La chiave deve essere di 32 byte");
   const key=f?btoa(String.fromCharCode(...new Uint8Array(await f.arrayBuffer()))):"";
-  await post("__APP__/api/light",{path,key});$("#light-key").value="";showTab("jobs");
+  const certs=Object.create(null);
+  for(const file of $("#light-certs").files){
+    if(certs[file.name]||file.size>4194304)throw Error("PKCS#12");
+    const bytes=new Uint8Array(await file.arrayBuffer());let raw="";
+    for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.slice(i,i+8192));
+    certs[file.name]=btoa(raw);
+  }
+  await post("__APP__/api/light",{path,key,certs});$("#light-certs").value="";$("#light-key").value="";showTab("jobs");
 }
 $("#light-go").onclick=guard(()=>migrate($("#light-path").value));
 stop.onclick=()=>{paused=true};

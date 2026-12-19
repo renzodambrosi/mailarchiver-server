@@ -70,13 +70,14 @@ def skeleton(raw,out):
 def metadata(c,out,box):
     write=insert(out,"accounts","""id name provider host port use_ssl tls_verify username auth_type secret_enc oauth_enc
         folders_exclude enabled created_at starttls sync_minutes sync_range retention_mode
-        retention_days retention_scope sync_cursor takeout_at auto_filters last_sync_at""")
+        retention_days retention_scope sync_cursor takeout_at auto_filters last_sync_at certificate_enc""")
     ranges={v:k for k,v in RANGES.items()}
     for a in c.execute("""SELECT id,name,provider,host,port,use_ssl,tls_verify,username,auth_type,secret_enc,oauth_enc,
             folders_exclude,created_at,plain_imap,sync_minutes,sync_days,retention_mode,
             retention_days,retention_scope,sync_cursor,takeout_at,auto_filters,last_sync_at FROM accounts"""):
         secret=(decrypt(a["secret_enc"]) or {}) if box else {}
-        a["secret_enc"]=rewrap(box,secret.get("password")) if a["auth_type"]!="external" else None
+        a["secret_enc"]=rewrap(box,secret.get("password"))
+        a["certificate_enc"]=rewrap(box,secret.get("p12"))
         a["oauth_enc"]=rewrap(box,decrypt(a["oauth_enc"])) if box else None
         write(dict(a,enabled=False,starttls=not (a["plain_imap"] or a["use_ssl"]),sync_range=ranges[a["sync_days"]]))
     for table,cols in (("folders","path created_at"),("folder_moves","src dst created_at"),

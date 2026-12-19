@@ -236,3 +236,9 @@ Importazione Maildir anche da cur, new o singolo file. Verifica degli archivi MS
 ### 1.6.0
 
 Estesi il recupero LibreOffice e la selezione Office. Riconoscimento da contenitori OLE e ZIP. OCR dei media anche nei modelli e nei documenti convertiti, secondo i filtri di conversione installati.
+
+### 1.7.0
+
+Migrazione Light con storico concluso, cartelle del deposito, date dei filtri e certificati. Per i vecchi archivi seleziona i file PKCS#12 originali con nomi univoci e la chiave delle credenziali prima del caricamento. MAX_LIGHT_MESSAGE_MB regola la dimensione degli EML (900 MiB, massimo 950). Prevedi RAM adeguata.
+
+Per riportare i certificati in Light 1.2.27 su Linux/macOS, esporta SQLite con credenziali su HTTPS. Dopo aver copiato database e chiave nella cartella dati definitiva, a programma chiuso, con Python 3 e PyNaCl esegui `python3 tools/light_certificates.py dati/archivio.sqlite dati/credentials.key`. Usa solo una tua copia di backup. Il comando estrae file PKCS#12 privati accanto al database e imposta i percorsi mantenendo gli account disattivati. Proteggi la cartella e controlla i server prima di riattivare gli account. Senza chiave o con un vecchio archivio che contiene solo percorsi, servono i file originali.

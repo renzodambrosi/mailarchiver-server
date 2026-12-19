@@ -196,3 +196,9 @@ Import Maildir folders or individual messages, check MSF stores and document OCR
 ### 1.6.0
 
 Extended LibreOffice fallback and Office selection. OLE and ZIP detection and OCR for embedded media in templates and converted documents, subject to converter support.
+
+### 1.7.0
+
+Migrate closed jobs, deposit folders, filter dates and client certificates. For legacy profiles select the original uniquely named PKCS#12 files and credentials key before upload. MAX_LIGHT_MESSAGE_MB controls the EML limit (900 MiB, maximum 950). Allow sufficient RAM.
+
+To restore client certificates in Light 1.2.27 on Linux/macOS, export SQLite with credentials over HTTPS. With Light closed, place the database and key in the final data directory and run `python3 tools/light_certificates.py dati/archivio.sqlite dati/credentials.key` with Python 3 and PyNaCl. Only use your own trusted offline backup. This creates private PKCS#12 files beside the database and sets their paths, leaving accounts disabled. Protect this directory and check server settings before enabling accounts. Without a key or with an older paths-only archive you need the original files.

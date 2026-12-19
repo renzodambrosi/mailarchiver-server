@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.7.0
+
+- Migrazione Light con storico concluso, cartelle del deposito, date dei filtri e certificati. Per i vecchi archivi seleziona i file PKCS#12 originali con nomi univoci e la chiave delle credenziali prima del caricamento. MAX_LIGHT_MESSAGE_MB regola la dimensione degli EML (900 MiB, massimo 950). Prevedi RAM adeguata.
+- Migrate closed jobs, deposit folders, filter dates and client certificates. For legacy profiles select the original uniquely named PKCS#12 files and credentials key before upload. MAX_LIGHT_MESSAGE_MB controls the EML limit (900 MiB, maximum 950). Allow sufficient RAM.
+
 ## 1.6.0
 
 - Estesi il recupero LibreOffice e la selezione Office. Riconoscimento da contenitori OLE e ZIP. OCR dei media anche nei modelli e nei documenti convertiti, secondo i filtri di conversione installati.
