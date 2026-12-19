@@ -232,3 +232,7 @@ Per ogni utente sono disponibili la cartella personale import e fino a otto cart
 ### 1.5.1
 
 Importazione Maildir anche da cur, new o singolo file. Verifica degli archivi MSF. Impostazioni OCR documentate. Una sincronizzazione Gmail manuale riuscita senza data finale avanza la ripresa Takeout anche con un intervallo personalizzato.
+
+### 1.6.0
+
+Estesi il recupero LibreOffice e la selezione Office. Riconoscimento da contenitori OLE e ZIP. OCR dei media anche nei modelli e nei documenti convertiti, secondo i filtri di conversione installati.

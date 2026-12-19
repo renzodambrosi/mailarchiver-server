@@ -236,8 +236,9 @@ def extract(ct: str, filename: str | None, charset: str | None, data: bytes) -> 
         log.exception("Extraction failed")
         res.update(status="error", error=str(e)[:1000])
 
-    ext = os.path.splitext(filename or "")[1].lower()
-    if ext in {".doc",".docx",".docm",".xls",".xlsx",".xlsm",".ppt",".pptx",".pptm",".odt",".odp",".ods",".odg",".rtf"}:
+    from .office import identify,TARGET
+    ext=identify(filename,t,data)
+    if ext:
         if not (res["text"] or "").strip():
             try:
                 from pathlib import Path
@@ -252,9 +253,9 @@ def extract(ct: str, filename: str | None, charset: str | None, data: bytes) -> 
                     res.update(text=text,ocr=used,lang=lang,status="done",error=None,method="libreoffice")
             except Exception:
                 log.info("LibreOffice conversion failed")
-        if settings.ocr_enabled and ext in {".doc",".ppt",".xls",".rtf"}:
+        if settings.ocr_enabled and ext not in (".svg",".dxf",".eps",".ps",".svgz",".wmf",".emf") and (not zipfile.is_zipfile(io.BytesIO(data)) or ext in (".pages",".numbers",".key",".vsdx",".vsdm")):
             from pathlib import Path
-            target={".doc":"odt",".rtf":"odt",".xls":"ods",".ppt":"odp"}[ext]
+            target=TARGET[ext]
             try:
                 with tempfile.TemporaryDirectory() as td:
                     root=Path(td)
@@ -274,7 +275,7 @@ def extract(ct: str, filename: str | None, charset: str | None, data: bytes) -> 
                     for item in archive.infolist():
                         if left<=0:
                             break
-                        if not item.filename.lower().startswith(("word/media/","ppt/media/","xl/media/","pictures/")):
+                        if not item.filename.lower().startswith(("word/media/","ppt/media/","xl/media/","pictures/","visio/media/")):
                             continue
                         if not settings.ocr_min_image_bytes<=item.file_size<=32*1024**2 or item.CRC in seen:
                             continue

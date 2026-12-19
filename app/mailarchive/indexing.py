@@ -1,15 +1,14 @@
 """Shared criteria for paginated diagnostics and reprocessing the same selection."""
 from .diagnostics import tr
 from fastapi import APIRouter, HTTPException
-from . import db, jobs
+from . import db, jobs, office
 
 router=APIRouter()
 RULES={
     "errors":"p.extract_status='error'",
     "empty":"p.extract_status IN ('done','skipped','error') AND coalesce(btrim(p.text_content),'')=''",
     "ocr":"p.ocr",
-    "office":r"""(p.filename ~* '\.(doc[xm]?|xls[xm]?|ppt[xm]?|od[tsgp])$'
-              OR p.content_type ~* '(openxmlformats|opendocument|msword|ms-excel|ms-powerpoint)')""",
+    "office":office.RULE,
 }
 BASE="p.kind='leaf' AND p.extract_method IS DISTINCT FROM 'body'"
 

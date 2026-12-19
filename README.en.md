@@ -192,3 +192,7 @@ Admins can add up to eight folders named import2 to import9 under storage/<id> a
 ### 1.5.1
 
 Import Maildir folders or individual messages, check MSF stores and document OCR options. Successful open-ended Gmail sync advances the Takeout checkpoint even with a custom start.
+
+### 1.6.0
+
+Extended LibreOffice fallback and Office selection. OLE and ZIP detection and OCR for embedded media in templates and converted documents, subject to converter support.
