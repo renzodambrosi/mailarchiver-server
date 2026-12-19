@@ -1005,7 +1005,8 @@ $("#jobs-clean-error").addEventListener("click", () => cleanJobs("error"));
 async function loadJobs() {
   const jobs = await api("__APP__/api/jobs");
   $("#jobs-table tbody").innerHTML = jobs.map((j) => {
-    const pct = j.total ? Math.min(100, Math.round(100 * j.progress / j.total)) : (j.status === "done" ? 100 : 0);
+    const zip=j.metrics?.zip_progress;
+    const pct = zip?.total ? Math.floor(zip.done*100/zip.total) : j.total ? Math.min(100, Math.round(100 * j.progress / j.total)) : (j.status === "done" ? 100 : 0);
     return `<tr><td>${j.id}</td><td>${esc(JOB_NAMES[j.type] || j.type)}</td><td>${esc(jobDetail(j))}</td>
       <td class="status-${esc(j.status)}">${statusLabel(j.status)}</td>
       <td><span class="progress"><div style="width:${pct}%"></div></span> ${pct}%</td>
@@ -1175,7 +1176,7 @@ function jobControls(j){
   if(j.status==="waiting")return `<div><button data-batch="preview" data-id="${j.id}">Applica filtri</button> <button data-batch="skip" data-id="${j.id}">Concludi senza filtri</button></div>`;
   if(!["running","paused"].includes(j.status)||!["light","import_path","import_archive","imap_sync"].includes(j.type))return "";
   const m=j.metrics||{};
-  return `<div><button data-id="${j.id}" data-batch="${j.pause_requested?"resume":"pause"}">${j.pause_requested?"Riprendi":"Pausa"}</button> ${m.mbps||0} MB/s · ${m.eps||0} email/s · ${m.eta==null?"…":fmtEta(m.eta/60)}${m.tar_entry?`<br><small style="overflow-wrap:anywhere">TAR · ${esc(m.tar_entry)}</small>`:""}</div>`;
+  return `<div><button data-id="${j.id}" data-batch="${j.pause_requested?"resume":"pause"}">${j.pause_requested?"Riprendi":"Pausa"}</button> ${m.mbps||0} MB/s · ${m.eps||0} email/s · ${m.eta==null?"…":fmtEta(m.eta/60)}${m.zip_progress?`<br>ZIP · ${fmtBytes(m.zip_progress.done)} / ${fmtBytes(m.zip_progress.total)} · ${esc(m.zip_progress.file)}`:""}${m.tar_entry?`<br><small style="overflow-wrap:anywhere">TAR · ${esc(m.tar_entry)}</small>`:""}</div>`;
 }
 $("#jobs-table").addEventListener("click",async e=>{
   const b=e.target.closest("[data-batch]");if(!b)return;

@@ -84,5 +84,6 @@ def addresses(role:str="all",domains:bool=False,domain:str="",q:str="",sort:str=
         return StreamingResponse(output(),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=indirizzi.csv"})
     with db.conn() as c:
         rows=c.execute(sql+" LIMIT 101 OFFSET %s",args+[max(0,page-1)*100]).fetchall()
-        pending=c.execute("SELECT count(*) AS n FROM emails WHERE NOT addresses_indexed AND purged_at IS NULL").fetchone()["n"]
-    return dict(items=rows[:100],more=len(rows)>100,pending=pending)
+        totals=c.execute("""SELECT count(*) AS total,count(*) FILTER (WHERE NOT addresses_indexed) AS pending
+            FROM emails WHERE purged_at IS NULL""").fetchone()
+    return dict(items=rows[:100],more=len(rows)>100,**totals)

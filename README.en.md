@@ -169,3 +169,11 @@ IMAP deposit settings allow automatic filters on new messages. Confirmation is t
 ## Release process
 
 Run python3 tools/release.py patch (or minor or major). Update CHANGELOG.md, run python3 tools/manuals.py and test the image. Stage the sources. Run python3 tools/release.py without arguments to package the staged Compose sources and checksum in dist/vX.Y.Z. Stage the new directory, commit, tag vX.Y.Z and attach both files to the Gitea release. Previous versions remain in dist.
+
+## Since 1.4.0
+
+Cleanup fetches up to 25 candidates together and verifies each before remote actions. Changed retention rules cancel cleanup for queued syncs. Manual sync requests reset the timer. ZIP extraction reports progress and supports pause and cancellation between blocks. Address counts refresh every five seconds while indexing.
+
+Admins can add up to eight folders named import2 to import9 under storage/<id> alongside import. Alternatively mount read-only sources under server volumes in a Compose override. For example, user 3 needs read access as UID 20003. Recreate the container. Only the first folder accepts uploads and file removal.
+
+    - /mnt/nas/posta:/srv/archives/3/import2:ro

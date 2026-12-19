@@ -62,8 +62,9 @@ form.onsubmit=guard(async()=>{
 })();
 (()=>{
 const form=$("#address-form");
-let page=1,sort="n",desc=true,seq=0;
+let page=1,sort="n",desc=true,seq=0,timer;
 async function load(n=1){
+  clearTimeout(timer);
   const revision=++seq,p=new URLSearchParams(new FormData(form));
   p.set("page",n);p.set("sort",sort);p.set("desc",desc);
   const domainMode=p.has("domains"),role=p.get("role");
@@ -72,7 +73,12 @@ async function load(n=1){
   const data=await api(url+p);
   if(revision!==seq)return;
   page=n;
-  $("#address-info").textContent=data.pending?data.pending+" messaggi ancora da indicizzare.":"Conteggio dei messaggi distinti.";
+  const processed=data.total-data.pending;
+  $("#address-info").textContent=data.pending?
+    Math.floor(100*processed/data.total)+"% · "+processed+" / "+data.total+" · "+data.pending+" messaggi ancora da indicizzare.":"Conteggio dei messaggi distinti.";
+  if(data.pending)timer=setTimeout(()=>{
+    if($("#tab-addresses").classList.contains("active"))load(page).catch(e=>toast(e.message));
+  },5000);
   $("#address-csv").href=url+p+"&download=true";
   const body=$("#addresses");body.replaceChildren();
   function link(item,domain){

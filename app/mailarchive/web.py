@@ -431,7 +431,7 @@ def import_browse(root: str, path: str = ""):
                 if d.is_symlink():
                     continue
                 st = d.stat(follow_symlinks=False)
-                out.append({"token":fingerprint(st),"name": d.name, "dir": d.is_dir(), "size": st.st_size if d.is_file() else None})
+                out.append({"token":fingerprint(st) if root=="1" else None,"name": d.name, "dir": d.is_dir(), "size": st.st_size if d.is_file() else None})
             except OSError:
                 continue
     out.sort(key=lambda x: (not x["dir"], x["name"].lower()))

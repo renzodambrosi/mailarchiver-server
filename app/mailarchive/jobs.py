@@ -76,7 +76,7 @@ class JobCtx:
         self._logbuf = []
         elapsed=max(.1,time.monotonic()-self.started)
         size=self.progress if self.job["type"]=="import_path" else self.bytes
-        rates=dict(tar_entry=getattr(self,"tar_entry",None),mbps=round(size/elapsed/1e6,2),eps=round(self.messages/elapsed,2),
+        rates=dict(zip_progress=getattr(self,"zip_progress",None),tar_entry=getattr(self,"tar_entry",None),mbps=round(size/elapsed/1e6,2),eps=round(self.messages/elapsed,2),
                    eta=max(0,round(elapsed*(self.total-self.progress)/self.progress)) if self.progress and self.total else None)
         with db.conn() as c:
             row = c.execute(
@@ -118,7 +118,7 @@ def finish(job_id: int, status: str, message: str = "", result=None, log_tail: s
 def enqueue_sync(c, params):
     """Serialize checks and insertion on the same account, even across processes."""
     aid=params["account_id"]
-    account=c.execute("SELECT id FROM accounts WHERE id=%s FOR UPDATE",(aid,)).fetchone()
+    account=c.execute("SELECT * FROM accounts WHERE id=%s FOR UPDATE",(aid,)).fetchone()
     if not account:
         raise KeyError(f"account {aid} inesistente")
     existing=c.execute("""SELECT id FROM jobs WHERE type='imap_sync'
@@ -126,5 +126,10 @@ def enqueue_sync(c, params):
         AND params->>'account_id'=%s LIMIT 1""",(str(aid),)).fetchone()
     if existing:
         return None
+    c.execute("UPDATE accounts SET last_check_at=now() WHERE id=%s",(aid,))
+    params["retention"]=retention_snapshot(account)
     return c.execute("INSERT INTO jobs(type,params) VALUES('imap_sync',%s) RETURNING id",
                      (Jsonb(params),)).fetchone()["id"]
+
+def retention_snapshot(account):
+    return {key:account[key] for key in ("host","port","username","enabled","retention_days","retention_scope","retention_mode")}

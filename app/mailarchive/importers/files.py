@@ -252,18 +252,32 @@ def is_mbox(path) -> bool:
         return False
 
 
-def _safe_extract(archive: str, dest: str):
-    low = archive.lower()
-    if low.endswith(".zip"):
+def _safe_extract(archive, dest, ctx=None):
+    root=Path(dest).resolve()
+    try:
         with zipfile.ZipFile(archive) as z:
+            total=sum(x.file_size for x in z.infolist())
+            done=0
             for info in z.infolist():
-                target = os.path.realpath(os.path.join(dest, info.filename))
-                if not target.startswith(os.path.realpath(dest) + os.sep):
+                target=(root/info.filename).resolve()
+                if target==root or not target.is_relative_to(root):
                     continue
-                z.extract(info, dest)
-    else:
-        with tarfile.open(archive) as t:
-            t.extractall(dest, filter="data")
+                if ctx:
+                    ctx.check_cancel()
+                if info.is_dir():
+                    target.mkdir(parents=True,exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True,exist_ok=True)
+                with z.open(info) as source,target.open("wb") as out:
+                    while chunk:=source.read(1024*1024):
+                        out.write(chunk)
+                        done+=len(chunk)
+                        if ctx:
+                            ctx.zip_progress=dict(done=done,total=total,file=info.filename[:512])
+                            ctx.update(message="Estrazione ZIP")
+    finally:
+        if ctx:
+            ctx.zip_progress=None
 
 
 def _walk_size(path):
@@ -395,7 +409,7 @@ def import_file(imp: Importer, fp: str, vfolder: str):
             try:
                 if imp.ctx:
                     imp.ctx.log(f"estraggo archivio {fp}")
-                _safe_extract(fp, tmp)
+                _safe_extract(fp, tmp, imp.ctx)
                 base = imp.bytes_done
                 name = os.path.basename(fp).split(".")[0]
                 import_path(imp, tmp, f"{vfolder}/{name}")

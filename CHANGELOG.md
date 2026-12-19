@@ -1,5 +1,11 @@
 # Mail Archiver Server
 
+## 1.4.0
+
+- Verifica IMAP per gruppi, timer riprogrammato dopo la richiesta manuale e verifica delle regole di pulizia alla partenza e durante il lavoro.
+- Estrazione ZIP con progresso, pausa e annullamento. Percentuale e aggiornamento della rubrica. Fino a nove cartelle di importazione per profilo.
+- Batched cleanup checks, manual timer reset, queued retention policy safeguards, interruptible ZIP extraction, live address progress and additional per-user import roots.
+
 ## 1.3.1
 
 - Riconnessione IMAP alla ripresa e verifica di UIDVALIDITY. Le bozze e le cartelle cestino contrassegnate sono escluse dalla pulizia automatica.

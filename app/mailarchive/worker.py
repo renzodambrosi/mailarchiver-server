@@ -150,7 +150,6 @@ def scheduler_loop():
                         params["date_from"]=(datetime.now(timezone.utc)-timedelta(days=a["sync_days"])).isoformat()
                     if not jobs.enqueue_sync(c,params):
                         continue
-                    c.execute("UPDATE accounts SET last_check_at=now() WHERE id=%s",(a["id"],))
                 c.commit()
         except Exception:
             log.exception("Scheduler")

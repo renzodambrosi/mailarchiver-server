@@ -11,7 +11,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 
 from . import db, oauth, exchange
-from .jobs import JobCtx, Cancelled
+from .jobs import JobCtx, Cancelled, retention_snapshot
 from .store import normalize_msgid, store_message, verify_email
 from .util import decrypt, encrypt, imap_quote, imap_utf7_decode
 
@@ -428,7 +428,11 @@ def sync_job(ctx: JobCtx):
                 ctx.messages=processed
                 ctx.update(progress=processed, message=f"nuove {new}, già presenti {dup}, errori {err}")
         scope="automatic" if ctx.params.get("scheduled") else "manual"
-        if not err and acc["enabled"] and acc["retention_days"] and acc["retention_scope"] in ("all",scope):
+        permitted=ctx.params.get("retention")==retention_snapshot(acc)
+        if not err and acc["enabled"] and acc["retention_days"] and acc["retention_scope"] in ("all",scope) and not permitted:
+            warning="Regole cambiate, pulizia sospesa"
+            skipped+=1
+        if not err and acc["enabled"] and acc["retention_days"] and acc["retention_scope"] in ("all",scope) and permitted:
             try:
                 cleaned, skipped = retain(ctx, r, acc, targets, r.trash_folder(folders))
             except Cancelled:
@@ -723,10 +727,15 @@ def retain(ctx, r, acc, targets, trash):
             if not rows:
                 break
             last = rows[-1]["uid"]
+            fields="(UID INTERNALDATE BODY.PEEK[] X-GM-MSGID)" if r.is_gmail else "(UID INTERNALDATE BODY.PEEK[])"
+            responses={}
+            for item in r.fetch([row["uid"] for row in rows],fields):
+                responses.setdefault(item["uid"],[]).append(item)
             for row in rows:
+                ctx.check_cancel()
                 skipped+=1
                 uid = row["uid"]
-                got = r.fetch([uid], "(UID INTERNALDATE BODY.PEEK[] X-GM-MSGID)" if r.is_gmail else "(UID INTERNALDATE BODY.PEEK[])")
+                got = responses.get(uid,[])
                 if len(got)!=1 or got[0]["uid"]!=uid or not got[0]["body"] or not got[0]["internal_date"]:
                     continue
                 if got[0]["internal_date"] >= limit or hashlib.sha256(got[0]["body"]).hexdigest()!=row["raw_sha256"]:

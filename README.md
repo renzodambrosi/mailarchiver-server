@@ -209,3 +209,11 @@ Nella sezione Deposito IMAP puoi attivare i filtri automatici per i nuovi messag
 ## Preparare una nuova release
 
 Esegui python3 tools/release.py patch (oppure minor o major). Aggiorna CHANGELOG.md, esegui python3 tools/manuals.py e verifica la nuova immagine. Aggiungi le modifiche all'indice Git. Esegui python3 tools/release.py senza argomenti per generare il pacchetto Compose dai sorgenti in indice e il checksum in dist/vX.Y.Z. Aggiungi la nuova directory al commit. Crea il tag vX.Y.Z e pubblica entrambi i file nella release Gitea. Le versioni precedenti restano in dist.
+
+## Dalla 1.4.0
+
+La pulizia confronta i messaggi in gruppi di massimo 25, mantenendo i controlli individuali prima delle operazioni remote. Se cambiano le regole tra accodamento ed esecuzione la pulizia viene saltata. Una sincronizzazione manuale accodata riprogramma il controllo automatico. Gli ZIP mostrano l’avanzamento della decompressione e accettano pausa e annullamento tra blocchi. Indirizzi aggiorna il conteggio ogni cinque secondi mentre è in corso l’indicizzazione.
+
+Per ogni utente sono disponibili la cartella personale import e fino a otto cartelle aggiuntive, da import2 a import9. L’amministratore può creare le directory sotto storage/<id> oppure montarle in sola lettura tramite un override di Compose. Per esempio per l’utente 3 aggiungi ai volumi del servizio server la voce seguente. Il processo deve poter leggere i file come UID 20003. Ricrea il container dopo la modifica. Upload ed eliminazione restano limitati alla prima cartella.
+
+    - /mnt/nas/posta:/srv/archives/3/import2:ro

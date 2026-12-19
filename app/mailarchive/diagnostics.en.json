@@ -254,5 +254,7 @@
   "nuove {}, già presenti {}, errori {} · cestino IMAP {}, eliminate definitivamente {}, saltate {}": "New {}, already archived {}, errors {} · IMAP trash {}, permanently deleted {}, skipped {}",
   "Configurazione IMAP cambiata": "IMAP configuration changed",
   "Pulizia IMAP interrotta": "IMAP cleanup interrupted",
-  "Exchange: {} messaggi da ritentare": "Exchange: {} messages to retry"
+  "Exchange: {} messaggi da ritentare": "Exchange: {} messages to retry",
+  "Estrazione ZIP": "Extracting ZIP",
+  "Regole cambiate, pulizia sospesa": "Settings changed, cleanup skipped"
 }

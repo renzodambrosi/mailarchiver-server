@@ -50,6 +50,10 @@ class Settings:
                 self.import_roots.append({"id": str(i), "path": cpath, "label": host})
         if e("TENANT_HOME"):
             self.import_roots = [{"id":"1","path":os.path.join(e("TENANT_HOME"),"import"),"label":"Import"}]
+            for i in range(2,10):
+                folder=os.path.join(e("TENANT_HOME"),f"import{i}")
+                if os.path.isdir(folder) and not os.path.islink(folder):
+                    self.import_roots.append({"id":str(i),"path":folder,"label":f"Import {i}"})
         self.work_dir = e("WORK_DIR", "/work")  # spazio temporaneo (conversione PST, archivi zip)
         self.export_dir = e("EXPORT_DIR_INTERNAL", "/export")
         self.tz = e("TZ", "Europe/Rome")
