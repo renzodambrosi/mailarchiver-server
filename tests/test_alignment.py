@@ -68,3 +68,52 @@ def test_sync_snapshot():
     account["retention_days"]=3
     assert params["retention"]["retention_days"]==40
     assert any("last_check_at" in call.args[0] for call in c.execute.call_args_list)
+
+
+def test_takeout_checkpoint():
+    from mailarchive import takeout
+    headers=b"X-Gmail-Labels: Inbox\r\nX-Received: by 2002:db8::1;\r\n Wed, 10 Dec 2025 12:00:00 +0000\r\n\r\n"
+    stamp=takeout.start("2025-12-10T12:00:00Z")
+    assert takeout.received(headers)==stamp
+    assert takeout.received(b"Subject: example\n\n"+headers)==0
+    assert not takeout.received(headers.replace(b"2025",b"2099"))
+    assert not takeout.received(headers.replace(b"X-Gmail",b"Other"))
+    for v in ("2099-01-01T00:00:00Z","2025-01-01","bad"):
+        with pytest.raises(ValueError):
+            takeout.start(v)
+    imp=Mock(latest=stamp,errors=0,orphans=0,new=0,dup=2)
+    c=Mock()
+    params=dict(gmail_identity=dict(host="h",username="u"),gmail_account_id=3)
+    assert takeout.finish(c,imp,params).startswith("2025-12-08")
+    params["takeout_start"]=stamp
+    assert takeout.finish(c,imp,params).startswith("2025-12-10")
+    imp.errors=1
+    assert not takeout.finish(c,imp,params)
+    assert c.execute.call_count==2
+
+
+def test_takeout_sync_window():
+    from datetime import datetime,timezone,timedelta
+    cursor=datetime(2025,12,8,12,tzinfo=timezone.utc)
+    a=dict(takeout_at=cursor,sync_days=0)
+    for params in ({},{"scheduled":True}):
+        window=im.sync_window(a,params,cursor,"UTC")
+        assert window==(cursor-timedelta(hours=1),None)
+        assert im._range_criteria(*window)[0]=="SINCE"
+    for params in ({"full":True},{"scheduled":True}):
+        assert im._range_criteria(*im.sync_window(dict(a,sync_days=-1),params,cursor,"UTC"))==["ALL"]
+    assert im.sync_window({}, {},cursor,"UTC")== (None,None)
+
+
+def test_takeout_cancel_before_checkpoint(monkeypatch,tmp_path):
+    from mailarchive.importers import files
+    imp=Mock(gmail_id=7)
+    ctx=Mock(params=dict(path=str(tmp_path),gmail_account_id=7))
+    ctx.check_cancel.side_effect=RuntimeError("cancel")
+    monkeypatch.setattr(files,"Importer",Mock(return_value=imp))
+    monkeypatch.setattr(files,"import_path",Mock())
+    finish=Mock()
+    monkeypatch.setattr(files.takeout,"finish",finish)
+    with pytest.raises(RuntimeError,match="cancel"):
+        files.run_import_job(ctx)
+    finish.assert_not_called()

@@ -279,3 +279,5 @@ CREATE TABLE IF NOT EXISTS batch_work (
   snapshot jsonb,
   planned jsonb
 );
+
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS takeout_at timestamptz;

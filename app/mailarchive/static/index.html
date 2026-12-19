@@ -116,6 +116,14 @@
 <p id="address-info"></p><table class="grid"><thead><tr><th><button data-sort-addr="value">Indirizzo / dominio ↕</button></th><th><button data-sort-addr="n">Email ↕</button></th></tr></thead><tbody id="addresses"></tbody></table>
 <button id="addr-back">Indietro</button> <span id="addr-page"></span> <button id="addr-next">Avanti</button></section>
 <section id="tab-import" class="tab">
+  <div class="card" id="takeout">
+    <label>Google Takeout · associa a Gmail <select id="gmail-target"><option value="">Nessuna associazione</option></select></label>
+    <div id="gmail-options" hidden>
+      <label>Inizio esportazione Google (facoltativo) <input id="gmail-date" type="datetime-local"></label>
+      <p class="hint">Se hai più parti, importale insieme in una cartella. Senza data si usa la ricezione Google più recente meno 48 ore. I messaggi precedenti non saranno controllati nella sincronizzazione incrementale. Usa Tutto per verificarli.</p>
+      <label class="chk"><input type="checkbox" id="gmail-complete"> Confermo che il Takeout è completo e appartiene a questo account.</label>
+    </div>
+  </div>
   <h2>Carica nel tuo archivio</h2>
   <div class="card">
   <p>Scegli un file oppure seleziona di nuovo lo stesso file per riprendere il trasferimento.</p>
@@ -490,6 +498,15 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
+<dialog id="query-guide" aria-labelledby="guide-title">
+<h2 id="guide-title">Guida alla ricerca</h2><p>Cerca ovunque include intestazioni, corpo e allegati indicizzati. Testo cerca solo nel corpo.</p>
+<dl><dt><code>scontrino &amp; pagamento</code></dt><dd>Entrambe le parole, anche in campi diversi.</dd>
+<dt><code>carta | contanti</code></dt><dd>Almeno una delle due parole.</dd>
+<dt><code>scontrino &amp; (carta | contanti)</code></dt><dd>Le parentesi raggruppano le alternative. Usa le virgolette per una frase esatta.</dd></dl>
+<h3>Regex</h3><p>Attiva Regex sul singolo campo per usare RE2 al posto degli operatori booleani.</p><dl>
+<dt><code>fattura\s+\d+</code></dt><dd>Trova fattura seguita da spazi e cifre.</dd>
+<dt><code>(?-i)ABC</code></dt><dd>Distingue le maiuscole. Gli accenti contano sempre.</dd></dl><p>Massimo 2048 byte. Lookaround e riferimenti all’indietro non disponibili. Limita la ricerca per data o cartella per accelerarla.</p>
+<form method="dialog"><button class="primary">Chiudi</button></form></dialog>
 <script src="__APP__/assets/attachments.js"></script>
 <script src="__APP__/static/app.js"></script>
 <dialog id="password-box"><form class="form"><h2>Cambia password</h2>

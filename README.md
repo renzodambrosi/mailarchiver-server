@@ -24,6 +24,17 @@ Apri [localhost](http://localhost:8080) con utente `admin` e la password mostrat
 - In `storage/<id>/` ogni utente ha `import`, `export`, `work` e `data`. Per copiare file dal sistema host usa l'ID indicato in Utenti e assegna i file all'UID e GID 20000 + ID. Per il primo admin sono 20001 su Docker Linux senza rimappatura. Non rendere pubbliche queste directory.
 - Per aggiornare esegui `git pull` e `docker compose up -d --build`. Per arrestare usa `docker compose down`. Il parametro `-v` cancellerebbe i database.
 
+## Riprendere la sincronizzazione Gmail dopo Google Takeout
+
+1. Crea l’account scegliendo **Gmail**. Per la prima importazione lascia disattivata la sincronizzazione automatica.
+2. In **Importa**, scegli l’account sotto **Google Takeout** e conferma solo se l’esportazione contiene tutta la posta di quell’account. Per più volumi metti tutti i file in una cartella dedicata e importa la cartella in una sola attività. Per esportazioni parziali lascia **Nessuna associazione**.
+3. Se conosci l’inizio dell’esportazione, indica quella data e ora nel fuso del browser. Evita la data del download. Altrimenti il programma stima il punto di ripresa dalla ricezione Google più recente nei messaggi con X-Gmail-Labels e torna indietro di 48 ore. Non usa la data dichiarata dal mittente. Senza una data attendibile, se non ci sono messaggi importati o riconosciuti come duplicati, oppure in caso di errori di importazione rilevati, il punto resta invariato.
+4. Al termine verifica il log dell’attività. Avvia la sincronizzazione con la data proposta oppure scegli **Dall’ultima sincronizzazione** per i controlli automatici. Si ricontrolla un’ora in più per sicurezza. Un intervallo automatico esplicito ha la precedenza.
+
+Il collegamento vale per questa importazione. Non dimostra la completezza dell’archivio e non assegna UID IMAP ipotetici. La verifica incrementale può saltare messaggi più vecchi mancanti o aggiunti in seguito con data arretrata. Scegli **Tutto** per ricontrollare l’intera casella, soprattutto prima di attivare la pulizia del server remoto.
+
+Le esportazioni SQLite includono solo lo storico delle attività concluse, con messaggi e log potenzialmente sensibili anche se escludi le credenziali. Le code attive restano sul server. Al rientro da Light, le parti in elaborazione tornano in attesa. Gli errori e le parti ignorate conservano il loro stato.
+
 ## Accesso da remoto
 
 La configurazione iniziale ascolta solo su loopback. Imposta sempre `PUBLIC_URL` con l'URL pubblico esatto, compresi eventuale porta e sottopercorso, senza barra finale. Le scritture da altre origini sono rifiutate. Scegli una delle due modalità seguenti.

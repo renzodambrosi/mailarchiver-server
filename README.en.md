@@ -20,6 +20,17 @@ Open http://localhost:8080 with admin and the password printed by setup. Click t
 
 The root page chooses a layout by device. Use /desktop for full management, /mobile for folders, search and reading, /admin to manage users, roles and identity links. Disabling users closes sessions and stops their processes while retaining data. Language and theme follow the browser unless overridden in the menu. Application diagnostics and job history follow the selected language. Docker log labels and IMAP deposit protocol replies use English. External tools and providers may return messages in their own language.
 
+## Resume Gmail sync after Google Takeout
+
+1. Create a **Gmail** account. Leave scheduled sync off for the first import.
+2. Under **Import**, select the account in **Google Takeout** and confirm only if the export covers the entire mailbox. Put all volumes in one dedicated folder and import the folder in a single job. For partial exports, leave the account unlinked.
+3. If known, enter the export start time in the browser’s local time zone. Avoid using the download date. Otherwise the app uses the most recent Google delivery timestamp on messages with X-Gmail-Labels and goes back 48 hours. The sender’s Date header is ignored. The checkpoint stays unchanged if no usable date is available, no messages were imported or recognized as duplicates, or the importer reported errors.
+4. Check the job log. Use the suggested sync date or select **Since last sync** for scheduled checks. An extra hour is included for overlap. Explicit scheduled ranges take precedence.
+
+Linking applies to this import only. It cannot certify completeness or infer IMAP UIDs. Incremental sync can miss older gaps or backdated additions. Choose **All** to check the entire mailbox, especially before enabling remote cleanup.
+
+SQLite exports include only closed jobs. Their messages and logs may be sensitive even when credentials are excluded. Active queues stay on the server. On import from Light, running parts return to pending. Failed and skipped parts retain their status.
+
 ## HTTPS and reverse proxy
 
 Set PUBLIC_URL to the exact public URL including any port and path, without a trailing slash. The default rejects writes from other origins. For direct TLS put the certificate chain and private key in certs/fullchain.pem and certs/privkey.pem. Restrict key permissions and set the following values in .env before recreating the server. Restart after certificate renewal.

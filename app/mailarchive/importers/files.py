@@ -15,7 +15,7 @@ from email import policy
 from email.message import EmailMessage
 from email.utils import format_datetime
 
-from .. import db
+from .. import db, takeout
 from ..config import settings
 from ..jobs import JobCtx
 from ..store import store_message
@@ -33,6 +33,8 @@ _FROM_ESC = re.compile(rb"^>(>*From )")
 class Importer:
     def __init__(self, ctx: JobCtx | None, label_root: str = "Gmail"):
         self.ctx = ctx
+        self.gmail_id = getattr(ctx,"params",{}).get("gmail_account_id")
+        self.latest = 0
         # cartella sotto cui vanno le etichette di Google Takeout ("Gmail" o la destinazione scelta)
         self.label_root = label_root
         self.new = self.dup = self.errors = 0
@@ -66,6 +68,11 @@ class Importer:
 
     def ingest(self, raw: bytes, vfolder: str, source_path: str, flags=None, internal_date=None):
         locs = [{"vfolder": v, "source_type": "file", "source_path": source_path} for v in self._vfolders(raw, vfolder)]
+        if self.gmail_id:
+            for loc in locs:
+                loc.update(source_type="takeout",account_id=self.gmail_id)
+            if not self.ctx.params.get("takeout_start"):
+                self.latest=max(self.latest,takeout.received(raw))
         try:
             with self.conn.transaction():
                 with self.conn.cursor() as cur:
@@ -500,4 +507,11 @@ def run_import_job(ctx: JobCtx):
     if ctx.params.get("delete_after"):
         shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else os.remove(path)
     ctx.update(progress=ctx.total, force=True)
-    return {"new": imp.new, "duplicates": imp.dup, "errors": imp.errors,"deleted":imp.deleted,"orphans":imp.orphans}, imp.summary()+f" · eliminati ignorati {imp.deleted} · MSF senza posta {imp.orphans}"
+    extra={}
+    if imp.gmail_id:
+        ctx.check_cancel()
+        with db.conn() as c:
+            stamp=takeout.finish(c,imp,ctx.params)
+        extra["takeout_cursor_at"]=stamp
+        ctx.log("Gmail · "+stamp if stamp else "Gmail · sincronizzazione invariata")
+    return {**extra,"new": imp.new, "duplicates": imp.dup, "errors": imp.errors,"deleted":imp.deleted,"orphans":imp.orphans}, imp.summary()+f" · eliminati ignorati {imp.deleted} · MSF senza posta {imp.orphans}"

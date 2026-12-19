@@ -84,7 +84,7 @@ def setup(src,c,box):
            encrypt({"password":pwd}) if pwd else None,encrypt(json.loads(tok)) if tok else None,
            a["folders_exclude"],bool(a["tls_verify"]),timestamp(a["last_sync_at"]))).fetchone()
         if saved:
-            for field in ("last_sync_at","sync_cursor"):
+            for field in ("last_sync_at","sync_cursor","takeout_at"):
                 a[field]=timestamp(a.get(field))
             portable.restore_automation(c,saved["id"],a)
         if not saved:
@@ -125,11 +125,19 @@ def message(src,cur,e,ids):
         return bool(new)
     raw=rebuild(src,e)
     extracted={}
-    for part in src.execute("SELECT * FROM parts WHERE email_id=? AND is_body=0 AND extract_status='done'",(e["id"],)):
+    for part in src.execute("SELECT * FROM parts WHERE email_id=? AND is_body=0 AND extract_status IN ('done','skipped','error','pending','running')",(e["id"],)):
+        part=dict(part)
         extracted[part["path"]]={"text":part["text_content"],"method":part["extract_method"],
+                                  "status":"pending" if part["extract_status"]=="running" else part["extract_status"],
+                                  "error":part.get("extract_error"),"at":timestamp(part.get("extracted_at")),
                                   "ocr":part["ocr"],"lang":part["text_lang"]}
     mid,new=store.store_message(cur,raw,locs,timestamp(e["date"]),extracted,e,by_hash=True)
     if new:
+        for path,info in extracted.items():
+            if info["error"] or info["at"]:
+                cur.execute("""UPDATE mime_parts SET extract_error=%s,extracted_at=%s
+                    WHERE email_id=%s AND path=%s AND extract_method IS DISTINCT FROM 'body'""",
+                    (info["error"],info["at"],mid,path))
         cur.execute("UPDATE emails SET imported_at=%s,filters_applied=true,date=coalesce(%s,date) WHERE id=%s",
                     (timestamp(e["imported_at"]),timestamp(e["date"]),mid))
     for loc in locs:

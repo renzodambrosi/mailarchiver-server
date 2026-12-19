@@ -296,6 +296,16 @@ def _range_criteria(dt_from: datetime | None, dt_to: datetime | None) -> list[st
     return crit or ["ALL"]
 
 
+def sync_window(acc,params,cursor,tz):
+    dt_from = _parse_local_dt(params.get("date_from"), tz)
+    dt_to = _parse_local_dt(params.get("date_to"), tz)
+    if params.get("scheduled") and acc["sync_days"]==0 and not dt_from and cursor:
+        dt_from=cursor-timedelta(hours=1)
+    if acc.get("takeout_at") and cursor and not any(params.get(k) for k in ("scheduled","full","date_from","date_to")):
+        dt_from=cursor-timedelta(hours=1)
+    return dt_from,dt_to
+
+
 def sync_job(ctx: JobCtx):
     from .config import settings
 
@@ -306,10 +316,7 @@ def sync_job(ctx: JobCtx):
         return {}, "Pianificazione disattivata"
     sync_start=datetime.now(timezone.utc)
     cursor=acc.get("sync_cursor") or acc["last_sync_at"]
-    dt_from = _parse_local_dt(ctx.params.get("date_from"), settings.tz)
-    dt_to = _parse_local_dt(ctx.params.get("date_to"), settings.tz)
-    if ctx.params.get("scheduled") and acc["sync_days"]==0 and not dt_from and cursor:
-        dt_from=cursor-timedelta(hours=1)
+    dt_from,dt_to=sync_window(acc,ctx.params,cursor,settings.tz)
     if dt_to:
         dt_to = dt_to + timedelta(seconds=59)  # "fino a 18:30" include tutto il minuto 18:30
     if dt_from and dt_to and dt_from > dt_to:
@@ -443,10 +450,13 @@ def sync_job(ctx: JobCtx):
                 warning="Pulizia IMAP interrotta"
                 ctx.log(f"{warning}: {exc}")
         with db.conn() as c:
-            if not err and not dt_to and (not ranged or ctx.params.get("scheduled")):
+            if not err and not dt_to and (not ranged or ctx.params.get("scheduled") or (acc.get("takeout_at") and cursor and dt_from<=cursor)):
                 c.execute("UPDATE accounts SET sync_cursor=%s,last_sync_at=now(),last_error=NULL WHERE id=%s",(sync_start,acc["id"]))
             if failed_exchange:
                 warning=f"Exchange: {failed_exchange} messaggi da ritentare"
+                ctx.log(warning)
+                if failed_exchange>20:
+                    ctx.log(f"Exchange: altri {failed_exchange-20} avvisi omessi")
             if warning:
                 c.execute("UPDATE accounts SET last_error=%s WHERE id=%s",(warning,acc["id"]))
             c.commit()

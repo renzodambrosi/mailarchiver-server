@@ -70,11 +70,11 @@ def skeleton(raw,out):
 def metadata(c,out,box):
     write=insert(out,"accounts","""id name provider host port use_ssl tls_verify username auth_type secret_enc oauth_enc
         folders_exclude enabled created_at starttls sync_minutes sync_range retention_mode
-        retention_days retention_scope sync_cursor auto_filters last_sync_at""")
+        retention_days retention_scope sync_cursor takeout_at auto_filters last_sync_at""")
     ranges={v:k for k,v in RANGES.items()}
     for a in c.execute("""SELECT id,name,provider,host,port,use_ssl,tls_verify,username,auth_type,secret_enc,oauth_enc,
             folders_exclude,created_at,plain_imap,sync_minutes,sync_days,retention_mode,
-            retention_days,retention_scope,sync_cursor,auto_filters,last_sync_at FROM accounts"""):
+            retention_days,retention_scope,sync_cursor,takeout_at,auto_filters,last_sync_at FROM accounts"""):
         secret=(decrypt(a["secret_enc"]) or {}) if box else {}
         a["secret_enc"]=rewrap(box,secret.get("password")) if a["auth_type"]!="external" else None
         a["oauth_enc"]=rewrap(box,decrypt(a["oauth_enc"])) if box else None
@@ -96,6 +96,15 @@ def copy_archive(c,out,ctx):
     token=ctx.params.get("ticket")
     box=SecretBox(base64.b64decode(decrypt(token),validate=True)) if token else None
     metadata(c,out,box)
+    # Only terminal jobs, never transfer tickets, live queues or internal parameters.
+    history=insert(out,"jobs","id type status progress total message log created_at started_at finished_at")
+    with c.cursor(name="light_history") as closed:
+        closed.itersize=32
+        closed.execute("""SELECT id,type,status,progress,total,message,log,created_at,started_at,finished_at
+            FROM jobs WHERE status IN ('done','cancelled','error') ORDER BY id""")
+        for record in closed:
+            history(record)
+            ctx.check_cancel()
     put=insert(out,"emails","""id raw_sha256 raw_size skel segs message_id msgid_norm date date_header subject from_addr
         to_addrs cc_addrs bcc_addrs reply_to in_reply_to references_hdr attachments attachment_count lang preview
         seen flagged imported_at purged_at purged_headers filters_applied""")

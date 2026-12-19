@@ -1,5 +1,12 @@
 # Mail Archiver Server
 
+## 1.5.0
+
+- Guida interattiva a ricerca e regex, pagine per gli indirizzi di ciascun dominio e riepilogo degli avvisi IMAP.
+- SQLite per Light con storico concluso. Al ritorno su Server vengono conservati gli stati di indicizzazione.
+- Google Takeout completo associabile a Gmail. Ripresa dalla data indicata o stimata con margine, con verifica completa sempre disponibile.
+- Interactive search and regex help, per-domain paging, IMAP warning summaries, closed job history in SQLite, restored indexing states and Gmail sync checkpoints for complete Takeout imports.
+
 ## 1.4.0
 
 - Verifica IMAP per gruppi, timer riprogrammato dopo la richiesta manuale e verifica delle regole di pulizia alla partenza e durante il lavoro.

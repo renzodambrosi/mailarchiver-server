@@ -52,7 +52,7 @@ function buildAdv() {
 buildAdv();
 $("#q").insertAdjacentHTML("afterend",'<label class="chk"><input type="checkbox" id="q-regex"> Regex</label><button type="button" class="query-info" aria-label="Guida ricerca">ⓘ</button>');
 $('[data-field="text"]').parentElement.insertAdjacentHTML("afterend",'<label class="chk"><input type="checkbox" id="text-regex"> Regex nel testo</label><button type="button" class="query-info" aria-label="Guida ricerca">ⓘ</button>');
-for(const b of $$(".query-info")) b.onclick=()=>alert("Usa & per richiedere entrambi i termini e | per le alternative. Esempio: scontrino & (carta | contanti).\n\nCon Regex usi le espressioni regolari RE2 (massimo 2048 byte) senza distinzione tra maiuscole e minuscole. Esempio: fattura[ ]+[0-9]+. Le ricerche regex su tutto l’archivio possono richiedere tempo.");
+for(const b of $$(".query-info")) b.onclick=()=>$("#query-guide").showModal();
 $("#adv-toggle").addEventListener("click", () => $("#adv").classList.toggle("hidden"));
 $("#reset").addEventListener("click", () => {
   $("#q").value = ""; $("#q-regex").checked=false;
@@ -752,7 +752,28 @@ async function waitJob(id, onTick) {
 
 // ---------------------------------------------------------------- import
 const browse = { root: null, path: "" };
+function takeoutOptions(){
+  const target=$("#gmail-target").value;
+  if(!target)return {};
+  const en=document.documentElement.lang==="en";
+  if(!$("#gmail-complete").checked)throw Error(en?"Confirm the complete Takeout first.":"Conferma prima il Takeout completo.");
+  const date=$("#gmail-date").value;
+  if(date && new Date(date)>new Date())throw Error(en?"Future date":"Data futura");
+  return {gmail_account_id:Number(target),takeout_complete:true,takeout_date:date?new Date(date).toISOString():""};
+}
+$("#gmail-target").onchange=()=>{
+  $("#gmail-options").hidden=!$("#gmail-target").value;
+  $("#gmail-complete").checked=false;
+  $("#gmail-date").value="";
+};
 async function loadImport() {
+  const selector=$("#gmail-target");
+  selector.length=1;
+  selector.onchange();
+  for(const a of await api("__APP__/api/accounts")){
+    if(a.provider==="gmail")selector.add(new Option(a.name+" · "+a.username,a.id));
+  }
+
   const roots = await api("__APP__/api/import/roots");
   $("#import-roots").innerHTML = roots.length ? roots.map((r) => `<button data-root="${r.id}">📁 ${esc(r.label)}</button>`).join("")
     : '<div class="card">Nessuna cartella di import configurata.</div>';
@@ -784,7 +805,8 @@ async function loadBrowse() {
 $("#import-here").addEventListener("click", () => startImport(browse.path));
 async function startImport(path) {
   try {
-    const { job_id } = await api("__APP__/api/import/path", { method: "POST", body: { backup_password:$("#restore-password").value, root: browse.root, path, vfolder: $("#import-vfolder").value || null } });
+    const { job_id } = await api("__APP__/api/import/path", { method: "POST", body: { backup_password:$("#restore-password").value, ...takeoutOptions(), root: browse.root, path, vfolder: $("#import-vfolder").value || null } });
+    $("#gmail-target").value=""; $("#gmail-target").onchange();
     toast(`Importazione avviata (attività #${job_id})`);
     refreshBadge();
   } catch (e) { toast(e.message); }
@@ -816,14 +838,15 @@ function openSync(acc) {
   syncAcc = acc;
   $("#sync-acc").textContent = `"${acc.name}"`;
   $("#sync-from").value = ""; $("#sync-to").value = "";
-  $("#sync-since-last").disabled = !acc.last_sync_at;
+  $("#sync-since-last").disabled = !(acc.takeout_cursor_at || acc.last_sync_at);
+  if(acc.takeout_cursor_at)$("#sync-from").value=toLocalInput(new Date(new Date(acc.takeout_cursor_at).getTime()-3600e3));
   $("#syncdlg").classList.remove("hidden");
 }
 $$("#syncdlg .quick-range button").forEach((b) => b.addEventListener("click", () => {
   $("#sync-to").value = "";
   if (b.dataset.sinceLast) {
     // margine di un'ora: la data di ricezione può precedere di poco l'ultima sincronizzazione
-    $("#sync-from").value = toLocalInput(new Date(new Date(syncAcc.last_sync_at).getTime() - 3600e3));
+    $("#sync-from").value = toLocalInput(new Date(new Date(syncAcc.takeout_cursor_at||syncAcc.last_sync_at).getTime() - 3600e3));
     return;
   }
   const h = +b.dataset.hours;
@@ -836,7 +859,7 @@ $("#sync-go").addEventListener("click", async () => {
   try {
     // inviate con il fuso orario del browser, così non dipendono dal TZ del server
     const iso = (v) => v ? new Date(v).toISOString() : null;
-    const r = await api(`__APP__/api/accounts/${syncAcc.id}/sync`, { method: "POST", body: { date_from: iso(from), date_to: iso(to) } });
+    const r = await api(`__APP__/api/accounts/${syncAcc.id}/sync`, { method: "POST", body: { full: !from&&!to, date_from: iso(from), date_to: iso(to) } });
     $("#syncdlg").classList.add("hidden");
     toast(`Sincronizzazione avviata (#${r.job_id})`); refreshBadge();
   } catch (e) { toast(e.message, 8000); }

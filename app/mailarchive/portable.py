@@ -67,6 +67,6 @@ def restore_automation(c,aid,a):
     plain=a.get("plain_imap",not a["use_ssl"] and not a.get("starttls",True))
     c.execute("""UPDATE accounts SET sync_minutes=%s,sync_days=%s,auto_filters=%s,
                  retention_days=%s,retention_mode=%s,retention_scope=%s,plain_imap=%s,
-                 last_sync_at=%s,sync_cursor=%s,last_check_at=%s WHERE id=%s AND NOT enabled""",
+                 last_sync_at=%s,sync_cursor=%s,takeout_at=%s,last_check_at=%s WHERE id=%s AND NOT enabled""",
               (minutes,days,bool(a.get("auto_filters")),age,mode,scope,bool(plain),
-               a.get("last_sync_at"),a.get("sync_cursor"),a.get("last_check_at"),aid))
+               a.get("last_sync_at"),a.get("sync_cursor"),a.get("takeout_at"),a.get("last_check_at"),aid))

@@ -439,6 +439,9 @@ def import_browse(root: str, path: str = ""):
 
 
 class ImportReq(BaseModel):
+    gmail_account_id: int | None = None
+    takeout_date: str = ""
+    takeout_complete: bool = False
     backup_password: str=""
     root: str
     path: str = ""
@@ -462,10 +465,20 @@ def import_from_path(req: ImportReq):
             raise HTTPException(400, str(e)) from e
     else:
         vf = f"Import/{base or 'file'}"
-    if p.lower().endswith((".tar", ".tar.gz", ".tgz")) and _is_export(p):
+    backup = p.lower().endswith((".tar", ".tar.gz", ".tgz")) and _is_export(p)
+    extra = {}
+    if req.gmail_account_id is not None:
+        from . import takeout
+        try:
+            if not req.takeout_complete or req.gmail_account_id <= 0 or backup or p.lower().endswith(".sqlite"):
+                raise ValueError
+            extra = dict(gmail_account_id=req.gmail_account_id, takeout_start=takeout.start(req.takeout_date))
+        except ValueError:
+            raise HTTPException(400,"Parametri non validi")
+    if backup:
         jid = jobs.enqueue("import_archive", {"ticket":ticket(req.backup_password),"path": p, "display": f"{label}/{req.path}"})
     else:
-        jid = jobs.enqueue("import_path", {"path": p, "vfolder": vf, "explicit_vfolder": explicit,
+        jid = jobs.enqueue("import_path", {**extra,"path": p, "vfolder": vf, "explicit_vfolder": explicit,
                                            "display": f"{label}/{req.path}"})
     return {"job_id": jid}
 
@@ -507,6 +520,7 @@ def _public_acc(a):
     keys = ("retention_scope","auto_filters","sync_minutes","sync_days","retention_mode","retention_days","id", "name", "provider", "host", "port", "use_ssl", "tls_verify", "username", "auth_type", "folders_exclude",
             "enabled", "last_sync_at", "last_error", "created_at")
     d = {k: a[k] for k in keys}
+    d["takeout_cursor_at"] = a.get("sync_cursor") if a.get("takeout_at") else None
     d["last_error"] = tr(d["last_error"])
     d["security"]="none" if a["plain_imap"] else "tls" if a["use_ssl"] else "starttls"
     d["has_password"] = bool(a.get("secret_enc"))
@@ -557,6 +571,9 @@ def update_account(aid: int, req: AccountReq):
         from .util import decrypt
         changed=(host,port,req.username,auth_type,req.use_ssl,plain,req.tls_verify)!=tuple(old[k] for k in
             ("host","port","username","auth_type","use_ssl","plain_imap","tls_verify"))
+        if (host,req.username,req.provider)!=(old["host"],old["username"],old["provider"]):
+            c.execute("UPDATE accounts SET takeout_at=NULL,sync_cursor=NULL,last_sync_at=NULL WHERE id=%s",(aid,))
+            c.execute("DELETE FROM account_folders WHERE account_id=%s",(aid,))
         secret={} if changed else decrypt(old["secret_enc"]) or {}
         if req.password:
             secret["password"]=req.password
@@ -593,6 +610,7 @@ def account_test(aid: int):
 
 
 class SyncReq(BaseModel):
+    full: bool=False
     date_from: str | None = None  # 'YYYY-MM-DDTHH:MM', ora locale (TZ)
     date_to: str | None = None
 
@@ -601,6 +619,8 @@ class SyncReq(BaseModel):
 def account_sync(aid: int, req: SyncReq | None = None):
     params: dict = {"account_id": aid}
     if req:
+        if req.full:
+            params["full"]=True
         for k in ("date_from", "date_to"):
             v = getattr(req, k)
             if v:

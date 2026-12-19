@@ -196,3 +196,5 @@ ALTER TABLE accounts ADD COLUMN sync_cursor INTEGER;
 ALTER TABLE accounts ADD COLUMN auto_filters INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE accounts ADD COLUMN next_check INTEGER NOT NULL DEFAULT 0;
 INSERT INTO meta VALUES('schema_version','1'),('boolean_filters','1');
+
+ALTER TABLE accounts ADD COLUMN takeout_at INTEGER;

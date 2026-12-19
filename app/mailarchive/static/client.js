@@ -21,6 +21,7 @@ $("#light-go").onclick=guard(()=>migrate($("#light-path").value));
 stop.onclick=()=>{paused=true};
 go.onclick=guard(async()=>{
   const f=$("#upload-file").files[0];if(!f)throw Error("Scegli un file");
+  const takeout=takeoutOptions();
   go.disabled=true;stop.disabled=false;paused=false;result.textContent="Preparazione…";
   try{
     const bytes=await new Blob([f.slice(0,65536),f.slice(-65536)]).arrayBuffer();
@@ -37,7 +38,7 @@ go.onclick=guard(async()=>{
     const {path}=await post("__APP__/api/uploads/"+id+"/finish",{});
     result.textContent="Caricato in "+path;
     if(/\.(sqlite3?|db)$/i.test(path)){$("#light-path").value=path;await migrate(path)}
-    else{await post("__APP__/api/import/path",{root:"1",path,backup_password:$("#restore-password").value,vfolder:$("#import-vfolder").value});showTab("jobs")}
+    else{await post("__APP__/api/import/path",{...takeout,root:"1",path,backup_password:$("#restore-password").value,vfolder:$("#import-vfolder").value});$("#gmail-target").value="";$("#gmail-target").onchange();showTab("jobs")}
   }finally{go.disabled=false;stop.disabled=true}
 });
 const box=$("#auto-box"),form=box.querySelector("form");
@@ -63,7 +64,9 @@ form.onsubmit=guard(async()=>{
 (()=>{
 const form=$("#address-form");
 let page=1,sort="n",desc=true,seq=0,timer;
-async function load(n=1){
+const expanded=new Map();
+async function load(n=1,refresh=false){
+  if(!refresh)expanded.clear();
   clearTimeout(timer);
   const revision=++seq,p=new URLSearchParams(new FormData(form));
   p.set("page",n);p.set("sort",sort);p.set("desc",desc);
@@ -77,7 +80,7 @@ async function load(n=1){
   $("#address-info").textContent=data.pending?
     Math.floor(100*processed/data.total)+"% · "+processed+" / "+data.total+" · "+data.pending+" messaggi ancora da indicizzare.":"Conteggio dei messaggi distinti.";
   if(data.pending)timer=setTimeout(()=>{
-    if($("#tab-addresses").classList.contains("active"))load(page).catch(e=>toast(e.message));
+    if($("#tab-addresses").classList.contains("active"))load(page,true).catch(e=>toast(e.message));
   },5000);
   $("#address-csv").href=url+p+"&download=true";
   const body=$("#addresses");body.replaceChildren();
@@ -91,24 +94,40 @@ async function load(n=1){
     if(domainMode){
       const expand=document.createElement("button"),area=document.createElement("div");
       expand.textContent="▸";expand.title="Mostra indirizzi";
-      expand.onclick=async()=>{
-        if(area.childElementCount){area.replaceChildren();expand.textContent="▸";return}
-        expand.textContent="▾";
-        const sub=new URLSearchParams({domain:item.value,role,sort,desc});
+      const label=item.value;
+      expand.setAttribute("aria-expanded","false");
+      expand.onclick=()=>{
+        if(area.childElementCount){
+          area.replaceChildren();expand.textContent="▸";expanded.delete(label);
+          expand.setAttribute("aria-expanded","false");return;
+        }
+        expand.textContent="▾";expand.setAttribute("aria-expanded","true");
+        const sub=new URLSearchParams({domain:label,role,sort,desc});
         const csv=document.createElement("a");csv.href=url+sub+"&download=true";csv.textContent="Esporta CSV del dominio";
-        const more=document.createElement("button");more.textContent="Altri indirizzi";
-        area.append(csv,more);let i=1;
-        more.onclick=async()=>{
-          more.disabled=true;
-          const d=await api(url+sub+"&page="+i++);
-          for(const addr of d.items){
-            const entry=document.createElement("div");entry.append(link(addr,false)," · "+addr.n);area.insertBefore(entry,more);
-          }
-          more.hidden=!d.more;more.disabled=false;
-        };
-        more.click();
+        const prev=document.createElement("button"),next=document.createElement("button"),pos=document.createElement("span"),entries=document.createElement("div");
+        prev.textContent="←";next.textContent="→";prev.type=next.type="button";
+        prev.title=document.documentElement.lang==="en"?"Previous page":"Pagina precedente";
+        next.title=document.documentElement.lang==="en"?"Next page":"Pagina successiva";
+        area.append(csv,entries,prev,pos,next);
+        async function members(num){
+          prev.disabled=next.disabled=true;
+          try{
+            const d=await api(url+sub+"&page="+num);
+            if(!entries.isConnected)return;
+            expanded.set(label,num);
+            entries.replaceChildren();
+            for(const addr of d.items){
+              const entry=document.createElement("div");entry.append(link(addr,false)," · "+addr.n);entries.append(entry);
+            }
+            pos.textContent=" "+num+" ";
+            prev.disabled=num===1;next.disabled=!d.more;
+            prev.onclick=()=>members(num-1);next.onclick=()=>members(num+1);
+          }catch(e){toast(e.message)}
+        }
+        members(expanded.get(label)||1);
       };
       cell.append(expand," ",link(item,true),area);
+      if(expanded.has(label))expand.click();
     }else cell.append(link(item,false));
     row.insertCell().textContent=item.n;
   }

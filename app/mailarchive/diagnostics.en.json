@@ -1,4 +1,5 @@
 {
+  "Gmail · sincronizzazione invariata": "Gmail · sync checkpoint unchanged",
   "EML per cartella (ZIP)": "EML by folder (ZIP)",
   "Mbox per cartella (ZIP)": "Mbox by folder (ZIP)",
   "Sincronizzazione già in corso per questo account": "This account is already syncing",
@@ -256,5 +257,6 @@
   "Pulizia IMAP interrotta": "IMAP cleanup interrupted",
   "Exchange: {} messaggi da ritentare": "Exchange: {} messages to retry",
   "Estrazione ZIP": "Extracting ZIP",
-  "Regole cambiate, pulizia sospesa": "Settings changed, cleanup skipped"
+  "Regole cambiate, pulizia sospesa": "Settings changed, cleanup skipped",
+  "Exchange: altri {} avvisi omessi": "Exchange: {} more notices omitted"
 }
