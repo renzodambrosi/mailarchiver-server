@@ -10,8 +10,8 @@ import ssl
 import time
 from datetime import date, datetime, timedelta, timezone
 
-from . import db, oauth
-from .jobs import JobCtx
+from . import db, oauth, exchange
+from .jobs import JobCtx, Cancelled
 from .store import normalize_msgid, store_message, verify_email
 from .util import decrypt, encrypt, imap_quote, imap_utf7_decode
 
@@ -103,6 +103,18 @@ class Remote:
             self.acc["oauth"] = tok
         return tok["access_token"]
 
+    def resume(self):
+        self.close()
+        current=load_account(self.acc["id"])
+        if any(current[k]!=self.acc[k] for k in ("host","port","username","provider","auth_type","use_ssl","plain_imap","tls_verify")):
+            raise RuntimeError("Configurazione IMAP cambiata")
+        self.acc=current
+        self.connect()
+        if getattr(self,"selected",None):
+            folder,uv,readonly=self.selected
+            if not uv or self.select(folder,readonly)!=uv:
+                raise RuntimeError("UIDVALIDITY cambiata")
+
     def close(self):
         if self.M is not None:
             try:
@@ -142,9 +154,11 @@ class Remote:
             raise RuntimeError(f"SELECT {folder_raw} fallita: {data}")
         uv = self.M.untagged_responses.get("UIDVALIDITY", [b"0"])
         try:
-            return int(uv[-1])
+            value=int(uv[-1])
         except (TypeError, ValueError):
-            return 0
+            value=0
+        self.selected=folder_raw,value,readonly
+        return value
 
     def uid_search(self, *criteria) -> list[int]:
         typ, data = self.M.uid("SEARCH", *criteria)
@@ -311,8 +325,12 @@ def sync_job(ctx: JobCtx):
     r = Remote(acc).connect()
     new = dup = err = 0
     processed = 0
-    cleaned = skipped = 0
+    cleaned = skipped = failed_exchange = 0
+    warning=""
+    ctx.on_resume=r.resume
     try:
+        if exchange.microsoft(acc):
+            exchange.quarantine(acc["id"],ctx)
         folders = r.folders()
         if r.is_gmail:
             allf = r.all_mail_folder(folders)
@@ -324,6 +342,7 @@ def sync_job(ctx: JobCtx):
         plan = []
         total = 0
         for f in targets:
+            ctx.check_cancel()
             uv = r.select(f["raw"], readonly=True)
             # Si scaricano tutti gli UID presenti sul server ma non ancora noti all'archivio: così
             # un'email eliminata completamente dall'archivio viene riscaricata, mentre una nel
@@ -343,6 +362,7 @@ def sync_job(ctx: JobCtx):
                 # filtro esatto su data e ora di ricezione, leggendo solo INTERNALDATE (veloce)
                 keep = []
                 for i in range(0, len(uids), 500):
+                    ctx.check_cancel()
                     for it in r.fetch(uids[i:i + 500], "(UID INTERNALDATE)"):
                         d = it["internal_date"]
                         if d and (not dt_from or d >= dt_from) and (not dt_to or d <= dt_to):
@@ -353,10 +373,12 @@ def sync_job(ctx: JobCtx):
         ctx.update(total=total, progress=0, message=f"{total} messaggi da scaricare", force=True)
 
         for f, uv, uids in plan:
-            r.select(f["raw"], readonly=True)
+            if not uv or r.select(f["raw"], readonly=True)!=uv:
+                raise RuntimeError("UIDVALIDITY cambiata")
             ctx.log(f"cartella {f['name']}: {len(uids)} nuovi")
             items = "(UID FLAGS INTERNALDATE BODY.PEEK[]" + (" X-GM-LABELS X-GM-MSGID)" if r.is_gmail else ")")
             for i in range(0, len(uids), 25):
+                ctx.check_cancel()
                 chunk = uids[i:i + 25]
                 fetched = r.fetch(chunk, items)
                 if set(chunk) != {it["uid"] for it in fetched if it["body"] is not None}:
@@ -375,14 +397,12 @@ def sync_job(ctx: JobCtx):
                         locs = [{"vfolder": v, "source_type": "imap", "account_id": acc["id"], "folder": f["raw"],
                                  "uidvalidity": uv, "uid": it["uid"], "internal_date": it["internal_date"]}
                                 for v in vfs]
-                        if acc["provider"]=="office365" and len(it["body"])<=65536:
-                            from email.parser import BytesHeaderParser
-                            from email import policy
-                            hdr=BytesHeaderParser(policy=policy.default).parsebytes(it["body"])
-                            if "retrieval using the imap4 protocol failed" in str(hdr.get("Subject","")).lower():
-                                err+=1
+                        if exchange.microsoft(acc) and not exchange.recover(r,it):
+                            err+=1
+                            failed_exchange+=1
+                            if failed_exchange<=20:
                                 ctx.log(f"Exchange non ha fornito il messaggio UID {it['uid']}, verrà ritentato")
-                                continue
+                            continue
                         flags = {"seen": "\\Seen" in it["flags"], "flagged": "\\Flagged" in it["flags"]}
                         try:
                             with c.transaction(), c.cursor() as cur:
@@ -409,10 +429,22 @@ def sync_job(ctx: JobCtx):
                 ctx.update(progress=processed, message=f"nuove {new}, già presenti {dup}, errori {err}")
         scope="automatic" if ctx.params.get("scheduled") else "manual"
         if not err and acc["enabled"] and acc["retention_days"] and acc["retention_scope"] in ("all",scope):
-            cleaned, skipped = retain(ctx, r, acc, targets, r.trash_folder(folders))
+            try:
+                cleaned, skipped = retain(ctx, r, acc, targets, r.trash_folder(folders))
+            except Cancelled:
+                raise
+            except Exception as exc:
+                cleaned,skipped=getattr(ctx,"retained",(0,0))
+                skipped+=1
+                warning="Pulizia IMAP interrotta"
+                ctx.log(f"{warning}: {exc}")
         with db.conn() as c:
             if not err and not dt_to and (not ranged or ctx.params.get("scheduled")):
                 c.execute("UPDATE accounts SET sync_cursor=%s,last_sync_at=now(),last_error=NULL WHERE id=%s",(sync_start,acc["id"]))
+            if failed_exchange:
+                warning=f"Exchange: {failed_exchange} messaggi da ritentare"
+            if warning:
+                c.execute("UPDATE accounts SET last_error=%s WHERE id=%s",(warning,acc["id"]))
             c.commit()
     except Exception as e:
         with db.conn() as c:
@@ -425,7 +457,9 @@ def sync_job(ctx: JobCtx):
     summary=f"nuove {new}, già presenti {dup}, errori {err}"
     if cleaned or skipped:
         summary+=f" · cestino IMAP {moved}, eliminate definitivamente {cleaned-moved}, saltate {skipped}"
-    return dict(new=new,duplicates=dup,errors=err,cleaned=cleaned,moved_to_trash=moved,
+    if warning:
+        summary+=" · "+warning
+    return dict(new=new,duplicates=dup,errors=err,cleaned=cleaned,exchange_failed=failed_exchange,warning=warning,moved_to_trash=moved,
                 permanently_deleted=cleaned-moved,cleanup_skipped=skipped),summary
 
 
@@ -672,7 +706,7 @@ def retain(ctx, r, acc, targets, trash):
     count = skipped = 0
     for folder in targets:
         name = folder["raw"]
-        if trash and name == trash["raw"]:
+        if (trash and name == trash["raw"]) or {"\\drafts","\\trash"} & {flag.lower() for flag in folder.get("flags",())}:
             continue
         uv = r.select(name, readonly=False)
         if not uv:
@@ -735,4 +769,5 @@ def retain(ctx, r, acc, targets, trash):
                     c.commit()
                     count+=1
                     skipped-=1
+                    ctx.retained=(count,skipped)
     return count, skipped

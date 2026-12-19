@@ -181,7 +181,7 @@ def store_message(cur, raw: bytes, locations: list[dict] | None = None, internal
     from_addr = fmt_addrs(hdr.get_all("From") or [])
 
     if not by_hash and settings.dedup_mode == "message-id" and msgid_norm:
-        cur.execute("SELECT id FROM emails WHERE msgid_norm=%s AND from_addr=%s LIMIT 1", (msgid_norm, from_addr))
+        cur.execute("SELECT id FROM emails WHERE msgid_norm=%s AND from_addr=%s AND NOT EXISTS (SELECT 1 FROM email_locations l WHERE l.email_id=emails.id AND l.source_path='Exchange' AND l.vfolder='Exchange/IMAP4') LIMIT 1", (msgid_norm, from_addr))
         row = cur.fetchone()
         if row:
             add_locations(cur, row["id"], locations)

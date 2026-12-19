@@ -251,5 +251,8 @@
   "File cambiato. Aggiorna la cartella": "File changed. Refresh the folder",
   "File non disponibile": "File unavailable",
   "credentials.key non valida": "Invalid credentials.key",
-  "nuove {}, già presenti {}, errori {} · cestino IMAP {}, eliminate definitivamente {}, saltate {}": "New {}, already archived {}, errors {} · IMAP trash {}, permanently deleted {}, skipped {}"
+  "nuove {}, già presenti {}, errori {} · cestino IMAP {}, eliminate definitivamente {}, saltate {}": "New {}, already archived {}, errors {} · IMAP trash {}, permanently deleted {}, skipped {}",
+  "Configurazione IMAP cambiata": "IMAP configuration changed",
+  "Pulizia IMAP interrotta": "IMAP cleanup interrupted",
+  "Exchange: {} messaggi da ritentare": "Exchange: {} messages to retry"
 }

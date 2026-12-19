@@ -95,6 +95,8 @@ class JobCtx:
                     break
                 time.sleep(.8)
             self.started+=time.monotonic()-mark
+            if row and not row["cancel_requested"] and getattr(self,"on_resume",None):
+                self.on_resume()
         if row and row["cancel_requested"]:
             raise Cancelled()
 

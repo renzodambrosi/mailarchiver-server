@@ -1,5 +1,12 @@
 # Mail Archiver Server
 
+## 1.3.1
+
+- Riconnessione IMAP alla ripresa e verifica di UIDVALIDITY. Le bozze e le cartelle cestino contrassegnate sono escluse dalla pulizia automatica.
+- Recupero Exchange con due letture alternative. Avvisi preesistenti spostati in Exchange/IMAP4 per il controllo manuale, senza eliminare la copia locale.
+- Un errore di pulizia viene segnalato separatamente senza invalidare una sincronizzazione riuscita.
+- IMAP reconnect and UID checks, Exchange retries and quarantine, draft protection and separate cleanup warnings.
+
 ## 1.3.0
 
 - Barra mobile compatta con pulsanti per tema, lingua, desktop e uscita.
