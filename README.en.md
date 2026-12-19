@@ -188,3 +188,7 @@ Cleanup fetches up to 25 candidates together and verifies each before remote act
 Admins can add up to eight folders named import2 to import9 under storage/<id> alongside import. Alternatively mount read-only sources under server volumes in a Compose override. For example, user 3 needs read access as UID 20003. Recreate the container. Only the first folder accepts uploads and file removal.
 
     - /mnt/nas/posta:/srv/archives/3/import2:ro
+
+### 1.5.1
+
+Import Maildir folders or individual messages, check MSF stores and document OCR options. Successful open-ended Gmail sync advances the Takeout checkpoint even with a custom start.

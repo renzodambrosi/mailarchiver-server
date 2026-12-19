@@ -300,41 +300,67 @@ def _walk_size(path):
     return total
 
 
+def maildir(root):
+    cur,new,tmp=(root/x for x in ("cur","new","tmp"))
+    real=lambda p: p.is_dir() and not p.is_symlink()
+    if not real(cur) and not real(new):
+        return False
+    if real(tmp) or (real(cur) and real(new)) or Path(str(root)+".msf").is_file():
+        return True
+    return any(p.is_file() and not p.is_symlink() and looks_like_eml(p)
+               for d in (cur,new) if real(d) for p in d.iterdir())
+
+
+def offline(p):
+    return not p.is_symlink() and (maildir(p) if p.is_dir() else
+        p.is_file() and p.stat().st_size>0 and (is_mbox(p) or looks_like_eml(p)))
+
+
+def bucket_files(imp,items,vf):
+    for item in items:
+        if item.name.startswith(".") or item.is_symlink() or not item.is_file():
+            continue
+        if imp.ctx:
+            imp.ctx.check_cancel()
+        imp.bytes_done+=item.stat().st_size
+        imp.mailbox(item.read_bytes(),vf,str(item),item.name)
+
+
 def import_path(imp: Importer, path: str, vfolder: str):
-    """Importa un file o una cartella (ricorsivamente)."""
     src=Path(path)
     if src.suffix.lower()==".msf" and src.is_file():
         src=src.with_suffix("")
-        if not src.exists() or src.is_symlink():
+        if not offline(src):
             raise ValueError("Indice MSF senza archivio offline")
-    if src.is_file():
+        vfolder=vfolder.removesuffix(".msf")
+    single=src.is_file()
+    bucket=src.parent if single else src
+    if bucket.name in ("cur","new","tmp") and maildir(bucket.parent):
+        if bucket.name!="tmp":
+            vf=vfolder if getattr(imp.ctx,"params",{}).get("explicit_vfolder") else "Import/"+bucket.parent.name
+            bucket_files(imp,[src] if single else bucket.iterdir(),vf)
+        return
+    if single:
         import_file(imp,str(src),vfolder)
         return
+    vfolder=vfolder.removesuffix(".sbd")
     for root,dirs,files in os.walk(src):
         root=Path(root)
         dirs[:]=sorted(d for d in dirs if not (root/d).is_symlink())
         rel=root.relative_to(src)
         vf="/".join([vfolder]+[x.removesuffix(".sbd") for x in rel.parts])
-        if "cur" in dirs:
+        if maildir(root):
             for bucket in ("cur","new","tmp"):
-                if bucket not in dirs:
-                    continue
-                dirs.remove(bucket)
-                if bucket=="tmp":
-                    continue
-                for item in (root/bucket).iterdir():
-                    if item.name.startswith(".") or item.is_symlink() or not item.is_file():
-                        continue
-                    if imp.ctx:
-                        imp.ctx.check_cancel()
-                    imp.bytes_done+=item.stat().st_size
-                    imp.mailbox(item.read_bytes(),vf,str(item),item.name)
+                if bucket in dirs:
+                    dirs.remove(bucket)
+                    if bucket!="tmp":
+                        bucket_files(imp,(root/bucket).iterdir(),vf)
         for fn in sorted(files):
             file=root/fn
             if file.is_symlink() or not file.is_file():
                 continue
             if fn.lower().endswith(".msf"):
-                if not file.with_suffix("").exists():
+                if not offline(file.with_suffix("")):
                     imp.orphans+=1
                 continue
             if fn.lower().endswith((".sqlite",".sqlite3",".db")) or fn.startswith("."):

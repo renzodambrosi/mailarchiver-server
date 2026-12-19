@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.5.1
+
+- Importazione Maildir anche da cur, new o singolo file. Verifica degli archivi MSF. Impostazioni OCR documentate. Una sincronizzazione Gmail manuale riuscita senza data finale avanza la ripresa Takeout anche con un intervallo personalizzato.
+- Import Maildir folders or individual messages, check MSF stores and document OCR options. Successful open-ended Gmail sync advances the Takeout checkpoint even with a custom start.
+
 ## 1.5.0
 
 - Guida interattiva a ricerca e regex, pagine per gli indirizzi di ciascun dominio e riepilogo degli avvisi IMAP.

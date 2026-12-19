@@ -450,7 +450,7 @@ def sync_job(ctx: JobCtx):
                 warning="Pulizia IMAP interrotta"
                 ctx.log(f"{warning}: {exc}")
         with db.conn() as c:
-            if not err and not dt_to and (not ranged or ctx.params.get("scheduled") or (acc.get("takeout_at") and cursor and dt_from<=cursor)):
+            if not err and not dt_to and (not ranged or ctx.params.get("scheduled") or acc.get("takeout_at")):
                 c.execute("UPDATE accounts SET sync_cursor=%s,last_sync_at=now(),last_error=NULL WHERE id=%s",(sync_start,acc["id"]))
             if failed_exchange:
                 warning=f"Exchange: {failed_exchange} messaggi da ritentare"

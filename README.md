@@ -228,3 +228,7 @@ La pulizia confronta i messaggi in gruppi di massimo 25, mantenendo i controlli 
 Per ogni utente sono disponibili la cartella personale import e fino a otto cartelle aggiuntive, da import2 a import9. L’amministratore può creare le directory sotto storage/<id> oppure montarle in sola lettura tramite un override di Compose. Per esempio per l’utente 3 aggiungi ai volumi del servizio server la voce seguente. Il processo deve poter leggere i file come UID 20003. Ricrea il container dopo la modifica. Upload ed eliminazione restano limitati alla prima cartella.
 
     - /mnt/nas/posta:/srv/archives/3/import2:ro
+
+### 1.5.1
+
+Importazione Maildir anche da cur, new o singolo file. Verifica degli archivi MSF. Impostazioni OCR documentate. Una sincronizzazione Gmail manuale riuscita senza data finale avanza la ripresa Takeout anche con un intervallo personalizzato.
