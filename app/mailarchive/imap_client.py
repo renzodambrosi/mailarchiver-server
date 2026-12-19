@@ -336,6 +336,9 @@ def sync_job(ctx: JobCtx):
     warning=""
     ctx.on_resume=r.resume
     try:
+        if ctx.params.get("reconcile"):
+            from .reconcile import run
+            return run(ctx,r,acc)
         if exchange.microsoft(acc):
             exchange.quarantine(acc["id"],ctx)
         folders = r.folders()

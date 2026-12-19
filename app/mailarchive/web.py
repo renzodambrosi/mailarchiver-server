@@ -610,6 +610,7 @@ def account_test(aid: int):
 
 
 class SyncReq(BaseModel):
+    reconcile: bool=False
     full: bool=False
     date_from: str | None = None  # 'YYYY-MM-DDTHH:MM', ora locale (TZ)
     date_to: str | None = None
@@ -619,6 +620,8 @@ class SyncReq(BaseModel):
 def account_sync(aid: int, req: SyncReq | None = None):
     params: dict = {"account_id": aid}
     if req:
+        if req.reconcile:
+            params["reconcile"]=True
         if req.full:
             params["full"]=True
         for k in ("date_from", "date_to"):

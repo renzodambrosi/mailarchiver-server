@@ -819,7 +819,7 @@ async function loadAccounts() {
     <tr><td>${esc(a.name)}${a.enabled && a.sync_minutes ? `<br><small>↻ ${a.sync_minutes} min</small>` : ""}</td><td>${esc(a.provider)}</td><td>${esc(a.username)}</td><td>${esc(fmtTs(a.last_sync_at))}</td>
       <td>${a.last_error ? `<span class="status-error" title="${esc(a.last_error)}">errore</span>` : a.auth_type === "oauth2_ms" && !a.authorized ? '<span class="status-error">da autorizzare</span>' : "ok"}</td>
       <td>
-        <button data-auto="${a.id}">Automazione</button> <button data-act="sync" data-id="${a.id}">Sincronizza</button>
+        <button data-auto="${a.id}">Automazione</button> <button data-act="sync" data-id="${a.id}">Sincronizza</button> ${a.provider==="gmail"?'<button data-act="reconcile" data-id="'+a.id+'">'+(document.documentElement.lang==="en"?"Reconcile Gmail":"Riconcilia Gmail")+'</button>':""}
         <button data-act="test" data-id="${a.id}">Prova</button>
         ${a.auth_type === "oauth2_ms" ? `<button data-act="oauth" data-id="${a.id}">Autorizza Microsoft</button>` : ""}
         <button data-act="edit" data-id="${a.id}">Modifica</button>
@@ -867,6 +867,11 @@ $("#sync-go").addEventListener("click", async () => {
 
 async function accAction(act, id, acc) {
   try {
+    if(act==="reconcile"){
+      if(!confirm(document.documentElement.lang==="en"?"Read Gmail headers and verify matching archived messages. No deletion.":"Leggere le intestazioni Gmail e verificare i messaggi candidati? Nessuna cancellazione."))return;
+      await api("__APP__/api/accounts/"+id+"/sync",{method:"POST",body:{reconcile:true,full:true}});
+      showTab("jobs");return;
+    }
     if (act === "sync") openSync(acc);
     if (act === "test") { toast("Connessione in corso…"); const r = await api(`__APP__/api/accounts/${id}/test`, { method: "POST" }); toast(r.ok ? `OK: ${r.folders.length} cartelle (${r.folders.slice(0, 6).join(", ")}…)` : "Errore: " + r.error, 8000); }
     if (act === "del") { if (confirm(`Rimuovere l'account "${acc.name}"? Le email archiviate restano.`)) { await api(`__APP__/api/accounts/${id}`, { method: "DELETE" }); loadAccounts(); } }

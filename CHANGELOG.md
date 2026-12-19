@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.8.0
+
+- In Account IMAP scegli Riconcilia Gmail. Cerca in Tutti i messaggi tramite Message-ID e X-GM-MSGID. Collega gli UID solo con SHA-256 identico e copia locale verificata, senza cancellare o spostare la data di sincronizzazione. Nel riepilogo UID + indica i collegamenti verificati rispetto ai candidati. Differenze anche minime tra Takeout e Gmail lasciano il messaggio scollegato. La verifica Takeout controlla sequenza dei volumi numerati, errori di lettura e file ignorati prima di aggiornare la data. Senza un manifesto non può rilevare un ultimo volume assente. Conferma sempre la completezza.
+- In IMAP accounts choose Reconcile Gmail. It checks All Mail via Message-ID and X-GM-MSGID and links UIDs only after byte-exact SHA-256 and local verification, without deleting or changing the sync date. UID + shows verified links versus candidates. Even minor Takeout differences prevent linking. Takeout checks numbered volume sequences, read errors and skipped files before advancing the checkpoint. Without a manifest it cannot detect a missing final volume. Always confirm completeness.
+
 ## 1.7.0
 
 - Migrazione Light con storico concluso, cartelle del deposito, date dei filtri e certificati. Per i vecchi archivi seleziona i file PKCS#12 originali con nomi univoci e la chiave delle credenziali prima del caricamento. MAX_LIGHT_MESSAGE_MB regola la dimensione degli EML (900 MiB, massimo 950). Prevedi RAM adeguata.

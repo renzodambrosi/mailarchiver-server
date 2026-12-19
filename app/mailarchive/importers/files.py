@@ -69,6 +69,8 @@ class Importer:
     def ingest(self, raw: bytes, vfolder: str, source_path: str, flags=None, internal_date=None):
         locs = [{"vfolder": v, "source_type": "file", "source_path": source_path} for v in self._vfolders(raw, vfolder)]
         if self.gmail_id:
+            if b"\n\n" not in raw and b"\r\n\r\n" not in raw:
+                self.errors+=1
             for loc in locs:
                 loc.update(source_type="takeout",account_id=self.gmail_id)
             if not self.ctx.params.get("takeout_start"):
@@ -415,6 +417,9 @@ def import_tar(imp, fp, vfolder):
                                 if imp.ctx:
                                     imp.ctx.check_cancel()
                         import_file(imp,target,folder)
+                elif imp.gmail_id and path.name.lower()!="archive_browser.html":
+                    imp.errors+=1
+                    if imp.ctx: imp.ctx.log("Takeout: "+entry.name)
             imp.bytes_done=base+source.tell()
     imp.bytes_done=base
     if imp.ctx:
@@ -476,6 +481,7 @@ def import_file(imp: Importer, fp: str, vfolder: str):
         else:
             if imp.ctx:
                 imp.ctx.log(f"ignorato (formato non riconosciuto): {fp}")
+            if imp.gmail_id and not low.endswith("archive_browser.html"): imp.errors+=1
     finally:
         imp.bytes_done += size
         if imp.ctx:
@@ -527,6 +533,8 @@ def run_import_job(ctx: JobCtx):
     ctx.update(total=_walk_size(path), progress=0, message="avvio", force=True)
     imp = Importer(ctx, label_root=vfolder if ctx.params.get("explicit_vfolder") else "Gmail")
     try:
+        if imp.gmail_id:
+            takeout.volumes(path)
         import_path(imp, path, vfolder)
     finally:
         imp.close()

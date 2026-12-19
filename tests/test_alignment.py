@@ -81,7 +81,7 @@ def test_takeout_checkpoint():
     for v in ("2099-01-01T00:00:00Z","2025-01-01","bad"):
         with pytest.raises(ValueError):
             takeout.start(v)
-    imp=Mock(latest=stamp,errors=0,orphans=0,new=0,dup=2)
+    imp=Mock(deleted=0,latest=stamp,errors=0,orphans=0,new=0,dup=2)
     c=Mock()
     params=dict(gmail_identity=dict(host="h",username="u"),gmail_account_id=3)
     assert takeout.finish(c,imp,params).startswith("2025-12-08")
