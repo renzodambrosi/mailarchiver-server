@@ -507,6 +507,8 @@ def _is_export(p: str) -> bool:
 
 from . import connections
 app.include_router(connections.router)
+from . import existing_takeout
+app.include_router(existing_takeout.router)
 
 class AccountReq(BaseModel):
     security: str|None=None

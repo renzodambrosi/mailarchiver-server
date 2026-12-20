@@ -819,7 +819,7 @@ async function loadAccounts() {
     <tr><td>${esc(a.name)}${a.enabled && a.sync_minutes ? `<br><small>↻ ${a.sync_minutes} min</small>` : ""}</td><td>${esc(a.provider)}</td><td>${esc(a.username)}</td><td>${esc(fmtTs(a.last_sync_at))}</td>
       <td>${a.last_error ? `<span class="status-error" title="${esc(a.last_error)}">errore</span>` : a.auth_type === "oauth2_ms" && !a.authorized ? '<span class="status-error">da autorizzare</span>' : "ok"}</td>
       <td>
-        <button data-auto="${a.id}">Automazione</button> <button data-act="sync" data-id="${a.id}">Sincronizza</button> ${a.provider==="gmail"?'<button data-act="reconcile" data-id="'+a.id+'">'+(document.documentElement.lang==="en"?"Reconcile Gmail":"Riconcilia Gmail")+'</button>':""}
+        <button data-auto="${a.id}">Automazione</button> <button data-act="sync" data-id="${a.id}">Sincronizza</button> ${a.provider==="gmail"?'<button data-act="takeout" data-id="'+a.id+'">'+(document.documentElement.lang==="en"?"Link existing Takeout archive":"Associa archivio Takeout esistente")+'</button> <button data-act="reconcile" data-id="'+a.id+'">'+(document.documentElement.lang==="en"?"Reconcile Gmail":"Riconcilia Gmail")+'</button>':""}
         <button data-act="test" data-id="${a.id}">Prova</button>
         ${a.auth_type === "oauth2_ms" ? `<button data-act="oauth" data-id="${a.id}">Autorizza Microsoft</button>` : ""}
         <button data-act="edit" data-id="${a.id}">Modifica</button>
@@ -865,8 +865,66 @@ $("#sync-go").addEventListener("click", async () => {
   } catch (e) { toast(e.message, 8000); }
 });
 
+async function existingTakeout(acc) {
+  const en=document.documentElement.lang==="en";
+  const t=(it,eng)=>en?eng:it;
+  await loadFolders();
+  const dlg=document.createElement("dialog");
+  dlg.style.maxWidth="min(34rem,92vw)";
+  dlg.innerHTML=`<h2>${t("Associa archivio Takeout esistente","Link existing Takeout archive")}</h2>
+    <p><b>${esc(acc.name)} · ${esc(acc.username)}</b></p>
+    <label>${t("Cartella e sottocartelle","Folder and subfolders")} <select required><option value="">—</option></select></label>
+    <p>${t("Solo file già importati con X-Gmail-Labels. Nessuna connessione a Gmail, cancellazione o nuova indicizzazione.","Only imported files with X-Gmail-Labels. No Gmail connection, deletion or reindexing.")}</p>
+    <p role="status"></p><section hidden>
+    <label>${t("Riparti da (ora locale)","Resume from (local time)")} <input type="datetime-local" required></label>
+    <p>${t("La data proposta anticipa di 48 ore l’ultima ricezione Google. La conferma sostituisce la data di ripresa. I messaggi precedenti saranno esclusi dalla sincronizzazione incrementale.","Suggested date is 48 hours before the latest Google receipt. Confirmation replaces the sync cursor. Earlier mail is excluded from incremental sync.")}</p>
+    <label class="chk"><input type="checkbox"> ${t("Confermo che il Takeout è completo e appartiene a","I confirm the Takeout is complete and belongs to")} ${esc(acc.username)}</label></section>
+    <div><button data-run></button> <button data-close>${t("Chiudi","Close")}</button></div>`;
+  const el=s=>dlg.querySelector(s), folder=el("select"), run=el("[data-run]"), status=el("[role=status]");
+  const date=el("[type=datetime-local]"), check=el("[type=checkbox]");
+  for(const path of allFolderPaths())folder.add(new Option(path,path));
+  let preview=null;
+  function reset(){
+    preview=null;check.checked=false;el("section").hidden=true;
+    status.textContent=folder.options.length===1?t("Nessuna cartella disponibile","No folders available"):"";
+    run.textContent=t("Anteprima","Preview");run.disabled=!folder.value;
+  }
+  folder.onchange=reset;reset();
+  el("[data-close]").onclick=()=>dlg.close();
+  dlg.onclose=()=>dlg.remove();
+  run.onclick=async()=>{
+    const apply=preview!==null;
+    if(apply && (!date.reportValidity()||!check.checked)){
+      toast(t("Conferma account e data di ripresa","Confirm the account and resume date"));return;
+    }
+    run.disabled=folder.disabled=check.disabled=date.disabled=true;
+    try{
+      const body={folder:folder.value,username:acc.username};
+      if(apply)Object.assign(body,{preview,confirm:true,since:new Date(date.value).toISOString()});
+      const {job_id}=await api("__APP__/api/accounts/"+acc.id+"/takeout",{method:"POST",body});
+      const job=await waitJob(job_id,j=>status.textContent="#"+job_id+" · "+j.progress+" / "+(j.total??"…"));
+      if(job.status!=="done")throw Error(job.message||job.status);
+      const r=job.result;
+      if(apply){
+        dlg.close();toast(t("Associazione completata. Ripresa dal ","Linked. Resume from ")+fmtTs(r.applied),8000);
+        await loadAccounts();return;
+      }
+      status.textContent=t("Messaggi Takeout","Takeout messages")+": "+r.count+" / "+r.scanned+
+        " · "+t("Con data Google","With Google date")+": "+r.dated+
+        " · "+t("Ultima ricezione","Latest receipt")+": "+(r.latest?fmtTs(r.latest):"—");
+      if(!r.count)return;
+      preview=job_id;el("section").hidden=false;
+      date.value=r.since?toLocalInput(new Date(r.since)):"";
+      run.textContent=t("Conferma associazione","Confirm link");
+    }catch(e){reset();status.textContent=e.message}
+    finally{run.disabled=folder.disabled=check.disabled=date.disabled=false}
+  };
+  document.body.append(dlg);dlg.showModal();
+}
+
 async function accAction(act, id, acc) {
   try {
+    if(act==="takeout")return await existingTakeout(acc);
     if(act==="reconcile"){
       if(!confirm(document.documentElement.lang==="en"?"Read Gmail headers and verify matching archived messages. No deletion.":"Leggere le intestazioni Gmail e verificare i messaggi candidati? Nessuna cancellazione."))return;
       await api("__APP__/api/accounts/"+id+"/sync",{method:"POST",body:{reconcile:true,full:true}});
@@ -999,7 +1057,7 @@ $("#range-form").addEventListener("submit", (e) => {
 });
 
 // ---------------------------------------------------------------- attività
-const JOB_NAMES = { integrity:"Verifica integrità archivio", deposit:"Deposito IMAP", light:"Importazione Light", filter_run: "Azioni del filtro", move_folder: "Spostamento cartella", assign_folder: "Assegnazione cartella", export_selection: "Esportazione selezione", archive_delete: "Eliminazione dall'archivio", vacuum: "Compattazione database", import_path: "Importazione", imap_sync: "Sincronizzazione IMAP", imap_delete: "Cancellazione dal server", export: "Esportazione", import_archive: "Import esportazione", reindex: "Reindicizzazione" };
+const JOB_NAMES = { takeout_link:"Google Takeout · Gmail", integrity:"Verifica integrità archivio", deposit:"Deposito IMAP", light:"Importazione Light", filter_run: "Azioni del filtro", move_folder: "Spostamento cartella", assign_folder: "Assegnazione cartella", export_selection: "Esportazione selezione", archive_delete: "Eliminazione dall'archivio", vacuum: "Compattazione database", import_path: "Importazione", imap_sync: "Sincronizzazione IMAP", imap_delete: "Cancellazione dal server", export: "Esportazione", import_archive: "Import esportazione", reindex: "Reindicizzazione" };
 function jobDetail(j) {
   const d = jobDetail0(j) || "";
   return j.params && j.params.filter ? `filtro «${j.params.filter}»${d ? " · " + d : ""}` : d;

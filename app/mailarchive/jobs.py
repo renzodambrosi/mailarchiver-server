@@ -24,7 +24,7 @@ def enqueue(type_: str, params: dict | None = None) -> int:
                 if not a:
                     raise HTTPException(400,"Parametri non validi")
                 if c.execute("""SELECT 1 FROM jobs WHERE status IN ('queued','running','paused') AND
-                    ((type='import_path' AND params->>'gmail_account_id'=%s) OR
+                    ((type IN ('import_path','takeout_link') AND params->>'gmail_account_id'=%s) OR
                      (type='imap_sync' AND params->>'account_id'=%s))""",(str(aid),str(aid))).fetchone():
                     raise HTTPException(409,"Sincronizzazione già in corso per questo account")
                 params["gmail_identity"]=dict(a)
@@ -133,7 +133,7 @@ def enqueue_sync(c, params):
     if not account:
         raise KeyError(f"account {aid} inesistente")
     existing=c.execute("""SELECT id FROM jobs WHERE (type='imap_sync' AND status IN ('queued','running','paused','filter_pending')
-        AND params->>'account_id'=%s) OR (type='import_path' AND status IN ('queued','running','paused') AND params->>'gmail_account_id'=%s) LIMIT 1""",(str(aid),str(aid))).fetchone()
+        AND params->>'account_id'=%s) OR (type IN ('import_path','takeout_link') AND status IN ('queued','running','paused') AND params->>'gmail_account_id'=%s) LIMIT 1""",(str(aid),str(aid))).fetchone()
     if existing:
         return None
     c.execute("UPDATE accounts SET last_check_at=now() WHERE id=%s",(aid,))

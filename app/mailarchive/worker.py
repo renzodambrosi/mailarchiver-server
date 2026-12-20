@@ -18,6 +18,7 @@ log = logging.getLogger("worker")
 
 def _handlers():
     from .light import migrate
+    from .existing_takeout import run as link_takeout
     from .filters import filter_run_job
 
     from .archive import archive_delete_job, assign_folder_job, export_selection_job, move_folder_job, vacuum_job
@@ -39,6 +40,7 @@ def _handlers():
     return {
         "import_path": run_import_job,
         "light": migrate,
+        "takeout_link": link_takeout,
         "imap_sync": sync_job,
         "imap_delete": delete_job,
         "export": export_job,
