@@ -2,6 +2,8 @@
 
 [Italiano](README.md) · [English manual](Manual.en.rtf) · [Releases](CHANGELOG.md)
 
+Original Mail Archiver Server code is licensed under [AGPL-3.0-only](LICENSE). Third-party components retain their own licenses.
+
 A multi-user mail archive for trusted groups. Each profile has a PostgreSQL database and role, a Linux process with its own UID and private storage. Background jobs run while the browser is closed. Users share the host, containers and Tika. There are no disk quotas. Host administrators have access to the data.
 
 ## Start and update
@@ -9,7 +11,7 @@ A multi-user mail archive for trusted groups. Each profile has a PostgreSQL data
 Install Docker Engine, Compose v2 and OpenSSL. Run from a clone or unpacked release directory.
 
 ```sh
-git clone https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-server.git
+git clone https://github.com/renzodambrosi/mailarchiver-server.git
 cd mailarchiver-server
 ./setup.sh
 docker compose up -d --build

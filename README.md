@@ -2,6 +2,8 @@
 
 [English](README.en.md) · [Manuale RTF](Manuale.it.rtf) · [Versioni](CHANGELOG.md)
 
+Il codice originale di Mail Archiver Server è distribuito con licenza [AGPL-3.0-only](LICENSE). I componenti di terze parti mantengono le rispettive licenze.
+
 Per piccoli gruppi e famiglie. Il menu permette di scegliere tema e lingua, oppure di seguire il browser. Anche i messaggi diagnostici e lo storico delle attività seguono la lingua scelta. Le diciture dei log Docker e le risposte del deposito IMAP sono in inglese. I messaggi di strumenti esterni e provider mantengono la lingua originale. Ogni utente ha un archivio PostgreSQL, un ruolo database, un processo Linux con UID dedicato e cartelle private. Il gateway Python espone una sola porta. L'archivio continua a sincronizzarsi anche quando il browser è chiuso.
 
 ## Avvio
@@ -9,7 +11,7 @@ Per piccoli gruppi e famiglie. Il menu permette di scegliere tema e lingua, oppu
 Servono Docker Engine, Docker Compose v2 e OpenSSL sul computer che prepara la configurazione.
 
 ```sh
-git clone https://nasraid2.tail8dd8c9.ts.net/gitea/renzo.dambrosi/mailarchiver-server.git
+git clone https://github.com/renzodambrosi/mailarchiver-server.git
 cd mailarchiver-server
 ./setup.sh
 docker compose up -d --build
