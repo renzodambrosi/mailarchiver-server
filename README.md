@@ -254,3 +254,7 @@ Dopo un arresto ripartono importazioni da percorso e sincronizzazioni interrotte
 ### 1.9.1
 
 In Account IMAP, accanto a Gmail, scegli «Associa archivio Takeout esistente». Seleziona una cartella, incluse le sottocartelle, e avvia Anteprima. Vengono contati una sola volta i messaggi importati da file con X-Gmail-Labels, escluso il cestino locale. Controlla account e completezza: le intestazioni non provano a chi appartiene la posta. La data proposta è l’ultima ricezione Google meno 48 ore. Puoi correggerla in ora locale. Conferma entro un’ora per sostituire il punto di ripresa. I messaggi più vecchi saranno esclusi dalla sincronizzazione incrementale. Non vengono creati UID IMAP, scaricate email o eseguite cancellazioni. Per account diversi usa cartelle separate. Se hai una sincronizzazione attiva attendi che finisca. Corrette la pulizia delle attività e la gestione delle connessioni PostgreSQL.
+
+### 1.9.2
+
+La decodifica delle immagini per l’OCR avviene in un processo isolato. IMAGE_DECODE_TIMEOUT imposta il limite in secondi (30 di default). Se il decoder si blocca o rileva dati corrotti, la parte viene segnalata in errore e la coda prosegue. I worker di indicizzazione avanzano in modo indipendente. I log riportano gli identificativi della parte e del messaggio. Gli allegati originali restano invariati.
