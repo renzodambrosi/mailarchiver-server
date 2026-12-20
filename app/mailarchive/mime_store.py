@@ -49,9 +49,9 @@ def hdecode(value) -> str:
 
 
 def split_header_body(raw: bytes) -> tuple[bytes, bytes, bytes]:
-    if raw.startswith(b"\r\n"):
+    if raw[:2]==b"\r\n":
         return b"", b"\r\n", raw[2:]
-    if raw.startswith(b"\n"):
+    if raw[:1]==b"\n":
         return b"", b"\n", raw[1:]
     m = _HDR_END.search(raw)
     if not m:
@@ -202,7 +202,7 @@ def _delimiters(body: bytes, boundary: str):
 
 def parse(raw: bytes, path: str = "", lead: bytes = b"", default_ct: str = "text/plain", depth: int = 0) -> Node:
     header_raw, sep, body = split_header_body(raw)
-    node = Node(path=path, header_raw=header_raw, sep=sep, lead=lead)
+    node = Node(path=path, header_raw=bytes(header_raw), sep=sep, lead=bytes(lead))
     _header_info(node, default_ct)
     if depth > 40:
         node.body = body

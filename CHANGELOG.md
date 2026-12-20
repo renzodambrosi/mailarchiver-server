@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.10.0
+
+- Ripresa IMAP allineata a Light, importazione SQLite di grandi messaggi a blocchi, recupero delle attività in sospeso e ripristino facoltativo dello stato dei filtri. Timeout OCR per immagine configurabile.
+- Aligned IMAP cursors, chunked migration of large Light messages, recovery of unfinished jobs and optional filter state restoration. Configurable per-image OCR timeout.
+
 ## 1.9.3
 
 - Sincronizzazione IMAP. Quando lasci il campo data, se manca l’ora, Da assume 00:00:00 e Fino a assume 23:59:59 nel fuso del browser. Gli orari espliciti vengono mantenuti. Gli estremi sono inclusivi al secondo. Un campo data e ora interamente vuoto lascia aperto quel lato dell’intervallo.

@@ -123,7 +123,7 @@ Upload in 8 MiB blocks, up to 150 GiB by default (UPLOAD_MAX_GB). Select the unc
 
 Import EML, EMLX, MSG, mbox, Takeout, PST/OST, ZIP, TAR, Thunderbird profiles with extensionless mailboxes and .sbd trees or Maildir cur/new. MSF indexes alone cannot restore mail. Deleted messages are skipped.
 
-Export a consistent SQLite backup from Light. In an empty profile choose the SQLite file in Import. For Linux or macOS sb1 credentials select the original 32-byte credentials.key first over HTTPS. For unconverted Windows DPAPI, backups without secrets or a missing key, enter credentials again. Message size is limited to 512 MiB for migration. Committed batches survive interruptions. The importer verifies hashes and restores messages, folders, flags, extracted text and supported settings. Review disabled accounts and filters before enabling them. Job history, INI files and external files stay behind.
+Export a consistent SQLite backup from Light. In an empty profile choose the SQLite file in Import. For Linux or macOS sb1 credentials select the original 32-byte credentials.key first over HTTPS. For unconverted Windows DPAPI, backups without secrets or a missing key, enter credentials again. See section 1.10.0 for message size limits. Committed batches survive interruptions. The importer verifies hashes and restores messages, folders, flags, extracted text and supported settings. Completed job history is included. Configure paths and external files separately.
 
 ## Synchronization and migration in 1.1.0
 
@@ -131,7 +131,7 @@ Discovery checks known providers, domain HTTPS Autoconfig, Thunderbird ISPDB and
 
 One sync at a time is allowed per account. Incremental sync starts one hour before the previous successful run began. The original job runs the entire batch of filters. Automatic runs freeze the rules before waiting for indexing. Manual runs use a confirmed preview. Failures stop the batch without rolling back earlier actions.
 
-Light migration and portable backups preserve schedules, retention settings, automatic filter preferences and folder UID state. Imported profiles and rules remain disabled. Review permanent deletion settings and provide any external Light client certificates before enabling accounts.
+Light migration and portable backups preserve schedules, retention settings, automatic filter preferences and folder UID state. New accounts remain disabled. See section 1.10.0 for Light filter settings. Review permanent deletion settings and provide any external Light client certificates before enabling accounts.
 
 ## Updating to 1.2.0
 
@@ -201,7 +201,7 @@ Extended LibreOffice fallback and Office selection. OLE and ZIP detection and OC
 
 ### 1.7.0
 
-Migrate closed jobs, deposit folders, filter dates and client certificates. For legacy profiles select the original uniquely named PKCS#12 files and credentials key before upload. MAX_LIGHT_MESSAGE_MB controls the EML limit (900 MiB, maximum 950). Allow sufficient RAM.
+Migrate closed jobs, deposit folders, filter dates and client certificates. For legacy profiles select the original uniquely named PKCS#12 files and credentials key before upload. See section 1.10.0 for migration limits.
 
 To restore client certificates in Light 1.2.27 on Linux/macOS, export SQLite with credentials over HTTPS. With Light closed, place the database and key in the final data directory and run `python3 tools/light_certificates.py dati/archivio.sqlite dati/credentials.key` with Python 3 and PyNaCl. Only use your own trusted offline backup. This creates private PKCS#12 files beside the database and sets their paths, leaving accounts disabled. Protect this directory and check server settings before enabling accounts. Without a key or with an older paths-only archive you need the original files.
 
@@ -236,3 +236,16 @@ python3 tools/publish.py
 python3 tools/publish.py --publish ../notes.md
 python3 tools/publish.py --verify
 ```
+
+### 1.10.0
+
+**IMAP sync.** When you specify only a start date and the sync succeeds, the next incremental sync resumes from the time that run started. An end date or a sync error leaves the previous checkpoint unchanged.
+
+**Migration from Light.** Choose the SQLite backup under Import and review both options.
+
+- Importing pending jobs without starting them is selected by default. In Jobs, preview matching messages in recovered batches before confirming the filters. To restart a file import, select its path on the server again. Enable the corresponding account before restarting a sync. Restarting creates a new job and does not resume at the original file offset. You can close other suspended jobs. Deletions and exports never restart automatically.
+- Restoring active Light filters requires confirmation. Leave the option unchecked to import disabled filters. Review deletion rules before enabling them. Existing filters with the same name are preserved. New accounts remain disabled.
+
+**Large messages.** Each reconstructed EML defaults to a 4096 MiB limit. If your `.env` still contains `MAX_LIGHT_MESSAGE_MB=900`, change it explicitly to raise the limit. Reconstruction above 32 MiB uses a temporary file. Reserve space in the user’s work directory and in the database. SQLite limits for individual values still apply. `MAX_EXTRACT_BYTES` separately limits indexing.
+
+**OCR.** `OCR_IMAGE_TIMEOUT=30` gives Tesseract 30 seconds per image or page, including language retries. Decoding uses `IMAGE_DECODE_TIMEOUT=30` and overall extraction uses `EXTRACT_TIMEOUT=600`. After updating, run `docker compose up -d --build`.

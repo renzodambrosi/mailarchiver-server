@@ -410,5 +410,13 @@
   "Con Regex usi le espressioni regolari RE2 (massimo 2048 byte) senza distinzione tra maiuscole e minuscole. Esempio: fattura[ ]+[0-9]+. Le ricerche regex su tutto l’archivio possono richiedere tempo.": "Regex uses case-insensitive RE2 regular expressions (up to 2048 bytes). Example: invoice[ ]+[0-9]+. Searching the entire archive with a regex may take some time.",
   "Eliminare definitivamente questo file da Importa? Le email archiviate resteranno intatte.": "Permanently remove this file from Import? Archived messages will be kept.",
   "Seleziona credentials.key di 32 byte": "Select a 32-byte credentials.key file",
-  "Deposito IMAP": "IMAP deposit"
+  "Deposito IMAP": "IMAP deposit",
+  "Sospesa da Light": "On hold from Light",
+  "Attività Light": "Light job",
+  "Riavvia": "Restart",
+  "Chiudi attività": "Close job",
+  "Chiudere questa attività senza eseguirla?": "Close this job without running it?",
+  "Percorso relativo nella cartella di importazione del server": "Relative path under the server import folder",
+  "Riavviare con deduplicazione e senza pulizia IMAP automatica?": "Restart with deduplication and no automatic IMAP cleanup?",
+  "Riattivare i filtri di Light? Le regole potrebbero eliminare automaticamente email anche dal server IMAP.": "Reactivate Light filters? Rules may automatically delete messages, including on the IMAP server."
 }

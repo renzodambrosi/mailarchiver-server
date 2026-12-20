@@ -1,6 +1,6 @@
 {
-  "Password per Light 1.4+ oppure credentials.key per Linux e macOS. Solo le credenziali sono cifrate.":"Password for Light 1.4+ or credentials.key for Linux and macOS. Only credentials are encrypted.",
-"Verifica integrità archivio":"Verify archive integrity",
+  "Password per Light 1.4+ oppure credentials.key per Linux e macOS. Solo le credenziali sono cifrate.": "Password for Light 1.4+ or credentials.key for Linux and macOS. Only credentials are encrypted.",
+  "Verifica integrità archivio": "Verify archive integrity",
   "Archivio": "Archive",
   "Importa": "Import",
   "Se ci sono email nuove e filtri con azioni attive, al termine vai in Attività e scegli Applica filtri oppure Concludi senza filtri. I duplicati sono esclusi.": "If there are new messages and enabled filters with actions, open Jobs after the import and choose Apply filters or Finish without filters. Duplicates are excluded.",
@@ -428,5 +428,8 @@
   "Nessuna associazione": "Do not link",
   "Inizio esportazione Google (facoltativo)": "Google export start (optional)",
   "Confermo che il Takeout è completo e appartiene a questo account.": "I confirm that this Takeout is complete and belongs to this account.",
-  "Se hai più parti, importale insieme in una cartella. Senza data si usa la ricezione Google più recente meno 48 ore. I messaggi precedenti non saranno controllati nella sincronizzazione incrementale. Usa Tutto per verificarli.": "Import all volumes together in one folder. Without a date we use the latest Google delivery time minus 48 hours. Incremental sync skips earlier messages. Use All to check them."
+  "Se hai più parti, importale insieme in una cartella. Senza data si usa la ricezione Google più recente meno 48 ore. I messaggi precedenti non saranno controllati nella sincronizzazione incrementale. Usa Tutto per verificarli.": "Import all volumes together in one folder. Without a date we use the latest Google delivery time minus 48 hours. Incremental sync skips earlier messages. Use All to check them.",
+  "Importa anche le attività in sospeso senza avviarle": "Include unfinished jobs without running them",
+  "Ripristina lo stato attivo dei filtri di Light": "Restore which filters were active in Light",
+  "I filtri attivi potranno eliminare messaggi locali e remoti. Le attività importate richiedono una conferma in Attività.": "Active filters may delete local and remote messages. Confirm imported tasks in Jobs."
 }

@@ -130,12 +130,27 @@ def copy_archive(c,out,ctx):
             if e["purged_at"]:
                 e["purged_headers"]=zlib.compress(e["purged_headers"] or b"")
             else:
-                raw=store.load_raw(cur,eid)
-                if hashlib.sha256(raw).hexdigest()!=e["raw_sha256"]:
-                    raise ValueError(f"Verifica SHA-256 fallita per il messaggio {eid}")
-                e["skel"],e["segs"]=skeleton(raw,out)
-                ctx.bytes+=len(raw)
-                del raw
+                if e["raw_size"]>32*1024**2:
+                    digest=hashlib.sha256()
+                    encoder=zlib.compressobj(3)
+                    compressed=bytearray()
+                    for block in store.iter_raw(cur,eid):
+                        ctx.check_cancel()
+                        digest.update(block)
+                        compressed.extend(encoder.compress(block))
+                    compressed.extend(encoder.flush())
+                    if digest.hexdigest()!=e["raw_sha256"]:
+                        raise ValueError(f"Verifica SHA-256 fallita per il messaggio {eid}")
+                    e["skel"]=bytes(compressed)
+                    ctx.bytes+=e["raw_size"]
+                    del compressed
+                else:
+                    raw=store.load_raw(cur,eid)
+                    if hashlib.sha256(raw).hexdigest()!=e["raw_sha256"]:
+                        raise ValueError(f"Verifica SHA-256 fallita per il messaggio {eid}")
+                    e["skel"],e["segs"]=skeleton(raw,out)
+                    ctx.bytes+=len(raw)
+                    del raw
             put(e)
             for sha in {seg["h"] for seg in e["segs"]}:
                 out.execute("INSERT INTO email_blobs(email_id,sha256) VALUES(?,?)",(eid,sha))

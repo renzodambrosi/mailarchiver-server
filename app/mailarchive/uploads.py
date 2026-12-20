@@ -88,6 +88,9 @@ def migrate(data:dict):
     p=Path(_resolve_import_path("1",str(data["path"])))
     if not p.is_file() or p.suffix.lower() not in (".sqlite",".sqlite3",".db"):
         raise HTTPException(400,"Seleziona un backup SQLite di Mail Archiver Light")
+    restore=data.get("restore_filters") is True
+    if restore and data.get("confirm_filters") is not True:
+        raise HTTPException(400,"Conferma il ripristino dei filtri attivi")
     # Keep keys out of job parameters, logs and exports.
     secret=data.get("key") or ""
     if len(secret)>100:
@@ -101,4 +104,5 @@ def migrate(data:dict):
         raise HTTPException(400,"Parametri non validi")
     if secret or certs or password:
         (Path(settings.data_dir)/nonce).write_text(encrypt({"key":secret,"certs":certs,"password":password}))
-    return {"job_id":jobs.enqueue("light",{"path":str(p),"ticket":nonce,"display":p.name})}
+    return {"job_id":jobs.enqueue("light",{"path":str(p),"ticket":nonce,"display":p.name,
+                "restore_filters":restore,"restore_pending":data.get("restore_pending",True) is True})}

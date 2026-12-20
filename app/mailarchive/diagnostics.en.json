@@ -258,5 +258,8 @@
   "Exchange: {} messaggi da ritentare": "Exchange: {} messages to retry",
   "Estrazione ZIP": "Extracting ZIP",
   "Regole cambiate, pulizia sospesa": "Settings changed, cleanup skipped",
-  "Exchange: altri {} avvisi omessi": "Exchange: {} more notices omitted"
+  "Exchange: altri {} avvisi omessi": "Exchange: {} more notices omitted",
+  "Conferma il ripristino dei filtri attivi": "Confirm restoring active filters",
+  "Abilita prima l’account IMAP": "Enable the IMAP account first",
+  "{} messaggi, {} nuovi. Filtri attivi ripristinati: {}. Attività sospese: {}. Account senza credenziali: {}": "{} messages, {} new. Active filters restored: {}. Jobs on hold: {}. Accounts without credentials: {}"
 }

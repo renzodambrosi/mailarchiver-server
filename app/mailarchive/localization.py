@@ -27,7 +27,7 @@ def _localized(name,en):
         def replace(m):
             raw=m.group()
             key=raw.strip()
-            if key.startswith("Carica il backup SQLite"):return "Upload the SQLite backup or enter its server path. For Linux and macOS credentials also choose credentials.key. On Windows first use tools/windows_migration.py with your original profile. Without the key you need to reauthorize accounts. Imported accounts and filters stay disabled."
+            if key.startswith("Carica il backup SQLite"):return "Upload the SQLite backup or enter its server path. For Linux and macOS credentials also choose credentials.key. On Windows first use tools/windows_migration.py with your original profile. Without the key you need to reauthorize accounts. New accounts stay disabled. Filters stay disabled unless you explicitly restore their active state."
             if key.startswith(": immagini, documenti"):return ": images, Office files or PDF scans processed by optical character recognition."
             if key.startswith("Si apre la pagina"):return "Microsoft sign-in opens in another tab. Complete authorization and return to Mail Archiver."
             return raw.replace(key,labels[key]) if key in labels else raw

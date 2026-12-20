@@ -126,7 +126,7 @@ def finish(job_id: int, status: str, message: str = "", result=None, log_tail: s
         c.commit()
 
 
-def enqueue_sync(c, params):
+def enqueue_sync(c, params, *, cleanup=True):
     """Serialize checks and insertion on the same account, even across processes."""
     aid=params["account_id"]
     account=c.execute("SELECT * FROM accounts WHERE id=%s FOR UPDATE",(aid,)).fetchone()
@@ -137,7 +137,7 @@ def enqueue_sync(c, params):
     if existing:
         return None
     c.execute("UPDATE accounts SET last_check_at=now() WHERE id=%s",(aid,))
-    params["retention"]=retention_snapshot(account)
+    params["retention"]=retention_snapshot(account) if cleanup else None
     return c.execute("INSERT INTO jobs(type,params) VALUES('imap_sync',%s) RETURNING id",
                      (Jsonb(params),)).fetchone()["id"]
 

@@ -239,7 +239,7 @@ def email_detail(eid: int):
                FROM email_locations l LEFT JOIN accounts a ON a.id=l.account_id WHERE email_id=%s ORDER BY l.id""",
             (eid,),
         ).fetchall()
-        root = load_tree(cur, eid)
+        root = load_tree(cur, eid,"view")
         if not e["seen"]:
             cur.execute("UPDATE emails SET seen=true WHERE id=%s", (eid,))
             c.commit()
@@ -277,7 +277,7 @@ def email_html(eid: int, remote: int = 0):
     from .store import body_nodes
 
     with db.conn() as c, c.cursor() as cur:
-        root = load_tree(cur, eid)
+        root = load_tree(cur, eid,"view")
         purged = cur.execute("SELECT preview FROM emails WHERE id=%s AND purged_at IS NOT NULL",
                              (eid,)).fetchone() if root is None else None
     if root is None and purged is not None:
@@ -314,21 +314,34 @@ def email_html(eid: int, remote: int = 0):
     return HTMLResponse(body, headers={"Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff"})
 
 
+def stream_email(eid,source=False):
+    from fastapi.responses import StreamingResponse
+    from .store import iter_raw
+    with db.conn() as c:
+        row=c.execute("SELECT subject,purged_at,raw_size FROM emails WHERE id=%s",(eid,)).fetchone()
+        if not row:
+            raise HTTPException(404)
+        if row["purged_at"]:
+            raise PurgedError("Email nel cestino locale")
+    def blocks():
+        with db.conn() as c,c.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            yield from iter_raw(cur,eid)
+    headers={"X-Content-Type-Options":"nosniff","Content-Length":str(row["raw_size"])}
+    if not source:
+        name=re.sub(r"[^a-zA-Z0-9._ -]+","_",row["subject"] or "email")[:80].strip() or "email"
+        headers["Content-Disposition"]=f'attachment; filename="{eid}-{name}.eml"'
+    return StreamingResponse(blocks(),media_type="text/plain" if source else "message/rfc822",headers=headers)
+
+
 @app.get("/api/emails/{eid}/eml")
-def email_eml(eid: int):
-    with db.conn() as c, c.cursor() as cur:
-        raw = load_raw(cur, eid)
-        subj = cur.execute("SELECT subject FROM emails WHERE id=%s", (eid,)).fetchone()["subject"]
-    name = re.sub(r"[^\w\-. ]+", "_", subj or "email")[:80].strip() or "email"
-    return Response(raw, media_type="message/rfc822",
-                    headers={"Content-Disposition": f'attachment; filename="{eid}-{name}.eml"'})
+def email_eml(eid:int):
+    return stream_email(eid)
 
 
 @app.get("/api/emails/{eid}/source")
-def email_source(eid: int):
-    with db.conn() as c, c.cursor() as cur:
-        raw = load_raw(cur, eid)
-    return Response(raw, media_type="text/plain; charset=utf-8", headers={"X-Content-Type-Options": "nosniff"})
+def email_source(eid:int):
+    return stream_email(eid,True)
 
 
 @app.get("/api/emails/{eid}/parts/{path}/preview")
@@ -364,11 +377,23 @@ def preview_attachment(eid:int,path:str,page:int=1):
 @app.get("/api/emails/{eid}/parts/{path}")
 def email_part(eid: int, path: str, inline: int = 0):
     if path=="root": path=""
+    from .store import attachment_blocks
+    from fastapi.responses import StreamingResponse
     with db.conn() as c, c.cursor() as cur:
-        try:
-            meta, data = part_content(cur, eid, path)
-        except KeyError:
-            raise HTTPException(404) from None
+        meta=cur.execute("""SELECT content_type, filename, charset, cte, enc_params FROM mime_parts
+            WHERE email_id=%s AND path=%s""",(eid,path)).fetchone()
+        if not meta:
+            raise HTTPException(404)
+        chunks=(meta["enc_params"] or {}).get("chunks")
+        if chunks and meta["cte"] in ("","7bit","8bit","binary","base64",None):
+            def stream():
+                with db.conn() as conn,conn.cursor() as reader:
+                    reader.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                    yield from attachment_blocks(reader,eid,path,chunks,meta["cte"])
+            response,data=StreamingResponse,stream()
+        else:
+            response=Response
+            meta,data=part_content(cur,eid,path)
     ct = meta["content_type"] or "application/octet-stream"
     fn = meta["filename"] or f"parte-{path}"
     safe_inline = inline and (ct.startswith("image/") and ct != "image/svg+xml" or ct in ("application/pdf", "text/plain"))
@@ -377,7 +402,7 @@ def email_part(eid: int, path: str, inline: int = 0):
     from urllib.parse import quote
 
     disp = "inline" if safe_inline else "attachment"
-    return Response(data, media_type=ct if safe_inline else "application/octet-stream", headers={
+    return response(data, media_type=ct if safe_inline else "application/octet-stream", headers={
         "Content-Disposition": f"{disp}; filename*=UTF-8''{quote(fn)}",
         "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; img-src 'self'",
     })
@@ -1067,7 +1092,7 @@ def list_jobs(limit: int = 50):
     with db.conn() as c:
         rows = c.execute(
             """SELECT id,type,metrics,pause_requested,(params - 'ticket' - 'email_ids') || jsonb_build_object('count',jsonb_array_length(CASE WHEN jsonb_typeof(params->'email_ids')='array' THEN params->'email_ids' ELSE '[]' END)) AS params,status,progress, total, message, result, created_at, started_at, finished_at
-               FROM jobs WHERE status <> 'cleared' ORDER BY (status IN ('waiting','filter_pending','paused','running')) DESC,id DESC LIMIT %s""", (limit,)).fetchall()
+               FROM jobs WHERE status <> 'cleared' ORDER BY (status IN ('held','waiting','filter_pending','paused','running')) DESC,id DESC LIMIT %s""", (limit,)).fetchall()
     return [job(row) for row in rows]
 
 
@@ -1103,6 +1128,40 @@ def get_job(jid: int):
         raise HTTPException(404)
     j["params"].pop("ticket",None)
     return job(j)
+
+
+@app.post("/api/jobs/{jid}/recover")
+def recover_light_job(jid:int,data:dict):
+    """Restart only explicitly confirmed, non-destructive work using local resources."""
+    with db.conn() as c:
+        row=c.execute("""SELECT params FROM jobs WHERE id=%s AND type='light_pending'
+                          AND status='held' FOR UPDATE""",(jid,)).fetchone()
+        if not row:
+            raise HTTPException(409,"Attività non più in attesa")
+        old=row["params"]
+        new=None
+        if data.get("action")=="restart" and data.get("confirm") is True:
+            if old.get("account_id") and old["original_type"]=="imap_sync":
+                params={k:old[k] for k in ("account_id","date_from","date_to") if k in old}
+                if not c.execute("SELECT id FROM accounts WHERE id=%s AND enabled",(params["account_id"],)).fetchone():
+                    raise HTTPException(409,"Abilita prima l’account IMAP")
+                new=jobs.enqueue_sync(c,params,cleanup=False)
+                if new is None:
+                    raise HTTPException(409,"Sincronizzazione in corso")
+            elif old["original_type"]=="import_path" and data.get("path"):
+                path=_resolve_import_path("1",str(data["path"]))
+                if not os.path.exists(path):
+                    raise HTTPException(404,"percorso inesistente")
+                from psycopg.types.json import Jsonb
+                params={"path":path,"display":os.path.basename(path),"vfolder":"Import/"+os.path.basename(path)}
+                new=c.execute("INSERT INTO jobs(type,params) VALUES('import_path',%s) RETURNING id",
+                              (Jsonb(params),)).fetchone()["id"]
+            else:
+                raise HTTPException(400,"Parametri non validi")
+        elif data.get("action")!="close":
+            raise HTTPException(400,"Parametri non validi")
+        c.execute("UPDATE jobs SET status='cancelled',finished_at=now() WHERE id=%s",(jid,))
+        return {"job_id":new}
 
 
 @app.post("/api/jobs/{jid}/cancel")

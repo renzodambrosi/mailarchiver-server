@@ -146,8 +146,8 @@ Con `OIDC_AUTO_CREATE=true` ogni identità accettata dal client può creare al p
 1. Da Light esporta una copia SQLite coerente, scegliendo se includere le credenziali. Conserva l'originale. Evita la copia del solo file di un database aperto in modalità WAL.
 2. Entra con l'utente di destinazione. In **Importa** scegli il file SQLite. In alternativa copialo in `storage/<id>/import/` e indica il percorso relativo nel riquadro Migrazione.
 3. Per ripristinare anche i segreti in formato sb1 di Linux e macOS scegli il file binario originale `credentials.key` di 32 byte nella sezione Migrazione **prima** di avviare il caricamento. Usa HTTPS. La chiave viene cifrata per il passaggio al worker e rimossa alla presa in carico. Senza chiave, con backup senza segreti o senza conversione Windows, importa solo SQLite e reinserisci le password o ripeti OAuth.
-4. Controlla Attività. Il worker verifica dimensioni e SHA-256 delle email, ricostruisce le parti e gli indici PostgreSQL e recupera i testi già estratti, i riferimenti alle cartelle, i flag, il cestino locale, gli account e le regole. I nuovi account e filtri importati sono disattivati. Rivedi le regole, le modalità di esportazione e gli intervalli prima di attivarli. I formati di azione specifici di Light potrebbero richiedere di ricreare la regola.
-5. Il trasferimento lavora a lotti di 100. In caso di interruzione, i lotti già salvati restano disponibili. Ripeti l'importazione nello stesso archivio per deduplicare per hash. Usa preferibilmente un profilo vuoto. La cronologia dei lavori, la configurazione INI e i file esterni non vengono trasferiti. Il limite di ricostruzione per singolo messaggio è 512 MiB.
+4. Controlla Attività. Il worker verifica dimensioni e SHA-256 delle email, ricostruisce le parti e gli indici PostgreSQL e recupera i testi già estratti, i riferimenti alle cartelle, i flag, il cestino locale, gli account e le regole. I nuovi account sono disattivati. Puoi scegliere se ripristinare lo stato dei filtri. Rivedi le regole, le modalità di esportazione e gli intervalli prima di attivarli. I formati di azione specifici di Light potrebbero richiedere di ricreare la regola.
+5. Il trasferimento lavora a lotti di 100. In caso di interruzione, i lotti già salvati restano disponibili. Ripeti l'importazione nello stesso archivio per deduplicare per hash. Usa preferibilmente un profilo vuoto. La cronologia delle attività concluse viene importata. Configura separatamente i percorsi e i file esterni.
 
 I caricamenti sono divisi in blocchi da 8 MiB. Il limite predefinito per file è 150 GiB, configurabile con `UPLOAD_MAX_GB`. Dopo una pausa o una disconnessione seleziona di nuovo lo stesso file e premi Carica e importa. Evita modifiche al file tra i tentativi. I file caricati restano in import. Usa **Elimina file** nella cartella personale dopo aver controllato l’esito. La conferma rimuove definitivamente il file sorgente e conserva le email archiviate. I file in uso sono protetti anche durante la pausa. Servono spazio per i file, il database e gli indici. I TGZ con mbox, mbox.gz, EML, EMLX e MSG si leggono in sequenza. ZIP, PST e formati che richiedono un percorso possono usare spazio temporaneo aggiuntivo.
 
@@ -157,7 +157,7 @@ Il rilevamento prova i profili noti, Autoconfig HTTPS del dominio, Thunderbird I
 
 Ogni account ammette una sincronizzazione alla volta. Il controllo incrementale riparte un’ora prima dell’inizio dell’ultima sincronizzazione riuscita. L’attività mantiene lo stesso identificativo durante i filtri. Le sincronizzazioni automatiche memorizzano le regole prima dell’attesa per l’indicizzazione. Con esecuzione manuale controlla l’anteprima. Un errore interrompe il lotto senza annullare le azioni già svolte.
 
-Migrazione Light e backup portabile conservano intervalli, regole di pulizia, impostazioni dei filtri automatici e stato UID delle cartelle. Gli account nuovi e i filtri importati restano disattivati. Controlla in particolare le eliminazioni definitive e ricarica eventuali certificati esterni di Light. L’aggiornamento non modifica le impostazioni degli account già presenti.
+Migrazione Light e backup portabile conservano intervalli, regole di pulizia, impostazioni dei filtri automatici e stato UID delle cartelle. I nuovi account restano disattivati. Per i filtri di Light vedi la sezione 1.10.0. Controlla in particolare le eliminazioni definitive e ricarica eventuali certificati esterni di Light. L’aggiornamento non modifica le impostazioni degli account già presenti.
 
 ## Aggiornamento alla 1.2.0
 
@@ -241,7 +241,7 @@ Estesi il recupero LibreOffice e la selezione Office. Riconoscimento da contenit
 
 ### 1.7.0
 
-Migrazione Light con storico concluso, cartelle del deposito, date dei filtri e certificati. Per i vecchi archivi seleziona i file PKCS#12 originali con nomi univoci e la chiave delle credenziali prima del caricamento. MAX_LIGHT_MESSAGE_MB regola la dimensione degli EML (900 MiB, massimo 950). Prevedi RAM adeguata.
+Migrazione Light con storico concluso, cartelle del deposito, date dei filtri e certificati. Per i vecchi archivi seleziona i file PKCS#12 originali con nomi univoci e la chiave delle credenziali prima del caricamento. Per i limiti di migrazione vedi la sezione 1.10.0.
 
 Per riportare i certificati in Light 1.2.27 su Linux/macOS, esporta SQLite con credenziali su HTTPS. Dopo aver copiato database e chiave nella cartella dati definitiva, a programma chiuso, con Python 3 e PyNaCl esegui `python3 tools/light_certificates.py dati/archivio.sqlite dati/credentials.key`. Usa solo una tua copia di backup. Il comando estrae file PKCS#12 privati accanto al database e imposta i percorsi mantenendo gli account disattivati. Proteggi la cartella e controlla i server prima di riattivare gli account. Senza chiave o con un vecchio archivio che contiene solo percorsi, servono i file originali.
 
@@ -276,3 +276,16 @@ python3 tools/publish.py
 python3 tools/publish.py --publish ../notes.md
 python3 tools/publish.py --verify
 ```
+
+### 1.10.0
+
+**Sincronizzazione IMAP.** Se indichi solo la data iniziale e la sincronizzazione termina senza errori, la prossima sincronizzazione incrementale riparte dall’ora di avvio di quella appena conclusa. Se imposti anche una data finale o si verifica un errore, il punto di ripresa resta invariato.
+
+**Migrazione da Light.** In Importa scegli il backup SQLite. Prima di procedere controlla le due opzioni.
+
+- **Importa anche le attività in sospeso senza avviarle** è selezionata per impostazione predefinita. In Attività puoi esaminare le corrispondenze dei lotti recuperati e confermare i filtri. Per riavviare un’importazione da file seleziona di nuovo il percorso sul server. Per la sincronizzazione abilita prima l’account corrispondente. Il riavvio è una nuova operazione e non riprende dalla posizione esatta nel file originale. Puoi chiudere le altre attività sospese. Le cancellazioni e le esportazioni non ripartono automaticamente.
+- **Ripristina lo stato attivo dei filtri di Light** richiede una conferma. Se lasci la casella vuota i filtri importati restano disattivati. Controlla le regole di cancellazione prima di riattivarle. I filtri già presenti con lo stesso nome non vengono sovrascritti. I nuovi account restano disattivati.
+
+**Messaggi grandi.** Il limite predefinito per singolo EML ricostruito è di 4096 MiB. Se il tuo file `.env` contiene ancora `MAX_LIGHT_MESSAGE_MB=900`, cambia esplicitamente il valore per aumentarlo. Oltre 32 MiB la ricostruzione usa un file temporaneo. Prevedi spazio libero nella cartella di lavoro dell’utente e nel database. Restano i limiti di SQLite per i singoli valori e il limite separato `MAX_EXTRACT_BYTES` per l’indicizzazione.
+
+**OCR.** `OCR_IMAGE_TIMEOUT=30` assegna a Tesseract 30 secondi per immagine o pagina, compresi i tentativi in lingue diverse. La decodifica usa `IMAGE_DECODE_TIMEOUT=30` e l’estrazione complessiva usa `EXTRACT_TIMEOUT=600`. Dopo l’aggiornamento esegui `docker compose up -d --build`.

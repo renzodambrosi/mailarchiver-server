@@ -17,6 +17,8 @@ log = logging.getLogger(__name__)
 
 INLINE_MAX = 2048  # foglie più piccole restano inline (body_raw)
 TSV_MAX = 500_000
+LARGE_LEAF = 16 * 1024**2
+CHUNK = 4 * 1024**2
 
 
 def sha256(b: bytes) -> str:
@@ -165,7 +167,7 @@ def _put_blob(cur, data: bytes) -> str:
 
 
 def store_message(cur, raw: bytes, locations: list[dict] | None = None, internal_date=None,
-                  extracted: dict | None = None, flags: dict | None = None, by_hash=False) -> tuple[int, bool]:
+                  extracted: dict | None = None, flags: dict | None = None, by_hash=False, check=lambda:None) -> tuple[int, bool]:
     """Archivia un messaggio. Ritorna (email_id, nuovo?)."""
     h = sha256(raw)
     cur.execute("SELECT id FROM emails WHERE raw_sha256=%s", (h,))
@@ -175,6 +177,21 @@ def store_message(cur, raw: bytes, locations: list[dict] | None = None, internal
         return row["id"], False
 
     root = ms.parse(raw)
+    large={}
+    if isinstance(raw,memoryview):
+        exact=hashlib.sha256()
+        for block in root._render_iter():
+            exact.update(block)
+        if exact.hexdigest()!=h:
+            raise ValueError("MIME reconstruction failed")
+        for node in root.walk():
+            if node.kind=="leaf":
+                if len(node.body)>LARGE_LEAF:
+                    large[node.path]=node.body
+                    # A bounded excerpt is sufficient for the body viewer.
+                    node.body=bytes(node.body[:TSV_MAX]) if node.maintype=="text" and not node.is_attachment else b""
+                else:
+                    node.body=bytes(node.body)
     hdr = root.hdr
     message_id = hdr.get("Message-ID") or hdr.get("Message-Id")
     msgid_norm = normalize_msgid(message_id)
@@ -207,7 +224,7 @@ def store_message(cur, raw: bytes, locations: list[dict] | None = None, internal
     att_names = ", ".join(n.filename or f"senza-nome.{n.content_type.split('/')[-1]}" for n in atts)
 
     fallback = None
-    if root.render() != raw:  # non dovrebbe mai accadere: rete di sicurezza
+    if not isinstance(raw,memoryview) and root.render() != raw:  # non dovrebbe mai accadere: rete di sicurezza
         log.warning("Inexact reconstruction, retaining the entire original")
         fallback = _put_blob(cur, raw)
 
@@ -243,7 +260,17 @@ def store_message(cur, raw: bytes, locations: list[dict] | None = None, internal
             decoded = n.decoded()
             size = len(decoded)
             comp = ms.compact_leaf(n.body, n.cte) if len(n.body) >= INLINE_MAX else None
-            if comp:
+            if n.path in large:
+                wire=large[n.path]
+                size=len(wire)
+                if n.cte=="base64":
+                    # Count alphabet bytes without decoding the entire attachment.
+                    chars=sum(len(bytes(wire[i:i+CHUNK]).translate(None,b" \t\n\r="))
+                              for i in range(0,len(wire),CHUNK))
+                    size=chars*3//4
+                enc=Jsonb({"chunks":(len(wire)+CHUNK-1)//CHUNK})
+                body_raw=n.body
+            elif comp:
                 blob_sha = _put_blob(cur, comp[0])
                 enc = Jsonb(comp[1])
             else:
@@ -263,6 +290,8 @@ def store_message(cur, raw: bytes, locations: list[dict] | None = None, internal
             if ex and id(n) not in body_ids:
                 status = ex.get("status") or "done"
                 text, tlang, method, ocr = ex.get("text"), ex.get("lang"), ex.get("method"), bool(ex.get("ocr"))
+        if n.path in large and size>settings.max_extract_bytes and status=="pending":
+            status="skipped"
         is_body = id(n) in body_ids
         cur.execute(
             """INSERT INTO mime_parts (email_id, path, parent_path, kind, header_raw, sep, lead, preamble, tail,
@@ -278,6 +307,11 @@ def store_message(cur, raw: bytes, locations: list[dict] | None = None, internal
                 is_body or text is None, text, TSV_MAX,
             ),
         )
+        if n.path in large:
+            for seq,i in enumerate(range(0,len(wire),CHUNK)):
+                check()
+                cur.execute("INSERT INTO mime_body_chunks(email_id,path,seq,data) VALUES (%s,%s,%s,%s)",
+                            (email_id,n.path,seq,wire[i:i+CHUNK]))
     add_locations(cur, email_id, locations)
     return email_id, True
 
@@ -301,7 +335,33 @@ def leaf_body(row: dict, blobs: dict) -> bytes:
     return b""
 
 
-def load_tree(cur, email_id: int) -> ms.Node | None:
+def body_chunks(cur,eid,path,count):
+    for seq in range(count):
+        cur.execute("SELECT data FROM mime_body_chunks WHERE email_id=%s AND path=%s AND seq=%s",(eid,path,seq))
+        row=cur.fetchone()
+        if not row:
+            raise ValueError("Missing MIME chunk")
+        yield bytes(row["data"])
+
+
+def attachment_blocks(cur,eid,path,chunks,cte):
+    """Stream identity and base64 bodies without splitting a base64 quartet."""
+    import base64
+    pending=b""
+    for block in body_chunks(cur,eid,path,chunks):
+        if cte!="base64":
+            yield block
+            continue
+        data=pending+block.translate(None,b" \t\n\r")
+        stop=len(data)//4*4
+        if stop:
+            yield base64.b64decode(data[:stop])
+        pending=data[stop:]
+    if pending:
+        yield ms.decode_body(pending,cte)
+
+
+def load_tree(cur, email_id: int, mode="full") -> ms.Node | None:
     cur.execute(
         """SELECT path, parent_path, kind, header_raw, sep, lead, preamble, tail, body_raw, blob_sha256, enc_params,
                   content_type, charset, filename, disposition, content_id, cte
@@ -323,7 +383,12 @@ def load_tree(cur, email_id: int) -> ms.Node | None:
         )
         n.hdr = ms.parse_headers(n.header_raw, n.sep)
         if n.kind == "leaf":
-            n.body = leaf_body(r, blobs)
+            chunks=(r["enc_params"] or {}).get("chunks")
+            if chunks and mode!="view":
+                blocks=body_chunks(cur,email_id,r["path"],chunks)
+                n.body=blocks if mode=="stream" else b"".join(blocks)
+            else:
+                n.body = leaf_body(r, blobs)
         nodes[n.path] = n
         if r["parent_path"] is None:
             root = n
@@ -337,6 +402,10 @@ class PurgedError(Exception):
 
 
 def load_raw(cur, email_id: int) -> bytes:
+    return b"".join(iter_raw(cur,email_id))
+
+
+def iter_raw(cur,email_id):
     cur.execute("SELECT raw_fallback, purged_at FROM emails WHERE id=%s", (email_id,))
     row = cur.fetchone()
     if row is None:
@@ -344,9 +413,15 @@ def load_raw(cur, email_id: int) -> bytes:
     if row["purged_at"]:
         raise PurgedError(f"email {email_id}: contenuto eliminato (cestino locale)")
     if row["raw_fallback"]:
-        return _fetch_blobs(cur, [row["raw_fallback"]])[row["raw_fallback"]]
-    root = load_tree(cur, email_id)
-    return root.render() if root else b""
+        yield _fetch_blobs(cur, [row["raw_fallback"]])[row["raw_fallback"]]
+        return
+    root=load_tree(cur,email_id,"stream")
+    if root:
+        for part in root._render_iter():
+            if isinstance(part,bytes):
+                yield part
+            else:
+                yield from part
 
 
 def part_content(cur, email_id: int, path: str) -> tuple[dict, bytes]:
@@ -363,6 +438,10 @@ def part_content(cur, email_id: int, path: str) -> tuple[dict, bytes]:
         node = next(n for n in root.walk() if n.path == path)
         data = b"".join(c.lead + c.render() for c in node.children) if node.kind == "message" else node.render()
         return r, data
+    chunks=(r["enc_params"] or {}).get("chunks")
+    if chunks:
+        wire=b"".join(body_chunks(cur,email_id,path,chunks))
+        return r,ms.decode_body(wire,r["cte"] or "")
     if r["blob_sha256"] and r["enc_params"]:
         data = _fetch_blobs(cur, [r["blob_sha256"]])[r["blob_sha256"]]
         return r, data
@@ -374,7 +453,10 @@ def verify_email(cur, email_id: int) -> bool:
     if row is None:
         return False
     try:
-        return sha256(load_raw(cur, email_id)) == row["raw_sha256"]
+        digest=hashlib.sha256()
+        for block in iter_raw(cur,email_id):
+            digest.update(block)
+        return digest.hexdigest()==row["raw_sha256"]
     except Exception:  # noqa: BLE001
         log.exception("Verifying message %s", email_id)
         return False

@@ -59,8 +59,17 @@ try:
     assert api("search",{})["total"]==3
     assert not api("exports")
     url=f"jobs/{j}/filters/"
-    time.sleep(6)
-    preview=api(url+"preview",{})
+    deadline = time.monotonic() + 90
+    while True:
+        response = s.post(base + "/api/" + url + "preview", json={})
+        if response.status_code != 409 or response.json().get("detail") not in (
+            "Address indexing in progress", "Indicizzazione indirizzi in corso"
+        ):
+            response.raise_for_status()
+            preview = response.json()
+            break
+        assert time.monotonic() < deadline, "Address indexing timeout"
+        time.sleep(1)
     assert [i["count"] for i in preview["items"]]==[3,0],preview
     assert s.post(base+"/api/"+url+"apply",json=dict(token="stale")).status_code==409
     api(url+"apply",dict(token=preview["token"]))

@@ -31,7 +31,7 @@ LABELS = {"assign": "Assegna a cartella", "export": "Esporta in un file", "adel"
           "del": "Elimina dal server IMAP"}
 
 
-def validate_action(action: str, params: dict | None) -> dict:
+def validate_action(action: str, params: dict | None, connection=None) -> dict:
     p = dict(params or {})
     if action not in ACTIONS:
         raise ValueError("azione non valida")
@@ -48,7 +48,8 @@ def validate_action(action: str, params: dict | None) -> dict:
     if action == "adel":
         return {"mode": "full" if p.get("mode") == "full" else "purge"}
     if action == "del":
-        with db.conn() as c:
+        from contextlib import nullcontext
+        with (nullcontext(connection) if connection is not None else db.conn()) as c:
             if not c.execute("SELECT 1 FROM accounts WHERE id=%s", (int(p.get("account_id") or 0),)).fetchone():
                 raise ValueError("account IMAP non valido")
         if p.get("mode") not in ("trash", "permanent"):
@@ -62,7 +63,7 @@ def is_terminal(a: dict) -> bool:
     return a["type"] == "adel" or (a["type"] == "del" and bool((a.get("params") or {}).get("delete_local")))
 
 
-def validate_actions(actions: list) -> list:
+def validate_actions(actions: list, connection=None) -> list:
     out = []
     if len(actions) > MAX_ACTIONS:
         raise ValueError(f"al massimo {MAX_ACTIONS} azioni per filtro")
@@ -72,7 +73,7 @@ def validate_actions(actions: list) -> list:
             raise ValueError("azione non valida")
         if out and is_terminal(out[-1]):
             raise ValueError("dopo un'azione che elimina le email dall'archivio non si possono aggiungere altre azioni")
-        out.append({"type": t, "params": validate_action(t, a.get("params"))})
+        out.append({"type": t, "params": validate_action(t, a.get("params"),connection)})
     return out
 
 

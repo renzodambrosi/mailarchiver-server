@@ -4,7 +4,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtBytes = (n) => { if (n == null) return ""; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; };
 // istanti del server (ISO con fuso) mostrati nell'ora locale del browser
-const STATUS_IT = { waiting:"In attesa di conferma",filter_pending:"In attesa di indicizzazione",paused:"In pausa", queued: "In coda", running: "In corso", done: "Completato", error: "Errore", cancelled: "Annullato" };
+const STATUS_IT = { held:"Sospesa da Light", waiting:"In attesa di conferma",filter_pending:"In attesa di indicizzazione",paused:"In pausa", queued: "In coda", running: "In corso", done: "Completato", error: "Errore", cancelled: "Annullato" };
 const statusLabel = (st) => STATUS_IT[st] || st;
 const fmtTs = (s) => { if (!s) return ""; const d = new Date(s); if (isNaN(d)) return s.replace("T", " ").slice(0, 16); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
@@ -1099,8 +1099,9 @@ $("#range-form").addEventListener("submit", (e) => {
 });
 
 // ---------------------------------------------------------------- attività
-const JOB_NAMES = { takeout_link:"Google Takeout · Gmail", integrity:"Verifica integrità archivio", deposit:"Deposito IMAP", light:"Importazione Light", filter_run: "Azioni del filtro", move_folder: "Spostamento cartella", assign_folder: "Assegnazione cartella", export_selection: "Esportazione selezione", archive_delete: "Eliminazione dall'archivio", vacuum: "Compattazione database", import_path: "Importazione", imap_sync: "Sincronizzazione IMAP", imap_delete: "Cancellazione dal server", export: "Esportazione", import_archive: "Import esportazione", reindex: "Reindicizzazione" };
+const JOB_NAMES = { light_pending:"Attività Light", takeout_link:"Google Takeout · Gmail", integrity:"Verifica integrità archivio", deposit:"Deposito IMAP", light:"Importazione Light", filter_run: "Azioni del filtro", move_folder: "Spostamento cartella", assign_folder: "Assegnazione cartella", export_selection: "Esportazione selezione", archive_delete: "Eliminazione dall'archivio", vacuum: "Compattazione database", import_path: "Importazione", imap_sync: "Sincronizzazione IMAP", imap_delete: "Cancellazione dal server", export: "Esportazione", import_archive: "Import esportazione", reindex: "Reindicizzazione" };
 function jobDetail(j) {
+  if(j.type==="light_pending")return "#"+j.params.original_id+" · "+j.params.original_type+" · "+j.params.original_status;
   const d = jobDetail0(j) || "";
   return j.params && j.params.filter ? `filtro «${j.params.filter}»${d ? " · " + d : ""}` : d;
 }
@@ -1322,6 +1323,10 @@ $("#stats").addEventListener("click", () => showTab("export"));
 pollOnce(refreshStats); pollOnce(refreshBadge); loadFolders(); doSearch();
 
 function jobControls(j){
+  if(j.status==="held"){
+    const restart=j.params.account_id?"sync":j.params.original_type==="import_path"?"file":"";
+    return `<div>${restart?`<button data-batch="restart-${restart}" data-id="${j.id}">Riavvia</button>`:""} <button data-batch="close-held" data-id="${j.id}">Chiudi attività</button></div>`;
+  }
   if(j.status==="waiting")return `<div><button data-batch="preview" data-id="${j.id}">Applica filtri</button> <button data-batch="skip" data-id="${j.id}">Concludi senza filtri</button></div>`;
   if(!["running","paused"].includes(j.status)||!["light","import_path","import_archive","imap_sync","integrity"].includes(j.type))return "";
   const m=j.metrics||{};
@@ -1333,7 +1338,13 @@ $("#jobs-table").addEventListener("click",async e=>{
   const request=(suffix,body={})=>api(base+suffix,{method:"POST",body});
   try{
     b.disabled=true;
-    if(mode==="skip"){
+    if(mode==="close-held"){
+      if(confirm("Chiudere questa attività senza eseguirla?"))await request("/recover",{action:"close"});
+    }else if(mode.startsWith("restart-")){
+      const path=mode==="restart-file"?prompt("Percorso relativo nella cartella di importazione del server"):"";
+      if((mode==="restart-sync"||path)&&confirm("Riavviare con deduplicazione e senza pulizia IMAP automatica?"))
+        await request("/recover",{action:"restart",confirm:true,path});
+    }else if(mode==="skip"){
       if(confirm("Concludere senza applicare alcun filtro?"))await request("/filters/skip");
     }else if(mode==="preview"){
       const preview=await request("/filters/preview"),dlg=document.createElement("dialog");

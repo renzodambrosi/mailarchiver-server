@@ -1,5 +1,9 @@
 """Read-only import of Mail Archiver Light snapshots, one message at a time."""
 import os
+import io
+import mmap
+import tempfile
+from contextlib import contextmanager
 import base64
 import hashlib
 import json
@@ -14,7 +18,7 @@ from . import db,store,portable
 from .config import settings
 from .util import encrypt,decrypt
 
-MAX=min(950,max(1,int(os.getenv("MAX_LIGHT_MESSAGE_MB","900"))))*1024*1024
+MAX=max(1,int(os.getenv("MAX_LIGHT_MESSAGE_MB","4096")))*1024*1024
 
 
 def timestamp(n):
@@ -29,45 +33,120 @@ def inflate(b):
     return out
 
 
-def rebuild(src,e):
-    if not 0<=e["raw_size"]<=MAX:
+BLOCK = 4 * 1024**2
+SPOOL_AT = 32 * 1024**2
+
+
+def skeleton_blocks(compressed, limit):
+    decoder=zlib.decompressobj()
+    for off in range(0,len(compressed),BLOCK):
+        data=compressed[off:off+BLOCK]
+        while data:
+            block=decoder.decompress(data,min(BLOCK,limit+1))
+            limit-=len(block)
+            if limit<0:
+                raise ValueError("EML oltre MAX_LIGHT_MESSAGE_MB")
+            yield block
+            data=decoder.unconsumed_tail
+    if not decoder.eof:
+        raise ValueError("Dati compressi non validi")
+
+
+def write_message(src,e,out,check=lambda:None):
+    size=e["raw_size"]
+    if not 0<=size<=MAX:
         raise ValueError("EML oltre MAX_LIGHT_MESSAGE_MB")
-    raw=bytearray()
-    skel=inflate(e["skel"])
+    digest=hashlib.sha256()
+
+    def emit(block):
+        if out.tell()+len(block)>size:
+            raise ValueError("Allegato troppo grande")
+        digest.update(block)
+        out.write(block)
+
+    parts=iter(skeleton_blocks(e["skel"],size))
+    buf=b""
     pos=0
     for seg in json.loads(e["segs"] or "[]"):
-        offset=seg["o"]
-        width=seg["l"]
-        if not pos<=offset<=len(skel) or not 1<=width<=MAX:
+        offset,width=seg["o"],seg["l"]
+        if not pos<=offset<=size or not 1<=width<=MAX:
             raise ValueError("Segmento non valido")
-        raw.extend(skel[pos:offset])
-        pos=offset
+        while pos<offset:
+            if not buf:
+                buf=next(parts,None)
+                if buf is None:
+                    raise ValueError("Segmento non valido")
+                check()
+            take=min(offset-pos,len(buf))
+            emit(buf[:take])
+            pos+=take
+            buf=buf[take:]
         sep=seg["e"].encode()
         suffix=seg["s"].encode()
-        size=src.execute("SELECT length(data) FROM blobs WHERE sha256=?",(seg["h"],)).fetchone()[0]
-        n=4*((size+2)//3)
-        if len(sep)>2 or len(raw)+n+len(sep)*max(0,(n-1)//width)+len(suffix)+len(skel)-pos>e["raw_size"]:
+        length=src.execute("SELECT length(data) FROM blobs WHERE sha256=?",(seg["h"],)).fetchone()[0]
+        n=4*((length+2)//3)
+        if len(sep)>2 or out.tell()+n+len(sep)*max(0,(n-1)//width)+len(suffix)>size:
             raise ValueError("Allegato troppo grande")
-        # Work on multiples of three bytes to avoid padding across chunk boundaries.
+        # Align reads to complete base64 lines whenever possible.
+        unit=3*width
+        chunk=(3*1024**2//unit)*unit or 3*1024**2
         column=0
-        chunk=3*1024*1024
-        for start in range(0,size,chunk):
+        for start in range(0,length,chunk):
+            check()
             block=src.execute("SELECT substr(data,?,?) FROM blobs WHERE sha256=?",(start+1,chunk,seg["h"])).fetchone()[0]
             enc=base64.b64encode(block)
-            index=0
-            while index<len(enc):
-                if column==width:
-                    raw.extend(sep)
+            if not sep:
+                emit(enc)
+                continue
+            if column==width:
+                emit(sep)
+                column=0
+            idx=0
+            if column:
+                idx=min(width-column,len(enc))
+                emit(enc[:idx])
+                column+=idx
+                if idx<len(enc):
+                    emit(sep)
                     column=0
-                count=min(width-column,len(enc)-index)
-                raw.extend(enc[index:index+count])
-                column+=count
-                index+=count
-        raw.extend(suffix)
-    raw.extend(skel[pos:])
-    if len(raw)!=e["raw_size"] or hashlib.sha256(raw).hexdigest()!=e["raw_sha256"]:
+            if idx<len(enc):
+                # Limit the number of short strings even for hostile widths.
+                stride=width*32768
+                for first in range(idx,len(enc),stride):
+                    if first!=idx:
+                        emit(sep)
+                    emit(sep.join(enc[j:j+width] for j in range(first,min(len(enc),first+stride),width)))
+                column=(len(enc)-idx-1)%width+1
+        emit(suffix)
+    emit(buf)
+    for block in parts:
+        check()
+        emit(block)
+    if out.tell()!=size or digest.hexdigest()!=e["raw_sha256"]:
         raise ValueError(f"Verifica SHA-256 fallita per il messaggio {e['id']}")
-    return bytes(raw)
+
+
+def rebuild(src,e):
+    raw=io.BytesIO()
+    write_message(src,e,raw)
+    return raw.getvalue()
+
+
+@contextmanager
+def original(src,e,check):
+    if e["raw_size"]<=SPOOL_AT:
+        yield rebuild(src,e)
+        return
+    with tempfile.TemporaryFile(dir=settings.work_dir) as tmp:
+        write_message(src,e,tmp,check)
+        tmp.flush()
+        # A memoryview avoids copying an entire multipart message per level.
+        mapping=mmap.mmap(tmp.fileno(),0,access=mmap.ACCESS_READ)
+        try:
+            yield memoryview(mapping)
+        finally:
+            # Slices retained in exception tracebacks own the mapping until released.
+            del mapping
 
 
 def unseal(value,box):
@@ -137,7 +216,7 @@ def setup(src,c,box,certs=None,password=None):
     return ids,missing
 
 
-def message(src,cur,e,ids):
+def message(src,cur,e,ids,check=lambda:None):
     locs=[]
     for row in src.execute("SELECT * FROM email_locations WHERE email_id=?",(e["id"],)):
         loc=dict(row)
@@ -157,7 +236,6 @@ def message(src,cur,e,ids):
         if new:
             store.add_locations(cur,new["id"],locs)
         return bool(new)
-    raw=rebuild(src,e)
     extracted={}
     for part in src.execute("SELECT * FROM parts WHERE email_id=? AND is_body=0 AND extract_status IN ('done','skipped','error','pending','running')",(e["id"],)):
         part=dict(part)
@@ -165,7 +243,8 @@ def message(src,cur,e,ids):
                                   "status":"pending" if part["extract_status"]=="running" else part["extract_status"],
                                   "error":part.get("extract_error"),"at":timestamp(part.get("extracted_at")),
                                   "ocr":part["ocr"],"lang":part["text_lang"]}
-    mid,new=store.store_message(cur,raw,locs,timestamp(e["date"]),extracted,e,by_hash=True)
+    with original(src,e,check) as raw:
+        mid,new=store.store_message(cur,raw,locs,timestamp(e["date"]),extracted,e,by_hash=True,check=check)
     if new:
         for path,info in extracted.items():
             if info["error"] or info["at"]:
@@ -200,7 +279,7 @@ def migrate(ctx):
     try:
         src.execute("PRAGMA trusted_schema=OFF")
         src.execute("PRAGMA query_only=ON")
-        src.setlimit(sqlite3.SQLITE_LIMIT_LENGTH,MAX)
+        src.setlimit(sqlite3.SQLITE_LIMIT_LENGTH,min(MAX,src.getlimit(sqlite3.SQLITE_LIMIT_LENGTH)))
         for table in ("emails","accounts","parts","blobs","email_locations","folders","folder_moves","filters","account_folders"):
             if not src.execute("SELECT 1 FROM sqlite_schema WHERE name=? AND type='table' AND sql LIKE 'CREATE TABLE%'",(table,)).fetchone():
                 raise ValueError("Backup Light non valido: "+table)
@@ -210,7 +289,7 @@ def migrate(ctx):
             ids,missing=setup(src,c,box,certs,info.get("password"))
             history(src,c,ctx)
             for row in src.execute("SELECT * FROM emails ORDER BY id"):
-                added+=int(message(src,cur,dict(row),ids))
+                added+=int(message(src,cur,dict(row),ids,ctx.check_cancel))
                 done+=1
                 ctx.messages=done
                 ctx.bytes+=row["raw_size"]
@@ -223,20 +302,37 @@ def migrate(ctx):
                   (ids[row["account_id"]],row["name"],row["uidvalidity"],row["last_uid"]))
             has_meta=src.execute("SELECT 1 FROM sqlite_schema WHERE name='meta' AND type='table'").fetchone()
             modern=has_meta and src.execute("SELECT 1 FROM meta WHERE key='boolean_filters' AND value='1'").fetchone()
-            for f in src.execute("SELECT * FROM filters ORDER BY position"):
+            from .filters import validate_actions
+            activated=0
+            for f in src.execute("SELECT * FROM filters ORDER BY position,id"):
                 criteria=json.loads(f["criteria"])
                 if not modern:
                     criteria["legacy_search"]=True
                 actions=json.loads(f["actions"])
+                enabled=bool(ctx.params.get("restore_filters") and f["enabled"])
                 for act in actions:
                     p=act.get("params",{})
                     if "account_id" in p:
                         p["account_id"]=ids.get(p["account_id"])
+                    if act.get("type")=="export" and p.get("format")=="zip":
+                        p["format"]="tgz"
+                if enabled:
+                    try:
+                        actions=validate_actions(actions,connection=c)
+                    except (ValueError,TypeError,KeyError):
+                        enabled=False
+                        ctx.log("Filter disabled during migration: "+f["name"])
                 cur.execute("""INSERT INTO filters(name,position,enabled,criteria,actions,matched_total,last_matched_at,created_at)
-                  SELECT %s,%s,false,%s,%s,%s,%s,coalesce(%s,now()) WHERE NOT EXISTS (SELECT 1 FROM filters WHERE name=%s)""",
-                  (f["name"],f["position"],Jsonb(criteria),Jsonb(actions),f["matched_total"],timestamp(dict(f).get("last_matched_at")),timestamp(dict(f).get("created_at")),f["name"]))
-        return {"new":added,"duplicates":done-added,"accounts":len(ids),"missing":missing},(
-            f"{done} messaggi, {added} nuovi. Account e filtri importati disattivati. Account senza credenziali: {missing}")
+                  SELECT %s,%s,%s,%s,%s,%s,%s,coalesce(%s,now()) WHERE NOT EXISTS (SELECT 1 FROM filters WHERE name=%s)
+                  RETURNING enabled""",
+                  (f["name"],f["position"],enabled,Jsonb(criteria),Jsonb(actions),f["matched_total"],
+                   timestamp(dict(f).get("last_matched_at")),timestamp(dict(f).get("created_at")),f["name"]))
+                if row:=cur.fetchone():
+                    activated+=int(row["enabled"])
+            pending=restore_pending(src,c,ctx,ids) if ctx.params.get("restore_pending",True) else 0
+        return {"new":added,"duplicates":done-added,"accounts":len(ids),"missing":missing,
+                "active_filters":activated,"pending_jobs":pending},(
+            f"{done} messaggi, {added} nuovi. Filtri attivi ripristinati: {activated}. Attività sospese: {pending}. Account senza credenziali: {missing}")
     finally:
         src.close()
 
@@ -255,3 +351,47 @@ def history(src,c,ctx):
     if "imap_folders" in tables:
         for row in src.execute("SELECT name FROM imap_folders"):
             c.execute("INSERT INTO imap_folders(name) VALUES(%s) ON CONFLICT DO NOTHING",(row[0],))
+
+def restore_pending(src,c,ctx,ids):
+    """Import work, never execution authority, from an untrusted SQLite file."""
+    tables={r[0] for r in src.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    if "jobs" not in tables:
+        return 0
+    count=0
+    for row in src.execute("""SELECT id,type,status,params,progress,total,message,log,created_at,started_at
+         FROM jobs WHERE status IN ('queued','running','paused','pausing','waiting','indexing','collecting','filter_pending')
+         ORDER BY id"""):
+        ctx.check_cancel()
+        key=hashlib.sha256(json.dumps(["pending",row["id"],row["created_at"],row["type"],row["params"]]).encode()).hexdigest()
+        params=json.loads(row["params"] or "{}")
+        # Never copy paths, credentials, snapshots or queued filter actions to the worker.
+        clean={"original_type":row["type"],"original_status":row["status"],"original_id":row["id"]}
+        if row["type"]=="imap_sync" and "sync_filters" not in params:
+            aid=ids.get(params.get("account_id"))
+            if aid:
+                clean["account_id"]=aid
+                for field in ("date_from","date_to"):
+                    if params.get(field):
+                        clean[field]=datetime.fromisoformat(params[field].replace("Z","+00:00")).isoformat()
+        job=c.execute("""INSERT INTO jobs(type,status,params,progress,total,message,log,created_at,started_at,light_history_key)
+               VALUES('light_pending','held',%s,%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT DO NOTHING RETURNING id""",
+               (Jsonb(clean),row["progress"],row["total"],row["message"] or "Light",(row["log"] or "")[-200000:],
+                timestamp(row["created_at"]),timestamp(row["started_at"]),key)).fetchone()
+        if not job:
+            continue
+        count+=1
+        jid=job["id"]
+        members=0
+        if "sync_members" in tables and row["type"] in ("import_path","imap_sync","deposit"):
+            source=src.execute("""SELECT e.raw_sha256 FROM sync_members m JOIN emails e ON e.id=m.email_id
+                WHERE m.job_id=? AND e.purged_at IS NULL""",(row["id"],))
+            while group:=source.fetchmany(500):
+                ctx.check_cancel()
+                members+=c.execute("""UPDATE emails SET intake=%s,filters_applied=true
+                    WHERE raw_sha256=ANY(%s) AND purged_at IS NULL AND intake IS NULL""",
+                    (jid,[r[0] for r in group])).rowcount
+        if members:
+            c.execute("""UPDATE jobs SET status='waiting',result=%s WHERE id=%s""",
+                      (Jsonb({"new":members}),jid))
+    return count

@@ -12,6 +12,8 @@ L'importazione in una nuova istanza non ripete OCR/estrazione: usa il testo salv
 from __future__ import annotations
 
 import base64
+import hashlib
+import tempfile
 import io
 import json
 import os
@@ -23,7 +25,7 @@ from . import db,portable
 from .util import decrypt
 from .config import settings
 from .jobs import JobCtx
-from .store import load_raw, sha256, store_message
+from .store import iter_raw, store_message, sha256
 
 FORMAT = "mailarchive-export"
 VERSION = 1
@@ -83,45 +85,53 @@ def export_job(ctx: JobCtx):
                     break
                 for eid in ids:
                     last_id = eid
-                    with c.cursor() as cur:
-                        e = cur.execute(
-                            """SELECT raw_sha256, raw_size, seen, flagged, imported_at, purged_at, purged_headers,
-                                      preview, message_id, msgid_norm, date, date_header, subject, from_addr, to_addrs,
-                                      cc_addrs, bcc_addrs, reply_to, in_reply_to, references_hdr, attachments,
-                                      attachment_count, lang
-                               FROM emails WHERE id=%s""", (eid,)).fetchone()
-                        locs = cur.execute(
-                            """SELECT vfolder, source_type, source_path, account_id, folder, uidvalidity, uid,
-                                      internal_date, remote_deleted_at, hidden FROM email_locations WHERE email_id=%s""",
-                            (eid,)).fetchall()
-                        for l in locs:
-                            l["account"] = accnames.get(l.pop("account_id"))
-                        if e["purged_at"]:
-                            # cestino locale: solo i dati identificativi
-                            meta = {k: v for k, v in e.items() if k != "purged_headers"}
-                            meta["purged_headers_b64"] = base64.b64encode(bytes(e["purged_headers"] or b"")).decode()
-                            meta["locations"] = locs
-                            _add(tar, f"emails/{eid}.purged.json", _jdump(meta))
-                            n += 1
-                            continue
-                        raw = load_raw(cur, eid)
-                        if sha256(raw) != e["raw_sha256"]:
-                            bad += 1
-                            ctx.log(f"ATTENZIONE: email {eid} non corrisponde all'hash originale")
-                        parts = cur.execute(
-                            """SELECT path, text_content, text_lang, ocr, extract_method, extract_status
-                               FROM mime_parts WHERE email_id=%s AND kind='leaf'
-                                 AND extract_status IN ('done','skipped','error')""",
-                            (eid,)).fetchall()
-                    meta = {
-                        "sha256": e["raw_sha256"], "seen": e["seen"], "flagged": e["flagged"],
-                        "imported_at": e["imported_at"], "locations": locs,
-                        "parts": {p["path"]: {"text": p["text_content"], "lang": p["text_lang"], "ocr": p["ocr"],
-                                              "method": p["extract_method"], "status": p["extract_status"]}
-                                  for p in parts},
-                    }
-                    _add(tar, f"emails/{eid}.json", _jdump(meta))
-                    _add(tar, f"emails/{eid}.eml", raw)
+                    with tempfile.SpooledTemporaryFile(max_size=8*1024**2,dir=settings.work_dir) as raw:
+                        with c.cursor() as cur:
+                            e = cur.execute(
+                                """SELECT raw_sha256, raw_size, seen, flagged, imported_at, purged_at, purged_headers,
+                                          preview, message_id, msgid_norm, date, date_header, subject, from_addr, to_addrs,
+                                          cc_addrs, bcc_addrs, reply_to, in_reply_to, references_hdr, attachments,
+                                          attachment_count, lang
+                                   FROM emails WHERE id=%s""", (eid,)).fetchone()
+                            locs = cur.execute(
+                                """SELECT vfolder, source_type, source_path, account_id, folder, uidvalidity, uid,
+                                          internal_date, remote_deleted_at, hidden FROM email_locations WHERE email_id=%s""",
+                                (eid,)).fetchall()
+                            for l in locs:
+                                l["account"] = accnames.get(l.pop("account_id"))
+                            if e["purged_at"]:
+                                # cestino locale: solo i dati identificativi
+                                meta = {k: v for k, v in e.items() if k != "purged_headers"}
+                                meta["purged_headers_b64"] = base64.b64encode(bytes(e["purged_headers"] or b"")).decode()
+                                meta["locations"] = locs
+                                _add(tar, f"emails/{eid}.purged.json", _jdump(meta))
+                                n += 1
+                                continue
+                            digest=hashlib.sha256()
+                            for block in iter_raw(cur,eid):
+                                digest.update(block)
+                                raw.write(block)
+                            if digest.hexdigest() != e["raw_sha256"]:
+                                bad += 1
+                                ctx.log(f"ATTENZIONE: email {eid} non corrisponde all'hash originale")
+                            parts = cur.execute(
+                                """SELECT path, text_content, text_lang, ocr, extract_method, extract_status
+                                   FROM mime_parts WHERE email_id=%s AND kind='leaf'
+                                     AND extract_status IN ('done','skipped','error')""",
+                                (eid,)).fetchall()
+                        meta = {
+                            "sha256": e["raw_sha256"], "seen": e["seen"], "flagged": e["flagged"],
+                            "imported_at": e["imported_at"], "locations": locs,
+                            "parts": {p["path"]: {"text": p["text_content"], "lang": p["text_lang"], "ocr": p["ocr"],
+                                                  "method": p["extract_method"], "status": p["extract_status"]}
+                                      for p in parts},
+                        }
+                        _add(tar, f"emails/{eid}.json", _jdump(meta))
+                        info=tarfile.TarInfo(f"emails/{eid}.eml")
+                        info.size=raw.tell()
+                        info.mtime=int(time.time())
+                        raw.seek(0)
+                        tar.addfile(info,raw)
                     n += 1
             ctx.update(progress=n, message=f"esportate {n}/{total}")
 

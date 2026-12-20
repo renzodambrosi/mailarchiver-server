@@ -163,7 +163,7 @@ def run(ctx):
             result["filters"].append(dict(name=rule["name"],result=step,message=message))
     with db.conn() as c:
         c.execute("UPDATE emails SET filters_applied=true WHERE intake=%s",(ctx.id,))
-    return result,ctx.job["message"]+" · filtri elaborati"
+    return result,(ctx.job["message"] or "Light")+" · filtri elaborati"
 
 
 def deposit_auto(c):

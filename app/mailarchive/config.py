@@ -65,6 +65,7 @@ class Settings:
         self.ocr_enabled = _bool(e("OCR_ENABLED"), True)
         self.ocr_min_image_bytes = _int("OCR_MIN_IMAGE_BYTES", 15000)
         self.image_decode_timeout = max(1, _int("IMAGE_DECODE_TIMEOUT", 30))
+        self.ocr_image_timeout = max(1, _int("OCR_IMAGE_TIMEOUT", 30))
         self.ocr_min_image_px = _int("OCR_MIN_IMAGE_PX", 300)
         self.ocr_max_pdf_pages = _int("OCR_MAX_PDF_PAGES", 100)
         self.ocr_dpi = _int("OCR_DPI", 300)

@@ -132,10 +132,13 @@
   <progress id="up-progress" value="0" max="1"></progress> <output id="up-result"></output>
   <details id="migration"><summary>Migrazione da Mail Archiver Light</summary>
   <p>Carica il backup SQLite oppure indica un percorso relativo alla tua cartella di importazione.
-  Per le credenziali Linux e macOS seleziona anche credentials.key. Per Windows usa prima tools/windows_migration.py nel profilo originale. Senza chiave dovrai reinserire le credenziali. Account e filtri importati restano disattivati.</p>
+  Per le credenziali Linux e macOS seleziona anche credentials.key. Per Windows usa prima tools/windows_migration.py nel profilo originale. Senza chiave dovrai reinserire le credenziali. I nuovi account restano disattivati. I filtri sono disattivati salvo scelta esplicita.</p>
   <label>PKCS#12 (.p12 / .pfx) <input id="light-certs" type="file" multiple accept=".p12,.pfx"></label>
   <label>Password SQLite Light 1.4+ <input id="portable-read" type="password" autocomplete="off"></label>
   <label>Chiave facoltativa <input type="file" id="light-key"></label>
+  <label class="chk"><input type="checkbox" id="light-pending" checked> Importa anche le attività in sospeso senza avviarle</label>
+  <label class="chk"><input type="checkbox" id="light-filters"> Ripristina lo stato attivo dei filtri di Light</label>
+  <p class="hint">I filtri attivi potranno eliminare messaggi locali e remoti. Le attività importate richiedono una conferma in Attività.</p>
   <input id="light-path" placeholder="archivio.sqlite"><button id="light-go">Importa SQLite già sul server</button>
   </details></div>
   <h2>Cartella personale sul server</h2>

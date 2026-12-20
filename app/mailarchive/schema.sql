@@ -286,3 +286,11 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS light_history_key text;
 CREATE UNIQUE INDEX IF NOT EXISTS imported_history ON jobs(light_history_key);
 
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS resume_state jsonb;
+
+-- Original wire bodies of oversized MIME leaves. Keep each bytea below the
+-- PostgreSQL field limit. Purging a part also removes all its chunks.
+CREATE TABLE IF NOT EXISTS mime_body_chunks (
+  email_id bigint NOT NULL, path text NOT NULL, seq integer NOT NULL,
+  data bytea NOT NULL, PRIMARY KEY(email_id,path,seq),
+  FOREIGN KEY(email_id,path) REFERENCES mime_parts(email_id,path) ON DELETE CASCADE
+);

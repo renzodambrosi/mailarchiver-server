@@ -98,6 +98,8 @@ def job_loop():
 
 
 def process_part(row: dict):
+    if (row.get("size") or 0)>settings.max_extract_bytes:
+        return _save_part(row,dict(text=None,lang=None,method=None,ocr=False,status="skipped",error="MAX_EXTRACT_BYTES"))
     # A saturated pool is not an extraction failure. Keep the claimed part
     # until a connection is available, without repeating expensive OCR.
     while True:
@@ -150,7 +152,7 @@ def _extract_next():
             """UPDATE mime_parts SET extract_status='running'
                WHERE id = (SELECT id FROM mime_parts WHERE extract_status='pending'
                            ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
-               RETURNING id, email_id, path, content_type, filename, charset""").fetchone()
+               RETURNING id, email_id, path, content_type, filename, charset, size""").fetchone()
     if not row:
         return False
     process_part(row)

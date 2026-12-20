@@ -61,9 +61,20 @@ def ocr_images(paths: list[str], deadline=None) -> tuple[str, str | None]:
     texts: list[str] = []
     chosen: list[str] | None = None
     lang_iso: str | None = None
+    # Time spent processing other pages must not consume this page's budget.
+    remaining={}
+    def recognize(path,langs):
+        start=time.monotonic()
+        limit=start+remaining.get(path,settings.ocr_image_timeout)
+        if deadline is not None:
+            limit=min(limit,deadline)
+        result=tesseract(path,langs,limit)
+        remaining[path]=max(0,limit-time.monotonic())
+        return result
+
     for i, p in enumerate(paths):
         if chosen is None:
-            first = tesseract(p, prio, deadline)
+            first = recognize(p, prio)
             sample = "\n".join(texts + [first])
             if len(sample.strip()) < 40 and i + 1 < len(paths):
                 texts.append(first)
@@ -75,7 +86,7 @@ def ocr_images(paths: list[str], deadline=None) -> tuple[str, str | None]:
                 lang_iso = iso
                 if prio != chosen:
                     # ripeto le pagine già fatte con la lingua corretta
-                    texts = [tesseract(q, chosen, deadline) for q in paths[: i + 1]]
+                    texts = [recognize(q, chosen) for q in paths[: i + 1]]
                 else:
                     texts.append(first)
             else:
@@ -83,7 +94,7 @@ def ocr_images(paths: list[str], deadline=None) -> tuple[str, str | None]:
                 lang_iso = TESS_TO_ISO.get(prio[0])
                 texts.append(first)
         else:
-            texts.append(tesseract(p, chosen, deadline))
+            texts.append(recognize(p, chosen))
     if chosen is None:
         lang_iso = TESS_TO_ISO.get(prio[0]) if prio else None
     return "\n\f".join(t.strip() for t in texts), lang_iso
