@@ -224,6 +224,8 @@ def extract(ct: str, filename: str | None, charset: str | None, data: bytes) -> 
                         res.update(text=text, method="tika")
                     else:
                         res.update(status="skipped", error=f"formato immagine non leggibile per l'OCR ({t})")
+                except OSError as exc:
+                    res.update(status="error", method="ocr", error=str(exc)[:1000])
         else:
             try:
                 res.update(text=tika_extract(data, filename, t), method="tika")

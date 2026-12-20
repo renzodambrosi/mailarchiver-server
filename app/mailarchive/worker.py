@@ -6,7 +6,6 @@ import os
 import threading
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor
 
 from . import db, jobs, batches
 from .config import settings
@@ -115,6 +114,9 @@ def process_part(row: dict):
     except Exception as e:  # noqa: BLE001
         res = _part_error(row, e)
     _save_part(row, res)
+    if res.get("status") == "error":
+        log.warning("Indexing error: part=%s email=%s mime=%s reason=%s",
+                    row["id"], row["email_id"], row["content_type"], res.get("error"))
 
 
 def _part_error(row, exc):
@@ -142,27 +144,34 @@ def _write_part(row, res):
         c.commit()
 
 
+def _extract_next():
+    with db.conn() as c:
+        row = c.execute(
+            """UPDATE mime_parts SET extract_status='running'
+               WHERE id = (SELECT id FROM mime_parts WHERE extract_status='pending'
+                           ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
+               RETURNING id, email_id, path, content_type, filename, charset""").fetchone()
+    if not row:
+        return False
+    process_part(row)
+    return True
+
+
+def _extraction_worker():
+    while True:
+        try:
+            if not _extract_next():
+                time.sleep(3)
+        except Exception:
+            log.exception("Extraction loop")
+            time.sleep(5)
+
+
 def extraction_loop():
-    n = max(1, settings.extract_workers)
-    with ThreadPoolExecutor(n) as pool:
-        while True:
-            try:
-                with db.conn() as c:
-                    rows = c.execute(
-                        """UPDATE mime_parts SET extract_status='running'
-                           WHERE id IN (SELECT id FROM mime_parts WHERE extract_status='pending'
-                                        ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED)
-                           RETURNING id, email_id, path, content_type, filename, charset""",
-                        (n * 4,),
-                    ).fetchall()
-                    c.commit()
-                if not rows:
-                    time.sleep(3)
-                    continue
-                list(pool.map(process_part, rows))
-            except Exception:  # noqa: BLE001
-                log.exception("Extraction loop")
-                time.sleep(5)
+    # A slow attachment must not hold up the next claim by another worker.
+    for _ in range(max(1, settings.extract_workers) - 1):
+        threading.Thread(target=_extraction_worker, daemon=True).start()
+    _extraction_worker()
 
 
 def scheduler_loop():

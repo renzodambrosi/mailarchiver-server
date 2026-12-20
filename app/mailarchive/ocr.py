@@ -12,6 +12,9 @@ import os
 import shutil
 import subprocess
 import tempfile
+import sys
+import time
+from pathlib import Path
 
 from .config import ISO_TO_TESS, settings
 from .langdetect import detect_lang_conf
@@ -38,15 +41,18 @@ def priority_langs() -> list[str]:
     return langs or (["eng"] if "eng" in av else sorted(av)[:1])
 
 
-def tesseract(image_path: str, langs: list[str]) -> str:
+def tesseract(image_path: str, langs: list[str], deadline=None) -> str:
+    timeout = settings.extract_timeout if deadline is None else deadline - time.monotonic()
+    if timeout <= 0:
+        raise subprocess.TimeoutExpired("tesseract", 0)
     r = subprocess.run(
         ["tesseract", image_path, "stdout", "-l", "+".join(langs), "--psm", "3"],
-        capture_output=True, timeout=settings.extract_timeout,
+        capture_output=True, timeout=timeout,
     )
     return r.stdout.decode("utf-8", "replace")
 
 
-def ocr_images(paths: list[str]) -> tuple[str, str | None]:
+def ocr_images(paths: list[str], deadline=None) -> tuple[str, str | None]:
     """OCR di più pagine/immagini con rilevamento lingua sul primo campione utile."""
     if not paths or not shutil.which("tesseract"):
         return "", None
@@ -57,7 +63,7 @@ def ocr_images(paths: list[str]) -> tuple[str, str | None]:
     lang_iso: str | None = None
     for i, p in enumerate(paths):
         if chosen is None:
-            first = tesseract(p, prio)
+            first = tesseract(p, prio, deadline)
             sample = "\n".join(texts + [first])
             if len(sample.strip()) < 40 and i + 1 < len(paths):
                 texts.append(first)
@@ -69,7 +75,7 @@ def ocr_images(paths: list[str]) -> tuple[str, str | None]:
                 lang_iso = iso
                 if prio != chosen:
                     # ripeto le pagine già fatte con la lingua corretta
-                    texts = [tesseract(q, chosen) for q in paths[: i + 1]]
+                    texts = [tesseract(q, chosen, deadline) for q in paths[: i + 1]]
                 else:
                     texts.append(first)
             else:
@@ -77,33 +83,35 @@ def ocr_images(paths: list[str]) -> tuple[str, str | None]:
                 lang_iso = TESS_TO_ISO.get(prio[0])
                 texts.append(first)
         else:
-            texts.append(tesseract(p, chosen))
+            texts.append(tesseract(p, chosen, deadline))
     if chosen is None:
         lang_iso = TESS_TO_ISO.get(prio[0]) if prio else None
     return "\n\f".join(t.strip() for t in texts), lang_iso
 
 
 def ocr_image_bytes(data: bytes) -> tuple[str, str | None]:
-    from PIL import Image, ImageOps
+    from PIL import UnidentifiedImageError
 
     with tempfile.TemporaryDirectory() as td:
-        src = os.path.join(td, "in")
-        with open(src, "wb") as f:
-            f.write(data)
-        pages = []
-        with Image.open(src) as im:
-            n = getattr(im, "n_frames", 1)
-            for i in range(min(n, settings.ocr_max_pdf_pages)):
-                im.seek(i)
-                frame = ImageOps.exif_transpose(im.copy())
-                if max(frame.size) < settings.ocr_min_image_px:
-                    continue
-                if frame.mode not in ("RGB", "L"):
-                    frame = frame.convert("RGB")
-                p = os.path.join(td, f"p{i}.png")
-                frame.save(p)
-                pages.append(p)
-        return ocr_images(pages)
+        folder = Path(td)
+        (folder / "in").write_bytes(data)
+        decoder = Path(__file__).resolve().with_name("image_decode.py")
+        try:
+            result = subprocess.run(
+                [sys.executable, "-I", str(decoder), "in",
+                 str(settings.ocr_max_pdf_pages), str(settings.ocr_min_image_px)],
+                cwd=td, env={}, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                timeout=settings.image_decode_timeout)
+        except subprocess.TimeoutExpired as exc:
+            raise OSError(f"Image decoder timeout ({settings.image_decode_timeout}s)") from exc
+        if result.returncode == 2:
+            raise UnidentifiedImageError("Unsupported image")
+        if result.returncode:
+            detail = result.stderr.decode("utf-8", "replace").strip().splitlines()
+            reason = detail[-1][:300] if detail else f"exit {result.returncode}"
+            raise OSError(f"Image decoder: {reason}")
+        pages = [str(path) for path in sorted(folder.glob("*.png"))]
+        return ocr_images(pages, deadline=time.monotonic() + settings.extract_timeout)
 
 
 def ocr_pdf_pages(pdf_path: str, pages: list[int]) -> tuple[dict[int, str], str | None]:
