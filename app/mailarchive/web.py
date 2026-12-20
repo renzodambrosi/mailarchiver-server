@@ -1065,7 +1065,7 @@ def list_jobs(limit: int = 50):
     with db.conn() as c:
         rows = c.execute(
             """SELECT id,type,metrics,pause_requested,(params - 'ticket' - 'email_ids') || jsonb_build_object('count',jsonb_array_length(CASE WHEN jsonb_typeof(params->'email_ids')='array' THEN params->'email_ids' ELSE '[]' END)) AS params,status,progress, total, message, result, created_at, started_at, finished_at
-               FROM jobs ORDER BY (status IN ('waiting','filter_pending','paused','running')) DESC,id DESC LIMIT %s""", (limit,)).fetchall()
+               FROM jobs WHERE status <> 'cleared' ORDER BY (status IN ('waiting','filter_pending','paused','running')) DESC,id DESC LIMIT %s""", (limit,)).fetchall()
     return [job(row) for row in rows]
 
 
@@ -1079,7 +1079,16 @@ def jobs_clean(req: JobsClean):
     if not statuses:
         raise HTTPException(400, "valore non valido")
     with db.conn() as c:
-        n = c.execute("DELETE FROM jobs WHERE status = ANY(%s)", (list(statuses),)).rowcount
+        # Deleting an intake would SET NULL on every imported email. Keep a
+        # stripped reference for linked messages, outside history and exports.
+        n = c.execute("""UPDATE jobs SET status='cleared', params='{}', metrics='{}',
+                          log='', message=NULL, result=NULL, resume_state=NULL
+                         WHERE status = ANY(%s)""", (list(statuses),)).rowcount
+        c.execute("""DELETE FROM batch_work b USING jobs j
+                     WHERE j.id=b.job_id AND j.status='cleared'""")
+        c.execute("""DELETE FROM jobs j WHERE j.status='cleared'
+                     AND j.light_history_key IS NULL
+                     AND NOT EXISTS (SELECT 1 FROM emails e WHERE e.intake=j.id)""")
         c.commit()
     return {"deleted": n}
 
@@ -1087,7 +1096,7 @@ def jobs_clean(req: JobsClean):
 @app.get("/api/jobs/{jid}")
 def get_job(jid: int):
     with db.conn() as c:
-        j = c.execute("SELECT * FROM jobs WHERE id=%s", (jid,)).fetchone()
+        j = c.execute("SELECT * FROM jobs WHERE id=%s AND status <> 'cleared'", (jid,)).fetchone()
     if not j:
         raise HTTPException(404)
     j["params"].pop("ticket",None)

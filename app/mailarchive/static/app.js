@@ -1017,25 +1017,36 @@ function jobDetail0(j) {
   if (j.type === "import_archive") return p.path;
   return "";
 }
+let jobsRequest = 0;
 async function cleanJobs(what) {
   const label = what === "done" ? "completate (e annullate)" : "in errore";
   if (!confirm(`Togliere dall'elenco tutte le attività ${label}?`)) return;
+  const buttons = $$("#jobs-clean-done, #jobs-clean-error");
+  buttons.forEach(b => b.disabled = true);
   try {
     const r = await api("__APP__/api/jobs/clean", { method: "POST", body: { what } });
     toast(`${r.deleted} attività tolte dall'elenco`);
     $("#job-log").classList.add("hidden");
-    loadJobs();
+    $("#job-log").textContent = "";
+    const removed = what === "done" ? ["done", "cancelled"] : ["error"];
+    $$("#jobs-table tbody tr").forEach(row => {
+      if (removed.includes(row.dataset.status)) row.remove();
+    });
+    await loadJobs();
   } catch (e) { toast(e.message, 8000); }
+  finally { buttons.forEach(b => b.disabled = false); }
 }
 $("#jobs-clean-done").addEventListener("click", () => cleanJobs("done"));
 $("#jobs-clean-error").addEventListener("click", () => cleanJobs("error"));
 
 async function loadJobs() {
-  const jobs = await api("__APP__/api/jobs");
+  const request = ++jobsRequest;
+  const jobs = await api("__APP__/api/jobs", {cache:"no-store"});
+  if (request !== jobsRequest) return;
   $("#jobs-table tbody").innerHTML = jobs.map((j) => {
     const zip=j.metrics?.zip_progress;
     const pct = zip?.total ? Math.floor(zip.done*100/zip.total) : j.total ? Math.min(100, Math.round(100 * j.progress / j.total)) : (j.status === "done" ? 100 : 0);
-    return `<tr><td>${j.id}</td><td>${esc(JOB_NAMES[j.type] || j.type)}</td><td>${esc(jobDetail(j))}</td>
+    return `<tr data-status="${esc(j.status)}"><td>${j.id}</td><td>${esc(JOB_NAMES[j.type] || j.type)}</td><td>${esc(jobDetail(j))}</td>
       <td class="status-${esc(j.status)}">${statusLabel(j.status)}</td>
       <td><span class="progress"><div style="width:${pct}%"></div></span> ${pct}%</td>
       <td>${esc(j.message || "")}${jobControls(j)}</td>
