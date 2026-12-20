@@ -139,13 +139,22 @@ def export_job(ctx: JobCtx):
             _add(tar, "folders.json", _jdump([r["path"] for r in c.execute("SELECT path FROM folders ORDER BY path")]))
             _add(tar, "folder_moves.json", _jdump(c.execute("SELECT src, dst FROM folder_moves ORDER BY src").fetchall()))
             accn = {a["id"]: a["name"] for a in c.execute("SELECT id, name FROM accounts").fetchall()}
-            flts = c.execute("""SELECT name, position, enabled, criteria, actions FROM filters
+            flts = c.execute("""SELECT name, position, enabled, criteria, actions, matched_total, last_matched_at, created_at FROM filters
                                 ORDER BY position, id""").fetchall()
             for f in flts:
                 for a in f["actions"] or []:
                     if a.get("type") == "del":
                         a["params"]["account"] = accn.get(a["params"].get("account_id"))
             _add(tar, "filters.json", _jdump(flts))
+            with c.cursor(name="snapshot_jobs") as rows:
+                rows.execute("""SELECT id,type,status,progress,total,message,right(log,200000) AS log,
+                              created_at,started_at,finished_at FROM jobs
+                              WHERE status IN ('done','cancelled','error') ORDER BY id""")
+                batch=0
+                while records:=rows.fetchmany(32):
+                    ctx.check_cancel()
+                    _add(tar,f"history/{batch}.json",_jdump(records))
+                    batch+=1
         _add(tar, "summary.json", _jdump({"emails": n, "hash_mismatch": bad}))
     os.replace(tmp, final)
     return {"file": name, "emails": n, "hash_mismatch": bad}, f"creato {name}: {n} email"
@@ -184,6 +193,18 @@ def import_archive_job(ctx: JobCtx):
                 if m.get("format") != FORMAT:
                     raise ValueError("file non riconosciuto come esportazione mailarchive")
                 continue
+            if ti.name.startswith("history/") and ti.name.endswith(".json"):
+                for entry in json.loads(data):
+                    if entry["status"] not in ("done","cancelled","error"):
+                        continue
+                    key=hashlib.sha256(_jdump(["native",entry])).hexdigest()
+                    c.execute("""INSERT INTO jobs(type,status,progress,total,message,log,created_at,
+                              started_at,finished_at,light_history_key)
+                              VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                              (entry["type"],entry["status"],entry["progress"],entry["total"],
+                               entry["message"],entry["log"] or "",entry["created_at"],
+                               entry["started_at"],entry["finished_at"],key))
+                continue
             if ti.name == "filters.json":
                 from .filters import jsonb
 
@@ -191,19 +212,26 @@ def import_archive_job(ctx: JobCtx):
                     if not c.execute("SELECT 1 FROM filters LIMIT 1").fetchone():
                         for f in json.loads(data):
                             acts = []
+                            active=bool(ctx.params.get("restore_filters") and f.get("enabled") is True)
                             for a in f.get("actions") or []:
                                 a = {"type": a.get("type"), "params": dict(a.get("params") or {})}
                                 if a["type"] == "del":
                                     aid = accmap.get(a["params"].pop("account", None))
                                     if not aid:
+                                        active=False
                                         ctx.log(f"filtro {f['name']}: account IMAP non trovato, azione tolta")
                                         continue
                                     a["params"]["account_id"] = aid
                                 acts.append(a)
-                            c.execute("""INSERT INTO filters(name, position, enabled, criteria, actions)
-                                         VALUES (%s,%s,%s,%s,%s)""",
-                                      (f["name"], f.get("position", 0), False,
-                                       jsonb(f.get("criteria") or {}), jsonb(acts)))
+                            if active:
+                                from .filters import validate_actions
+                                acts=validate_actions(acts,connection=c)
+                            c.execute("""INSERT INTO filters(name, position, enabled, criteria, actions,
+                                       matched_total,last_matched_at,created_at)
+                                       VALUES (%s,%s,%s,%s,%s,%s,%s,coalesce(%s::timestamptz,now()))""",
+                                      (f["name"], f.get("position", 0), active,
+                                       jsonb(f.get("criteria") or {}), jsonb(acts),f.get("matched_total",0),
+                                       f.get("last_matched_at"),f.get("created_at")))
                 continue
             if ti.name == "folder_moves.json":
                 with c.transaction():

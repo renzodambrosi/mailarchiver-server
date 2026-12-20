@@ -12,8 +12,8 @@ from starlette.concurrency import run_in_threadpool
 
 app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 lock=asyncio.Lock()
-OFFICE={"doc","docx","xls","xlsx","ppt","pptx","odt","ods","odp","rtf","docm","xlsm","pptm"}
-MAX=32*1024**2
+OFFICE={"doc","docx","xls","xlsx","ppt","pptx","odt","ods","odp","rtf","docm","xlsm","pptm","xlsb","pps","ppsx","ppsm"}
+MAX=max(1,int(os.getenv("MAX_PREVIEW_MB","200")))*1024**2
 
 
 def run(folder,cmd,timeout):

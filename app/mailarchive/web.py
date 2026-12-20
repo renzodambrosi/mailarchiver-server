@@ -476,6 +476,7 @@ class ImportReq(BaseModel):
     takeout_date: str = ""
     takeout_complete: bool = False
     backup_password: str=""
+    restore_filters: bool=False
     root: str
     path: str = ""
     vfolder: str | None = None
@@ -509,7 +510,7 @@ def import_from_path(req: ImportReq):
         except ValueError:
             raise HTTPException(400,"Parametri non validi")
     if backup:
-        jid = jobs.enqueue("import_archive", {"ticket":ticket(req.backup_password),"path": p, "display": f"{label}/{req.path}"})
+        jid = jobs.enqueue("import_archive", {"restore_filters":req.restore_filters,"ticket":ticket(req.backup_password),"path": p, "display": f"{label}/{req.path}"})
     else:
         jid = jobs.enqueue("import_path", {**extra,"path": p, "vfolder": vf, "explicit_vfolder": explicit,
                                            "display": f"{label}/{req.path}"})
@@ -1237,6 +1238,7 @@ def delete_export(name: str):
 
 class ImportExportReq(BaseModel):
     backup_password: str=""
+    restore_filters: bool=False
     name: str
 
 
@@ -1248,7 +1250,7 @@ def import_export_file(req: ImportExportReq):
     p = os.path.join(settings.export_dir, req.name)
     if not os.path.isfile(p):
         raise HTTPException(404)
-    return {"job_id": jobs.enqueue("import_archive", {"ticket":ticket(req.backup_password),"path": p})}
+    return {"job_id": jobs.enqueue("import_archive", {"restore_filters":req.restore_filters,"ticket":ticket(req.backup_password),"path": p})}
 
 
 @app.post("/api/reindex")

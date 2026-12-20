@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.10.1
+
+- Anteprime XLSB e PPS, limite configurabile, storico attività e statistiche dei filtri nei backup nativi.
+- XLSB and PPS previews, configurable preview size, job history and filter statistics in native backups.
+
 ## 1.10.0
 
 - Ripresa IMAP allineata a Light, importazione SQLite di grandi messaggi a blocchi, recupero delle attività in sospeso e ripristino facoltativo dello stato dei filtri. Timeout OCR per immagine configurabile.

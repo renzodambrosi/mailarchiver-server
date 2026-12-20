@@ -249,3 +249,9 @@ python3 tools/publish.py --verify
 **Large messages.** Each reconstructed EML defaults to a 4096 MiB limit. If your `.env` still contains `MAX_LIGHT_MESSAGE_MB=900`, change it explicitly to raise the limit. Reconstruction above 32 MiB uses a temporary file. Reserve space in the user’s work directory and in the database. SQLite limits for individual values still apply. `MAX_EXTRACT_BYTES` separately limits indexing.
 
 **OCR.** `OCR_IMAGE_TIMEOUT=30` gives Tesseract 30 seconds per image or page, including language retries. Decoding uses `IMAGE_DECODE_TIMEOUT=30` and overall extraction uses `EXTRACT_TIMEOUT=600`. After updating, run `docker compose up -d --build`.
+
+### 1.10.1
+
+XLSB and PPS previews, configurable preview size, job history and filter statistics in native backups.
+
+Set `MAX_PREVIEW_MB=200` in .env to adjust the preview limit. TAR.GZ backups include completed job history and statistics. Review automatic deletions before reactivating filters.

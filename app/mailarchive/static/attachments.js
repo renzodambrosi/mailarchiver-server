@@ -5,7 +5,7 @@
     const link=event.target.closest("#v-atts a.att,#files a");
     if(!link || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const {file,mime}=link.dataset;
-    if(!/\.(pdf|doc[xm]?|xls[xm]?|ppt[xm]?|od[stp]|rtf)$/i.test(file) &&
+    if(!/\.(pdf|doc[xm]?|xls[xmb]?|pp[ts][xm]?|od[stp]|rtf)$/i.test(file) &&
        !/^application\/(pdf|rtf|msword|vnd\.(ms-|openxmlformats-|oasis\.opendocument))/.test(mime)) return;
     event.preventDefault();
     const box=document.createElement("dialog");
@@ -52,7 +52,7 @@
         prev.disabled=page<=1;
         next.disabled=page>=count;
       }catch(error){
-        status.textContent=error===413?label("Limite anteprima di 32 MiB superato.","Preview exceeds 32 MiB."):
+        status.textContent=error===413?label("Limite anteprima superato.","Preview size limit exceeded."):
           label("Anteprima non disponibile. Puoi scaricare il file.","Preview unavailable. Download the file instead.");
         view.disabled=false;
       }

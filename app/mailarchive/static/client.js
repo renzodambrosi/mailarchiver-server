@@ -48,7 +48,7 @@ go.onclick=guard(async()=>{
     const {path}=await post("__APP__/api/uploads/"+id+"/finish",{});
     result.textContent="Caricato in "+path;
     if(/\.(sqlite3?|db)$/i.test(path)){$("#light-path").value=path;await migrate(path)}
-    else{await post("__APP__/api/import/path",{...takeout,root:"1",path,backup_password:$("#restore-password").value,vfolder:$("#import-vfolder").value});$("#gmail-target").value="";$("#gmail-target").onchange();showTab("jobs")}
+    else{await post("__APP__/api/import/path",{...takeout,root:"1",path,restore_filters:$("#restore-active").checked,backup_password:$("#restore-password").value,vfolder:$("#import-vfolder").value});$("#gmail-target").value="";$("#gmail-target").onchange();showTab("jobs")}
   }finally{go.disabled=false;stop.disabled=true}
 });
 const box=$("#auto-box"),form=box.querySelector("form");
@@ -187,3 +187,13 @@ for(const button of $$("[data-sort-addr]"))button.onclick=()=>{
  }
  enable.onclick=()=>change(true);off.onclick=()=>change(false);
 })();
+
+for(const id of ["restore","restore-file"]){
+  const password=document.getElementById(id+"-password");
+  const option=document.createElement("label"),box=document.createElement("input");
+  box.type="checkbox"; box.id=id+"-active";
+  const en=document.documentElement.lang==="en";
+  option.append(box,en?" Restore active filters from native backup":" Ripristina filtri attivi dal backup nativo");
+  box.onchange=()=>{if(box.checked&&!confirm(en?"Allow automatic deletions by restored filters?":"Consentire cancellazioni automatiche tramite i filtri ripristinati?"))box.checked=false};
+  password.parentElement.after(option);
+}

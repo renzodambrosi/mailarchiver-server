@@ -289,3 +289,9 @@ python3 tools/publish.py --verify
 **Messaggi grandi.** Il limite predefinito per singolo EML ricostruito è di 4096 MiB. Se il tuo file `.env` contiene ancora `MAX_LIGHT_MESSAGE_MB=900`, cambia esplicitamente il valore per aumentarlo. Oltre 32 MiB la ricostruzione usa un file temporaneo. Prevedi spazio libero nella cartella di lavoro dell’utente e nel database. Restano i limiti di SQLite per i singoli valori e il limite separato `MAX_EXTRACT_BYTES` per l’indicizzazione.
 
 **OCR.** `OCR_IMAGE_TIMEOUT=30` assegna a Tesseract 30 secondi per immagine o pagina, compresi i tentativi in lingue diverse. La decodifica usa `IMAGE_DECODE_TIMEOUT=30` e l’estrazione complessiva usa `EXTRACT_TIMEOUT=600`. Dopo l’aggiornamento esegui `docker compose up -d --build`.
+
+### 1.10.1
+
+Anteprime XLSB e PPS, limite configurabile, storico attività e statistiche dei filtri nei backup nativi.
+
+Imposta `MAX_PREVIEW_MB=200` nel file .env per regolare il limite di anteprima. I backup TAR.GZ includono lo storico concluso e le statistiche. Riattiva le regole solo dopo aver verificato le cancellazioni automatiche.

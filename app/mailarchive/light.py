@@ -359,7 +359,7 @@ def restore_pending(src,c,ctx,ids):
         return 0
     count=0
     for row in src.execute("""SELECT id,type,status,params,progress,total,message,log,created_at,started_at
-         FROM jobs WHERE status IN ('queued','running','paused','pausing','waiting','indexing','collecting','filter_pending')
+         FROM jobs WHERE status IN ('queued','running','paused','pausing','waiting','indexing','collecting','filter_pending','held')
          ORDER BY id"""):
         ctx.check_cancel()
         key=hashlib.sha256(json.dumps(["pending",row["id"],row["created_at"],row["type"],row["params"]]).encode()).hexdigest()

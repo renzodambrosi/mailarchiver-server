@@ -805,7 +805,7 @@ async function loadBrowse() {
 $("#import-here").addEventListener("click", () => startImport(browse.path));
 async function startImport(path) {
   try {
-    const { job_id } = await api("__APP__/api/import/path", { method: "POST", body: { backup_password:$("#restore-password").value, ...takeoutOptions(), root: browse.root, path, vfolder: $("#import-vfolder").value || null } });
+    const { job_id } = await api("__APP__/api/import/path", { method: "POST", body: { restore_filters:$("#restore-active").checked,backup_password:$("#restore-password").value, ...takeoutOptions(), root: browse.root, path, vfolder: $("#import-vfolder").value || null } });
     $("#gmail-target").value=""; $("#gmail-target").onchange();
     toast(`Importazione avviata (attività #${job_id})`);
     refreshBadge();
@@ -1178,7 +1178,7 @@ async function loadExport() {
   }));
   $$("#exports [data-impx]").forEach((b) => b.addEventListener("click", async () => {
     if (!confirm("Importare questo file? Le email già presenti verranno saltate.")) return;
-    const r = await api("__APP__/api/exports/import", { method: "POST", body: { name: b.dataset.impx,backup_password:$("#restore-file-password").value } }); toast(`Import avviato (#${r.job_id})`);
+    const r = await api("__APP__/api/exports/import", { method: "POST", body: { name: b.dataset.impx,restore_filters:$("#restore-file-active").checked,backup_password:$("#restore-file-password").value } }); toast(`Import avviato (#${r.job_id})`);
   }));
   const s = await api("__APP__/api/stats");
   $("#index-stats").innerHTML = `Email: <b>${s.emails.toLocaleString("it-IT")}</b> (${fmtBytes(s.raw_bytes)} originali) ·
