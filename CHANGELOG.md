@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.9.3
+
+- Sincronizzazione IMAP. Quando lasci il campo data, se manca l’ora, Da assume 00:00:00 e Fino a assume 23:59:59 nel fuso del browser. Gli orari espliciti vengono mantenuti. Gli estremi sono inclusivi al secondo. Un campo data e ora interamente vuoto lascia aperto quel lato dell’intervallo.
+- IMAP sync. Leaving a date field with no time sets From to 00:00:00 and Until to 23:59:59 in the browser time zone. Explicit times are preserved. Bounds are inclusive to the second. Leave both date and time empty on either side for an open bound.
+
 ## 1.9.2
 
 - La decodifica delle immagini per l’OCR avviene in un processo isolato. IMAGE_DECODE_TIMEOUT imposta il limite in secondi (30 di default). Se il decoder si blocca o rileva dati corrotti, la parte viene segnalata in errore e la coda prosegue. I worker di indicizzazione avanzano in modo indipendente. I log riportano gli identificativi della parte e del messaggio. Gli allegati originali restano invariati.

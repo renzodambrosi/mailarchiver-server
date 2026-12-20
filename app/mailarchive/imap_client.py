@@ -298,7 +298,12 @@ def _range_criteria(dt_from: datetime | None, dt_to: datetime | None) -> list[st
 
 def sync_window(acc,params,cursor,tz):
     dt_from = _parse_local_dt(params.get("date_from"), tz)
-    dt_to = _parse_local_dt(params.get("date_to"), tz)
+    end = params.get("date_to")
+    if end and len(end) == 10:
+        end += "T23:59:59"
+    dt_to = _parse_local_dt(end, tz)
+    if dt_to and end[16:17] != ":":
+        dt_to += timedelta(seconds=59)  # legacy HH:MM includes the whole minute
     if params.get("scheduled") and acc["sync_days"]==0 and not dt_from and cursor:
         dt_from=cursor-timedelta(hours=1)
     if acc.get("takeout_at") and cursor and not any(params.get(k) for k in ("scheduled","full","date_from","date_to")):
@@ -317,8 +322,6 @@ def sync_job(ctx: JobCtx):
     sync_start=datetime.now(timezone.utc)
     cursor=acc.get("sync_cursor") or acc["last_sync_at"]
     dt_from,dt_to=sync_window(acc,ctx.params,cursor,settings.tz)
-    if dt_to:
-        dt_to = dt_to + timedelta(seconds=59)  # "fino a 18:30" include tutto il minuto 18:30
     if dt_from and dt_to and dt_from > dt_to:
         raise ValueError("la data iniziale è successiva a quella finale")
     ranged = bool(dt_from or dt_to)

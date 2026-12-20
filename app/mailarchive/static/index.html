@@ -348,8 +348,16 @@
       <button type="button" data-hours="720">Ultimi 30 giorni</button>
       <button type="button" data-since-last="1" id="sync-since-last">Dall'ultima sincronizzazione</button>
     </div>
-    <label>Da (data e ora, facoltativo) <input type="datetime-local" id="sync-from"></label>
-    <label>Fino a (data e ora, facoltativo) <input type="datetime-local" id="sync-to"></label>
+    <div class="sync-bound">
+      <label for="sync-from" id="sync-from-label">Da (data e ora, facoltativo)</label>
+      <input type="date" id="sync-from">
+      <input type="time" step="1" id="sync-from-time" aria-labelledby="sync-from-label">
+    </div>
+    <div class="sync-bound">
+      <label for="sync-to" id="sync-to-label">Fino a (data e ora, facoltativo)</label>
+      <input type="date" id="sync-to">
+      <input type="time" step="1" id="sync-to-time" aria-labelledby="sync-to-label">
+    </div>
     <div class="form-actions">
       <button id="sync-go" class="primary">Sincronizza</button>
       <button id="sync-cancel">Annulla</button>

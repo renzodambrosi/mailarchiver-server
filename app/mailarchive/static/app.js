@@ -834,27 +834,69 @@ function toLocalInput(d) {
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
+// Native datetime-local returns an empty value while its time is incomplete.
+// Keep the calendar independent and fill just the missing time on blur.
+function syncBound(side, fallback) {
+  const day = $("#sync-" + side);
+  const clock = $("#sync-" + side + "-time");
+  function complete() {
+    if (day.value && !clock.value && !clock.validity.badInput) clock.value = fallback;
+  }
+  day.addEventListener("blur", complete);
+  clock.addEventListener("blur", complete);
+  day.addEventListener("change", () => {
+    if (!day.value && !day.validity.badInput) clock.value = "";
+  });
+  return {
+    set(value = "") {
+      const [d, t] = value.split("T");
+      day.value = d;
+      clock.value = t || "";
+    },
+    read() {
+      complete();
+      if (!day.reportValidity() || !clock.reportValidity()) return undefined;
+      if (!day.value && clock.value) {
+        day.focus();
+        toast(document.documentElement.lang === "en" ? "Select a date for this time" : "Seleziona la data per questo orario");
+        return undefined;
+      }
+      if (!day.value) return "";
+      const time = clock.value.length === 5 ? clock.value + ":00" : clock.value;
+      const local = day.value + "T" + time;
+      const instant = new Date(local);
+      if (!Number.isFinite(instant.getTime()) || toLocalInput(instant) !== local.slice(0,16)) {
+        toast(document.documentElement.lang === "en" ? "Invalid local time" : "Ora locale non valida");
+        return undefined;
+      }
+      return local;
+    }
+  };
+}
+const syncStart = syncBound("from", "00:00:00");
+const syncEnd = syncBound("to", "23:59:59");
 function openSync(acc) {
   syncAcc = acc;
   $("#sync-acc").textContent = `"${acc.name}"`;
-  $("#sync-from").value = ""; $("#sync-to").value = "";
+  syncStart.set(); syncEnd.set();
   $("#sync-since-last").disabled = !(acc.takeout_cursor_at || acc.last_sync_at);
-  if(acc.takeout_cursor_at)$("#sync-from").value=toLocalInput(new Date(new Date(acc.takeout_cursor_at).getTime()-3600e3));
+  if(acc.takeout_cursor_at)syncStart.set(toLocalInput(new Date(new Date(acc.takeout_cursor_at).getTime()-3600e3)));
   $("#syncdlg").classList.remove("hidden");
 }
 $$("#syncdlg .quick-range button").forEach((b) => b.addEventListener("click", () => {
-  $("#sync-to").value = "";
+  syncEnd.set();
   if (b.dataset.sinceLast) {
     // margine di un'ora: la data di ricezione può precedere di poco l'ultima sincronizzazione
-    $("#sync-from").value = toLocalInput(new Date(new Date(syncAcc.takeout_cursor_at||syncAcc.last_sync_at).getTime() - 3600e3));
+    syncStart.set(toLocalInput(new Date(new Date(syncAcc.takeout_cursor_at||syncAcc.last_sync_at).getTime() - 3600e3)));
     return;
   }
   const h = +b.dataset.hours;
-  $("#sync-from").value = h ? toLocalInput(new Date(Date.now() - h * 3600e3)) : "";
+  syncStart.set(h ? toLocalInput(new Date(Date.now() - h * 3600e3)) : "");
 }));
 $("#sync-cancel").addEventListener("click", () => $("#syncdlg").classList.add("hidden"));
 $("#sync-go").addEventListener("click", async () => {
-  const from = $("#sync-from").value, to = $("#sync-to").value;
+  const from = syncStart.read(), to = syncEnd.read();
+  if (from === undefined || to === undefined) return;
   if (from && to && from > to) { toast("La data iniziale è successiva a quella finale"); return; }
   try {
     // inviate con il fuso orario del browser, così non dipendono dal TZ del server

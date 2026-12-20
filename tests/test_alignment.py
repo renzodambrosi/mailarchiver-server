@@ -117,3 +117,16 @@ def test_takeout_cancel_before_checkpoint(monkeypatch,tmp_path):
     with pytest.raises(RuntimeError,match="cancel"):
         files.run_import_job(ctx)
     finish.assert_not_called()
+
+
+def test_sync_inclusive_seconds():
+    from mailarchive.imap_client import sync_window
+    def window(end):
+        return sync_window({}, {"date_from":"2026-03-29","date_to":end}, None, "Europe/Rome")
+    start,end=window("2026-03-29")
+    assert start.strftime("%H:%M:%S%z")=="00:00:00+0100"
+    assert end.strftime("%H:%M:%S%z")=="23:59:59+0200"
+    assert window("2026-03-29T15:22")[1].second==59
+    assert window("2026-03-29T15:22:00.000Z")[1].second==0
+    assert window("2026-03-29T21:59:59.000Z")[1].isoformat()=="2026-03-29T21:59:59+00:00"
+    assert window(None)[1] is None

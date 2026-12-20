@@ -218,3 +218,7 @@ In IMAP accounts choose “Link existing Takeout archive” for Gmail. Select a 
 ### 1.9.2
 
 OCR image decoding runs in an isolated process. IMAGE_DECODE_TIMEOUT sets the limit in seconds (default 30). If the decoder hangs or detects corrupt data, the part is marked as failed and processing continues. Indexing workers advance independently. Logs identify the affected part and message. Original attachments remain unchanged.
+
+### 1.9.3
+
+IMAP sync. Leaving a date field with no time sets From to 00:00:00 and Until to 23:59:59 in the browser time zone. Explicit times are preserved. Bounds are inclusive to the second. Leave both date and time empty on either side for an open bound.
