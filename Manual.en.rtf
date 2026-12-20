@@ -122,4 +122,10 @@
 {\pard\sa100\keepn\sb200\b\cf0\fs27 1.9.2\par}
 {\pard\sa100\fs22 OCR image decoding runs in an isolated process. IMAGE_DECODE_TIMEOUT sets the limit in seconds (default 30). If the decoder hangs or detects corrupt data, the part is marked as failed and processing continues. Indexing workers advance independently. Logs identify the affected part and message. Original attachments remain unchanged.\par}
 {\pard\sa100\keepn\sb200\b\cf0\fs27 1.9.3\par}
-{\pard\sa100\fs22 IMAP sync. Leaving a date field with no time sets From to 00:00:00 and Until to 23:59:59 in the browser time zone. Explicit times are preserved. Bounds are inclusive to the second. Leave both date and time empty on either side for an open bound.\par}}
+{\pard\sa100\fs22 IMAP sync. Leaving a date field with no time sets From to 00:00:00 and Until to 23:59:59 in the browser time zone. Explicit times are preserved. Bounds are inclusive to the second. Leave both date and time empty on either side for an open bound.\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Publishing to Gitea and GitHub\par}
+{\pard\sa100\fs22 For maintainers, the origin remote points to Gitea over HTTPS and github points to the public GitHub repository. Use Python 3.10+, requests and an authenticated GitHub CLI. Provide the Gitea token at the prompt or via GITEA_TOKEN. Keep credentials out of URLs.\par}
+{\pard\sa100\fs22 After building packages and tagging the current commit on main, check the files and publish with release notes stored outside the repository. The first command only checks local files. If an upload stops, repeat the second command with the same files and notes. The two hosts are updated separately.\par}
+{\pard\sa100\f1\fs18 python3 tools/publish.py\par}
+{\pard\sa100\f1\fs18 python3 tools/publish.py --publish ../notes.md\par}
+{\pard\sa100\f1\fs18 python3 tools/publish.py --verify\par}}

@@ -151,4 +151,10 @@
 {\pard\sa100\keepn\sb200\b\cf0\fs27 1.9.2\par}
 {\pard\sa100\fs22 La decodifica delle immagini per l\u8217?OCR avviene in un processo isolato. IMAGE_DECODE_TIMEOUT imposta il limite in secondi (30 di default). Se il decoder si blocca o rileva dati corrotti, la parte viene segnalata in errore e la coda prosegue. I worker di indicizzazione avanzano in modo indipendente. I log riportano gli identificativi della parte e del messaggio. Gli allegati originali restano invariati.\par}
 {\pard\sa100\keepn\sb200\b\cf0\fs27 1.9.3\par}
-{\pard\sa100\fs22 Sincronizzazione IMAP. Quando lasci il campo data, se manca l\u8217?ora, Da assume 00:00:00 e Fino a assume 23:59:59 nel fuso del browser. Gli orari espliciti vengono mantenuti. Gli estremi sono inclusivi al secondo. Un campo data e ora interamente vuoto lascia aperto quel lato dell\u8217?intervallo.\par}}
+{\pard\sa100\fs22 Sincronizzazione IMAP. Quando lasci il campo data, se manca l\u8217?ora, Da assume 00:00:00 e Fino a assume 23:59:59 nel fuso del browser. Gli orari espliciti vengono mantenuti. Gli estremi sono inclusivi al secondo. Un campo data e ora interamente vuoto lascia aperto quel lato dell\u8217?intervallo.\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Pubblicazione su Gitea e GitHub\par}
+{\pard\sa100\fs22 Per i manutentori, il remote origin punta a Gitea via HTTPS e github al repository pubblico su GitHub. Servono Python 3.10+, requests e GitHub CLI autenticato. Per Gitea usa il prompt o la variabile d\u8217?ambiente GITEA_TOKEN. Non inserire credenziali negli URL.\par}
+{\pard\sa100\fs22 Dopo aver creato i pacchetti e il tag sul commit corrente di main, controlla i file e pubblica con le note salvate fuori dal repository. Il primo comando verifica solo i file locali. Se un invio si interrompe, ripeti il secondo comando mantenendo gli stessi file e le stesse note. Le due piattaforme vengono aggiornate separatamente.\par}
+{\pard\sa100\f1\fs18 python3 tools/publish.py\par}
+{\pard\sa100\f1\fs18 python3 tools/publish.py --publish ../notes.md\par}
+{\pard\sa100\f1\fs18 python3 tools/publish.py --verify\par}}

@@ -224,3 +224,15 @@ OCR image decoding runs in an isolated process. IMAGE_DECODE_TIMEOUT sets the li
 ### 1.9.3
 
 IMAP sync. Leaving a date field with no time sets From to 00:00:00 and Until to 23:59:59 in the browser time zone. Explicit times are preserved. Bounds are inclusive to the second. Leave both date and time empty on either side for an open bound.
+
+## Publishing to Gitea and GitHub
+
+For maintainers, the `origin` remote points to Gitea over HTTPS and `github` points to the public GitHub repository. Use Python 3.10+, `requests` and an authenticated GitHub CLI. Provide the Gitea token at the prompt or via `GITEA_TOKEN`. Keep credentials out of URLs.
+
+After building packages and tagging the current commit on `main`, check the files and publish with release notes stored outside the repository. The first command only checks local files. If an upload stops, repeat the second command with the same files and notes. The two hosts are updated separately.
+
+```sh
+python3 tools/publish.py
+python3 tools/publish.py --publish ../notes.md
+python3 tools/publish.py --verify
+```

@@ -264,3 +264,15 @@ La decodifica delle immagini per l’OCR avviene in un processo isolato. IMAGE_D
 ### 1.9.3
 
 Sincronizzazione IMAP. Quando lasci il campo data, se manca l’ora, Da assume 00:00:00 e Fino a assume 23:59:59 nel fuso del browser. Gli orari espliciti vengono mantenuti. Gli estremi sono inclusivi al secondo. Un campo data e ora interamente vuoto lascia aperto quel lato dell’intervallo.
+
+## Pubblicazione su Gitea e GitHub
+
+Per i manutentori, il remote `origin` punta a Gitea via HTTPS e `github` al repository pubblico su GitHub. Servono Python 3.10+, `requests` e GitHub CLI autenticato. Per Gitea usa il prompt o la variabile d’ambiente `GITEA_TOKEN`. Non inserire credenziali negli URL.
+
+Dopo aver creato i pacchetti e il tag sul commit corrente di `main`, controlla i file e pubblica con le note salvate fuori dal repository. Il primo comando verifica solo i file locali. Se un invio si interrompe, ripeti il secondo comando mantenendo gli stessi file e le stesse note. Le due piattaforme vengono aggiornate separatamente.
+
+```sh
+python3 tools/publish.py
+python3 tools/publish.py --publish ../notes.md
+python3 tools/publish.py --verify
+```
