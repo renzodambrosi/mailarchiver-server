@@ -29,13 +29,13 @@ def done(j,status="done"):
         time.sleep(.4)
     raise AssertionError(row["message"])
 
-def upload(name,data,password=""):
+def upload(name,data,password="",restore_filters=False):
     meta=api("uploads",dict(name=name,stamp=time.time(),size=len(data),sample="scenario"))
     key="uploads/"+meta["id"]
     for i in range(0,len(data),meta["chunk"]):
         s.put(base+"/api/"+key+"?offset="+str(i),data=data[i:i+meta["chunk"]]).raise_for_status()
     path=api(key+"/finish",{})["path"]
-    return api("import/path",dict(root="1",path=path,backup_password=password))["job_id"]
+    return api("import/path",dict(root="1",path=path,backup_password=password,restore_filters=restore_filters))["job_id"]
 
 try:
     s=fresh()
@@ -91,8 +91,15 @@ try:
         if fmt=="backup":
             with tarfile.open(fileobj=io.BytesIO(blob)) as t:
                 assert "vault.bin" in t.getnames()
+                assert any(f.startswith("history/") for f in t.getnames())
+            snapshot=api("filters")["filters"]
             s=fresh()
-            done(upload("restore.tar.gz",blob,secret))
+            done(upload("restore.tar.gz",blob,secret,True))
+            restored_filters=api("filters")["filters"]
+            for field in ("name","enabled","created_at","last_matched_at","matched_total"):
+                assert [x[field] for x in restored_filters]==[x[field] for x in snapshot],field
+            assert any(row["type"]=="import_path" and row["status"]=="done" for row in api("jobs"))
+            print("Native job history, filter state and statistics OK")
             restored=api("accounts")[0]
             assert restored["has_password"] and not restored["enabled"]
             assert restored["sync_minutes"]==45 and restored["sync_days"]==7 and restored["retention_days"]==120

@@ -366,6 +366,10 @@ def restore_pending(src,c,ctx,ids):
         params=json.loads(row["params"] or "{}")
         # Never copy paths, credentials, snapshots or queued filter actions to the worker.
         clean={"original_type":row["type"],"original_status":row["status"],"original_id":row["id"]}
+        if row["type"]=="import_path" and isinstance(params.get("resume"),dict):
+            resume=params["resume"]
+            if isinstance(resume.get("offset"),int) and resume["offset"]>0:
+                clean["resume"]={k:resume.get(k) for k in ("offset","count","chain","stamp")}
         if row["type"]=="imap_sync" and "sync_filters" not in params:
             aid=ids.get(params.get("account_id"))
             if aid:
@@ -391,7 +395,7 @@ def restore_pending(src,c,ctx,ids):
                 members+=c.execute("""UPDATE emails SET intake=%s,filters_applied=true
                     WHERE raw_sha256=ANY(%s) AND purged_at IS NULL AND intake IS NULL""",
                     (jid,[r[0] for r in group])).rowcount
-        if members:
+        if members and not clean.get("resume"):
             c.execute("""UPDATE jobs SET status='waiting',result=%s WHERE id=%s""",
                       (Jsonb({"new":members}),jid))
     return count

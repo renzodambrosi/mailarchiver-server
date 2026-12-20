@@ -20,6 +20,13 @@
     const title=add("h3",file||mime);
     title.style.overflowWrap="anywhere";
     const view=add("button",label("Anteprima","Preview"));
+    if(/\.pdf$/i.test(file)||mime==="application/pdf"){
+      const native=add("a",label("Apri PDF nel browser","Open PDF in browser"));
+      native.href=link.href+"?inline=1";
+      native.target="_blank";
+      native.rel="noopener noreferrer";
+      native.style.cssText="margin:0 .6em;color:var(--accent)";
+    }
     const download=add("a",label("Scarica originale","Download original"));
     download.href=link.href;
     download.download="";

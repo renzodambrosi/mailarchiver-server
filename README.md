@@ -163,13 +163,13 @@ Migrazione Light e backup portabile conservano intervalli, regole di pulizia, im
 
 Dopo un backup aggiorna i sorgenti e avvia `docker compose up -d --build` con gli eventuali override abituali. Verifica la versione in alto a sinistra. Prima di riattivare automazioni distruttive verifica i filtri Regex con l’anteprima. RE2 usa al massimo 2048 byte per espressione, ignora normalmente le maiuscole e non supporta lookaround o riferimenti all’indietro. Una ricerca su tutti gli allegati può richiedere tempo.
 
-Da **Esporta** scegli SQLite per Light. In un profilo portatile vuoto di Light, a programma chiuso, colloca il file in `dati/archivio.sqlite`. Conserva una copia separata dei dati esistenti. Account e filtri sono disattivati. Le credenziali sono escluse per impostazione predefinita. Senza credenziali reinserisci le password o ripeti OAuth. Gli allegati Base64 di almeno 2048 byte che si possono ricostruire esattamente vengono deduplicati per SHA-256.
+Da **Esporta** scegli SQLite per Light. In un profilo portatile vuoto di Light, a programma chiuso, colloca il file in `dati/archivio.sqlite`. Conserva una copia separata dei dati esistenti. Gli account sono disattivati. Puoi scegliere di conservare lo stato dei filtri. Le credenziali sono escluse per impostazione predefinita. Senza credenziali reinserisci le password o ripeti OAuth. Gli allegati Base64 di almeno 2048 byte che si possono ricostruire esattamente vengono deduplicati per SHA-256.
 
 **Credenziali per Light Linux e macOS**. Collegati via HTTPS. Seleziona Includi credenziali cifrate e genera una chiave nuova nel browser. Seleziona il file scaricato prima di avviare l’esportazione. Il server usa la chiave per cifrare le password e i token. La chiave non è nel file SQLite. Conservala separatamente. Nel nuovo profilo di Light installala in `dati/credentials.key` con permessi `0600`. Non sovrascrivere una chiave esistente. Messaggi e allegati rimangono leggibili. I certificati client sono esclusi. Per Light Windows esporta senza credenziali e autorizza nuovamente gli account. Per ripristinare Server usa il backup nativo.
 
 Per trasferire anche le credenziali da Windows usa soltanto una tua copia offline di Light esportata con credenziali. Nel profilo Windows originale installa Python recente con Tk e SQLite 3.43 o successivo. Dalla radice del progetto esegui `py -m pip install pywin32 pynacl` e poi `py tools/windows_migration.py`. Seleziona il backup e due cartelle distinte per la copia cifrata e la chiave. In Importa, tramite HTTPS, seleziona prima `credentials.key` e poi carica `migration.sqlite`. Proteggi la chiave separatamente e rimuovi le copie temporanee dopo la verifica.
 
-Su smartphone apri Ricerca avanzata per combinare campi, date ed eventuali esclusioni. Su entrambe le interfacce seleziona un PDF, un documento Office, RTF o OpenDocument per scaricare l’originale o sfogliare l’anteprima. Il servizio renderer, senza rete e senza volumi dell’archivio, genera un’immagine per pagina. Per allegati oltre 32 MiB, protetti o non convertibili scarica l’originale.
+Su smartphone apri Ricerca avanzata per combinare campi, date ed eventuali esclusioni. Su entrambe le interfacce seleziona un PDF, un documento Office, RTF o OpenDocument per scaricare l’originale o sfogliare l’anteprima. Il servizio renderer, senza rete e senza volumi dell’archivio, genera un’immagine per pagina. Per allegati oltre il limite di anteprima, protetti o non convertibili scarica l’originale.
 
 ## Controlli IMAP e attività
 
@@ -283,7 +283,7 @@ python3 tools/publish.py --verify
 
 **Migrazione da Light.** In Importa scegli il backup SQLite. Prima di procedere controlla le due opzioni.
 
-- **Importa anche le attività in sospeso senza avviarle** è selezionata per impostazione predefinita. In Attività puoi esaminare le corrispondenze dei lotti recuperati e confermare i filtri. Per riavviare un’importazione da file seleziona di nuovo il percorso sul server. Per la sincronizzazione abilita prima l’account corrispondente. Il riavvio è una nuova operazione e non riprende dalla posizione esatta nel file originale. Puoi chiudere le altre attività sospese. Le cancellazioni e le esportazioni non ripartono automaticamente.
+- **Importa anche le attività in sospeso senza avviarle** è selezionata per impostazione predefinita. In Attività puoi esaminare le corrispondenze dei lotti recuperati e confermare i filtri. Per riavviare un’importazione da file seleziona di nuovo il percorso sul server. Per la sincronizzazione abilita prima l’account corrispondente. Il riavvio crea una nuova attività. Dalla 1.11.0 è possibile riprendere gli MBOX compatibili come descritto sotto. Puoi chiudere le altre attività sospese. Le cancellazioni e le esportazioni non ripartono automaticamente.
 - **Ripristina lo stato attivo dei filtri di Light** richiede una conferma. Se lasci la casella vuota i filtri importati restano disattivati. Controlla le regole di cancellazione prima di riattivarle. I filtri già presenti con lo stesso nome non vengono sovrascritti. I nuovi account restano disattivati.
 
 **Messaggi grandi.** Il limite predefinito per singolo EML ricostruito è di 4096 MiB. Se il tuo file `.env` contiene ancora `MAX_LIGHT_MESSAGE_MB=900`, cambia esplicitamente il valore per aumentarlo. Oltre 32 MiB la ricostruzione usa un file temporaneo. Prevedi spazio libero nella cartella di lavoro dell’utente e nel database. Restano i limiti di SQLite per i singoli valori e il limite separato `MAX_EXTRACT_BYTES` per l’indicizzazione.
@@ -295,3 +295,15 @@ python3 tools/publish.py --verify
 Anteprime XLSB e PPS, limite configurabile, storico attività e statistiche dei filtri nei backup nativi.
 
 Imposta `MAX_PREVIEW_MB=200` nel file .env per regolare il limite di anteprima. I backup TAR.GZ includono lo storico concluso e le statistiche. Riattiva le regole solo dopo aver verificato le cancellazioni automatiche.
+
+### 1.11.0
+
+Anteprima PDF nativa facoltativa, migrazione bidirezionale di attività e filtri, ripresa MBOX verificata e ripristino EML a blocchi.
+
+**Allegati.** Per un PDF scegli Apri PDF nel browser per usare ricerca, selezione del testo e zoom del lettore integrato. In alternativa usa le anteprime per pagina. La visualizzazione nativa dipende dalle impostazioni del browser.
+
+**Esportazione SQLite per Light 1.6.0.** In Esporta scegli se includere le attività in sospeso e se conservare i filtri attivi. Le due opzioni sono indipendenti dalle credenziali e inizialmente disattivate. Se riattivi le regole, verifica prima eventuali cancellazioni automatiche. I lotti in attesa di conferma mantengono le associazioni con le email. Le altre operazioni rimangono sospese. Le cancellazioni in corso non vengono ripetute.
+
+**Ripresa da Light.** In Attività seleziona Riavvia e indica lo stesso file MBOX non compresso nella cartella di importazione. Con un punto di ripresa salvato, il server controlla dimensione, numero di messaggi e impronta della parte già elaborata prima di riprendere dal byte successivo. Se il controllo fallisce, verifica il file. Puoi avviare una nuova importazione con deduplicazione. Per le cartelle, i flussi compressi e i backup senza punto di ripresa si ricomincia dall’inizio. Le sincronizzazioni ripartono dai riferimenti IMAP disponibili.
+
+**Backup nativo.** Il ripristino degli EML grandi usa blocchi da 1 MiB e un file temporaneo per messaggio oltre 8 MiB. Riserva spazio nella cartella di lavoro. Lo storico comprende le attività concluse, in errore e annullate. Le regole vengono ripristinate solo se la destinazione non contiene già filtri.

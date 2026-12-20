@@ -22,6 +22,8 @@ class Position:
         self.path=ctx.params["path"]
         self.signature=fingerprint(self.path)
         saved=ctx.job.get("resume_state") or {}
+        if not saved and ctx.params.get("light_resume"):
+            saved=self.verify_light(ctx,ctx.params["light_resume"])
         if saved and saved["signature"]!=self.signature:
             raise ValueError("Import source changed")
         self.offset=saved.get("offset",0)
@@ -36,6 +38,25 @@ class Position:
             imp.deleted=saved["deleted"]
         if saved:
             ctx.log(f"Resume · {self.count} · offset {self.offset}")
+
+    def verify_light(self,ctx,point):
+        from .importers.files import iter_mbox
+        from types import SimpleNamespace
+        file=Path(self.path)
+        size=int(str(point["stamp"]).split(":")[0])
+        if not file.is_file() or file.stat().st_size!=size or not 0<point["offset"]<=size:
+            raise ValueError("Import source changed")
+        chain=""
+        position=SimpleNamespace(offset=0)
+        with file.open("rb") as stream:
+            for n,raw in enumerate(iter_mbox(stream,position),1):
+                ctx.check_cancel()
+                chain=hashlib.sha256((chain+hashlib.sha256(raw).hexdigest()).encode()).hexdigest()
+                if position.offset==point["offset"] and n==point["count"] and chain==point["chain"]:
+                    return dict(signature=self.signature,count=n,offset=position.offset,deleted=0)
+                if position.offset>=point["offset"]:
+                    break
+        raise ValueError("Import prefix changed")
 
     def process(self,raw):
         self.digest.update(hashlib.sha256(raw).digest())

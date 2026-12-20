@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import mmap
+from contextlib import contextmanager
 import tempfile
 import io
 import json
@@ -160,6 +162,26 @@ def export_job(ctx: JobCtx):
     return {"file": name, "emails": n, "hash_mismatch": bad}, f"creato {name}: {n} email"
 
 
+
+@contextmanager
+def archive_message(source,size,check):
+    if size<=8*1024**2:
+        yield source.read()
+        return
+    with tempfile.TemporaryFile(dir=settings.work_dir) as file:
+        while block:=source.read(1024**2):
+            check()
+            file.write(block)
+        if file.tell()!=size:
+            raise ValueError("Incomplete EML")
+        file.flush()
+        data=mmap.mmap(file.fileno(),0,access=mmap.ACCESS_READ)
+        try:
+            yield memoryview(data)
+        finally:
+            del data
+
+
 def import_archive_job(ctx: JobCtx):
     path = ctx.params["path"]
     ctx.update(total=os.path.getsize(path), progress=0, force=True)
@@ -187,7 +209,8 @@ def import_archive_job(ctx: JobCtx):
             ctx.check_cancel()
             if not ti.isfile():
                 continue
-            data = tar.extractfile(ti).read()
+            if not ti.name.startswith("emails/") or not ti.name.endswith(".eml"):
+                data = tar.extractfile(ti).read()
             if ti.name == "manifest.json":
                 m = json.loads(data)
                 if m.get("format") != FORMAT:
@@ -269,15 +292,17 @@ def import_archive_job(ctx: JobCtx):
                 if not locs:
                     locs = [{"vfolder": "Importati", "source_type": "export", "source_path": path}]
                 try:
-                    if meta and meta.get("sha256") and sha256(data) != meta["sha256"]:
-                        raise ValueError("hash non corrispondente")
-                    with c.transaction(), c.cursor() as cur:
-                        eid_new, is_new = store_message(
-                            cur, data, locs, extracted=(meta or {}).get("parts"),
-                            by_hash=True, flags={"seen": (meta or {}).get("seen"), "flagged": (meta or {}).get("flagged")},
-                        )
-                        if is_new:  # già filtrata nell'archivio di origine
-                            cur.execute("UPDATE emails SET filters_applied = true WHERE id=%s", (eid_new,))
+                    with archive_message(tar.extractfile(ti),ti.size,ctx.check_cancel) as data:
+                        if meta and meta.get("sha256") and sha256(data) != meta["sha256"]:
+                            raise ValueError("hash non corrispondente")
+                        with c.transaction(), c.cursor() as cur:
+                            eid_new, is_new = store_message(
+                                cur, data, locs, extracted=(meta or {}).get("parts"),
+                                by_hash=True, flags={"seen": (meta or {}).get("seen"), "flagged": (meta or {}).get("flagged")},
+                            )
+                            if is_new:  # già filtrata nell'archivio di origine
+                                cur.execute("UPDATE emails SET filters_applied = true WHERE id=%s", (eid_new,))
+                    del data
                     new += is_new
                     dup += not is_new
                 except Exception as e:  # noqa: BLE001

@@ -91,6 +91,16 @@ try:
     print("Attachment download OK",length)
     rows=[r for r in api("jobs") if r["type"]=="light_pending"]
     assert sorted(r["status"] for r in rows)==["held","waiting"]
+    snapshot=done(api("export",dict(format="sqlite",pending=True,keep_filters=True))["job_id"])
+    with tempfile.TemporaryDirectory() as work:
+        dbfile=Path(work)/"saved.sqlite"
+        dbfile.write_bytes(s.get(url+"exports/"+snapshot["file"]).content)
+        with sqlite3.connect(dbfile) as check:
+            assert check.execute("SELECT enabled FROM filters WHERE name='group'").fetchone()==(1,)
+            assert check.execute("SELECT count(*) FROM jobs WHERE status='waiting'").fetchone()==(1,)
+            assert check.execute("SELECT count(*) FROM sync_members").fetchone()==(1,)
+            assert check.execute("SELECT status FROM jobs WHERE type='imap_delete'").fetchone()==("held",)
+    print("Reverse migration OK")
     held=next(r for r in rows if r["status"]=="held")
     recovery=f"jobs/{held['id']}/recover"
     assert s.post(url+recovery,json=dict(action="restart",confirm=True)).status_code==400
@@ -114,5 +124,9 @@ try:
         exported=done(api("export",dict(format=fmt))["job_id"])
         assert exported["file"]
         print("Export OK",fmt)
+        if fmt=="backup":
+            result=done(api("exports/import",dict(name=exported["file"]))["job_id"])
+            assert result["duplicates"]==1 and result["errors"]==0,result
+            print("Stream restore OK",size)
 finally:
     admin.post(base+"/manage/users",json=dict(id=uid,enabled=False)).raise_for_status()

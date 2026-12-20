@@ -1155,12 +1155,18 @@ def recover_light_job(jid:int,data:dict):
                     raise HTTPException(404,"percorso inesistente")
                 from psycopg.types.json import Jsonb
                 params={"path":path,"display":os.path.basename(path),"vfolder":"Import/"+os.path.basename(path)}
+                if old.get("resume"):
+                    params["light_resume"]=old["resume"]
                 new=c.execute("INSERT INTO jobs(type,params) VALUES('import_path',%s) RETURNING id",
                               (Jsonb(params),)).fetchone()["id"]
             else:
                 raise HTTPException(400,"Parametri non validi")
         elif data.get("action")!="close":
             raise HTTPException(400,"Parametri non validi")
+        if new:
+            moved=c.execute("UPDATE emails SET intake=%s WHERE intake=%s",(new,jid)).rowcount
+            if moved:
+                c.execute("UPDATE jobs SET params=params||jsonb_build_object('recovered_members',%s::bigint) WHERE id=%s",(moved,new))
         c.execute("UPDATE jobs SET status='cancelled',finished_at=now() WHERE id=%s",(jid,))
         return {"job_id":new}
 
@@ -1179,7 +1185,7 @@ def start_export(compress: bool = True,data:dict|None=None):
     data=data or {}
     fmt=data.get("format","backup")
     if fmt=="sqlite":
-        params={"sqlite":True}
+        params={"sqlite":True,"pending":data.get("pending") is True,"keep_filters":data.get("keep_filters") is True}
         if data.get("include_credentials") is True:
             if data.get("password"):
                 if data.get("light_key"):

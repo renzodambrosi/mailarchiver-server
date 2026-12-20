@@ -14,7 +14,7 @@ SOURCES=("import_path","imap_sync")
 
 
 def stage(ctx, result, summary):
-    if ctx.job["type"] not in SOURCES or not result.get("new"):
+    if ctx.job["type"] not in SOURCES or not (result.get("new") or ctx.params.get("recovered_members")):
         return False
     with db.conn() as c:
         rules=c.execute("SELECT id,position,name,criteria,actions FROM filters WHERE enabled ORDER BY position,id").fetchall()

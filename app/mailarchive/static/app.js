@@ -1273,7 +1273,10 @@ function vaultOptions(){
   $("#vault-warning").hidden=include&&format==="sqlite";
   $("#vault-warning").textContent=include?"Conserva la password separatamente. La cifratura protegge solo le credenziali.":"Dovrai reinserire le password e ripetere OAuth.";
 }
+$("#save-pending").nextElementSibling.textContent=document.documentElement.lang==="en"?"Include pending jobs without running them":"Includi le attività in sospeso senza avviarle";
+$("#save-active").nextElementSibling.textContent=document.documentElement.lang==="en"?"Preserve active filters, including automatic deletions":"Conserva i filtri attivi, incluse le cancellazioni automatiche";
 $("#full-format").onchange=()=>{
+    $("#light-options").hidden=$("#full-format").value!=="sqlite";
   $("#secrets").checked=false;
   $("#backup-password").value=$("#export-light-key").value="";
   vaultOptions();
@@ -1283,6 +1286,10 @@ $("#do-export").onclick=async()=>{
   try{
     const format=$("#full-format").value,include_credentials=["backup","sqlite"].includes(format)&&$("#secrets").checked;
     const body={format,include_credentials};
+    if(format==="sqlite"){
+      body.pending=$("#save-pending").checked;
+      body.keep_filters=$("#save-active").checked;
+    }
     if(include_credentials && format==="sqlite" && !$("#backup-password").value){
       const key=$("#export-light-key").files[0];
       if(key?.size!==32)throw Error("Seleziona credentials.key di 32 byte");

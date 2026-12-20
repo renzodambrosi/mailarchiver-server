@@ -231,6 +231,10 @@
 <section id="tab-export" class="tab">
   <h2>Esporta l'intero archivio</h2>
   <label>Formato <select id="full-format"><option value="sqlite">SQLite per Light</option><option value="backup" selected>Backup completo TAR.GZ con indici e OCR</option><option value="mbox">Mbox unico</option><option value="mbox.gz">Mbox compresso</option><option value="eml-folders">ZIP di EML per cartella</option><option value="mbox-folders">ZIP di mbox per cartella</option></select></label>
+  <div id="light-options" hidden>
+    <label><input id="save-pending" type="checkbox"> <span></span></label>
+    <label><input id="save-active" type="checkbox"> <span></span></label>
+  </div>
   <div id="vault"><label><input id="secrets" type="checkbox"> Includi credenziali cifrate</label>
   <div id="sqlite-vault" hidden>
     <p>Password per Light 1.4+ oppure credentials.key per Linux e macOS. Solo le credenziali sono cifrate.</p>

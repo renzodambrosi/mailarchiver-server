@@ -1,4 +1,4 @@
-"""Portable SQLite snapshot for Light 1.2.26. Optional credentials are re-encrypted for an independent Light key."""
+"""Portable SQLite snapshot for Light 1.6.0. Optional credentials are re-encrypted for an independent Light key."""
 from datetime import datetime
 import base64
 import hashlib
@@ -67,7 +67,7 @@ def skeleton(raw,out):
     return zlib.compress(skel,3),segments
 
 
-def metadata(c,out,box):
+def metadata(c,out,box,keep_filters):
     write=insert(out,"accounts","""id name provider host port use_ssl tls_verify username auth_type secret_enc oauth_enc
         folders_exclude enabled created_at starttls sync_minutes sync_range retention_mode
         retention_days retention_scope sync_cursor takeout_at auto_filters last_sync_at certificate_enc""")
@@ -85,11 +85,8 @@ def metadata(c,out,box):
                        ("filters","id name position enabled criteria actions matched_total last_matched_at created_at")):
         write=insert(out,table,cols)
         for row in c.execute("SELECT "+",".join(cols.split())+" FROM "+table):
-            if table=="filters":
+            if table=="filters" and not keep_filters:
                 row["enabled"]=False
-                for action in row["actions"]:
-                    if action["type"]=="export" and action["params"].get("format")=="tgz":
-                        action["params"]["format"]="eml-folders"
             write(row)
 
 
@@ -101,8 +98,8 @@ def copy_archive(c,out,ctx):
         out.execute("INSERT INTO meta(key,value) VALUES(?,?)",(vault.NAME,data))
         token=None
     box=SecretBox(base64.b64decode(decrypt(token),validate=True)) if token else None
-    metadata(c,out,box)
-    # Only terminal jobs, never transfer tickets, live queues or internal parameters.
+    metadata(c,out,box,ctx.params.get("keep_filters",False))
+    # Closed history is always included. Pending jobs are sanitized separately after the messages.
     history=insert(out,"jobs","id type status progress total message log created_at started_at finished_at")
     with c.cursor(name="light_history") as closed:
         closed.itersize=32
@@ -169,6 +166,26 @@ def copy_archive(c,out,ctx):
                     out.execute("INSERT INTO parts_fts(rowid,text) VALUES(?,?)",(row["id"],row["text_content"]))
             ctx.messages=i
             ctx.update(i,total,f"esportate {i}/{total}")
+    if ctx.params.get("pending"):
+        pending=insert(out,"jobs","id type status params progress total message log created_at started_at")
+        for record in c.execute("""SELECT id,type,status,params,progress,total,message,log,created_at,started_at
+                FROM jobs WHERE status NOT IN ('done','cancelled','error') AND id<>%s""",(ctx.id,)).fetchall():
+            ctx.check_cancel()
+            params=record["params"] or {}
+            if record["type"]=="light_pending":
+                record["type"]=params.get("original_type","light_pending")
+            record["params"]={k:params[k] for k in ("account_id","date_from","date_to") if k in params}
+            record["params"]["original_status"]=record["status"]
+            if record["type"]=="import_path" and params.get("resume"):
+                record["params"]["resume"]=params["resume"]
+            waiting=record["status"]=="waiting" and record["type"] in ("import_path","imap_sync","deposit")
+            record["status"]="waiting" if waiting else "held"
+            pending(record)
+            if waiting:
+                with c.cursor(name="pending_members") as rows:
+                    rows.execute("SELECT id FROM emails WHERE intake=%s AND purged_at IS NULL",(record["id"],))
+                    out.executemany("INSERT INTO sync_members(job_id,email_id) VALUES(?,?)",
+                                    ((record["id"],item["id"]) for item in rows))
     return total
 
 

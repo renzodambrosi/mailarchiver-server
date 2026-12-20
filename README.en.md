@@ -137,13 +137,13 @@ Light migration and portable backups preserve schedules, retention settings, aut
 
 Back up first, update the sources and run `docker compose up -d --build` with your usual overrides. Check the version at the top left. Preview saved regex filters before resuming destructive automation. RE2 accepts expressions of up to 2048 bytes, defaults to case-insensitive matching and does not support lookaround or backreferences. Scanning attachments may take time.
 
-Choose SQLite in Export for Light. With Light closed, place the file in `dati/archivio.sqlite` in an empty portable profile. Keep existing data separately. Accounts and filters are disabled. Credentials are excluded by default. Without them, enter passwords again or repeat OAuth. Reversible Base64 bodies of at least 2048 bytes are deduplicated by SHA-256.
+Choose SQLite in Export for Light. With Light closed, place the file in `dati/archivio.sqlite` in an empty portable profile. Keep existing data separately. Accounts are disabled. You can preserve filter state. Credentials are excluded by default. Without them, enter passwords again or repeat OAuth. Reversible Base64 bodies of at least 2048 bytes are deduplicated by SHA-256.
 
 **Credentials for Light on Linux and macOS**. Connect over HTTPS. Select Include encrypted credentials, generate a fresh key in the browser, then select the downloaded key file before starting the export. The server encrypts passwords and tokens using that key. The key is not stored in SQLite. Protect it separately. Install it as `dati/credentials.key` with mode `0600` in the new Light profile. Never overwrite an existing key. Mail and attachments remain readable. Client certificates are excluded. For Light on Windows, export without credentials and authorize accounts again. Use the native backup to restore Server.
 
 To migrate credentials from Windows, use only a trusted offline Light backup containing your credentials. In the original Windows profile install recent Python with Tk and SQLite 3.43 or later. Run `py -m pip install pywin32 pynacl` then `py tools/windows_migration.py` from the project root. Choose the backup and separate folders for the encrypted copy and key. In Import over HTTPS select `credentials.key` first, then upload `migration.sqlite`. Protect the key separately and remove temporary copies after verification.
 
-Use Advanced search on mobile to combine fields, dates and exclusions. Select PDF, Office, RTF or OpenDocument attachments in either interface to download the original or preview individual pages. The renderer runs without network or archive volumes. Download files over 32 MiB, protected documents or unsupported formats instead.
+Use Advanced search on mobile to combine fields, dates and exclusions. Select PDF, Office, RTF or OpenDocument attachments in either interface to download the original or preview individual pages. The renderer runs without network or archive volumes. Download files above the preview limit, protected documents or unsupported formats instead.
 
 ## IMAP checks and activity
 
@@ -243,7 +243,7 @@ python3 tools/publish.py --verify
 
 **Migration from Light.** Choose the SQLite backup under Import and review both options.
 
-- Importing pending jobs without starting them is selected by default. In Jobs, preview matching messages in recovered batches before confirming the filters. To restart a file import, select its path on the server again. Enable the corresponding account before restarting a sync. Restarting creates a new job and does not resume at the original file offset. You can close other suspended jobs. Deletions and exports never restart automatically.
+- Importing pending jobs without starting them is selected by default. In Jobs, preview matching messages in recovered batches before confirming the filters. To restart a file import, select its path on the server again. Enable the corresponding account before restarting a sync. Restarting creates a new job. Version 1.11.0 can resume compatible mbox files as described below. You can close other suspended jobs. Deletions and exports never restart automatically.
 - Restoring active Light filters requires confirmation. Leave the option unchecked to import disabled filters. Review deletion rules before enabling them. Existing filters with the same name are preserved. New accounts remain disabled.
 
 **Large messages.** Each reconstructed EML defaults to a 4096 MiB limit. If your `.env` still contains `MAX_LIGHT_MESSAGE_MB=900`, change it explicitly to raise the limit. Reconstruction above 32 MiB uses a temporary file. Reserve space in the user’s work directory and in the database. SQLite limits for individual values still apply. `MAX_EXTRACT_BYTES` separately limits indexing.
@@ -255,3 +255,15 @@ python3 tools/publish.py --verify
 XLSB and PPS previews, configurable preview size, job history and filter statistics in native backups.
 
 Set `MAX_PREVIEW_MB=200` in .env to adjust the preview limit. TAR.GZ backups include completed job history and statistics. Review automatic deletions before reactivating filters.
+
+### 1.11.0
+
+Optional native PDF preview, two-way job and filter migration, verified mbox resume and streamed EML restore.
+
+**Attachments.** Choose Open PDF in browser for text search, selection and native zoom when the browser supports PDF viewing. The page preview remains available.
+
+**SQLite export for Light 1.6.0.** Under Export, choose whether to include pending jobs and preserve active filters. Both options are off by default and independent of credentials. Review automatic deletions first. Batches waiting for confirmation keep their message links. Other operations remain on hold. In-progress deletions are never replayed.
+
+**Resume from Light.** In Jobs choose Restart and select the original uncompressed mbox in the import directory. With a saved checkpoint the server verifies file size, message count and a digest of the processed prefix before continuing at the next byte. If verification fails, check the file or start a fresh import with deduplication. Folders, compressed streams and files without a checkpoint restart from the beginning. IMAP sync uses available folder checkpoints.
+
+**Native backup.** Large EMLs are restored in 1 MiB chunks using a temporary file for each message above 8 MiB. Reserve space in the work directory. History includes completed, failed and cancelled jobs. Filters are restored only if the destination has no existing rules.

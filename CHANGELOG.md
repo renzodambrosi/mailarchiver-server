@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.11.0
+
+- Anteprima PDF nativa facoltativa, migrazione bidirezionale di attività e filtri, ripresa MBOX verificata e ripristino EML a blocchi.
+- Optional native PDF preview, two-way job and filter migration, verified mbox resume and streamed EML restore.
+
 ## 1.10.1
 
 - Anteprime XLSB e PPS, limite configurabile, storico attività e statistiche dei filtri nei backup nativi.
