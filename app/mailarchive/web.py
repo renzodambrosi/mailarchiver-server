@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .portable import ticket
+from .dashboard import Dashboard
 from .formats import FORMATS
 from . import db, jobs, mime_store as ms, oauth
 from .config import settings
@@ -83,17 +84,24 @@ def api_search_count(req: SearchReq):
         raise HTTPException(400, f"ricerca non valida: {e}") from e
 
 
+_dashboard = Dashboard()
+
+
 @app.get("/api/stats")
 def stats():
+    return _dashboard.read(_stats, 10)
+
+
+def _stats():
     with db.conn() as c:
         r = c.execute(
-            """SELECT (SELECT count(*) FROM emails WHERE purged_at IS NULL) AS emails,
-                      (SELECT count(*) FROM emails WHERE purged_at IS NOT NULL) AS trash,
-                      (SELECT coalesce(sum(raw_size),0) FROM emails WHERE purged_at IS NULL) AS raw_bytes,
+            """SELECT count(*) FILTER (WHERE purged_at IS NULL) AS emails,
+                      count(*) FILTER (WHERE purged_at IS NOT NULL) AS trash,
+                      coalesce(sum(raw_size) FILTER (WHERE purged_at IS NULL),0) AS raw_bytes,
                       (SELECT count(*) FROM mime_parts WHERE extract_status='pending') AS pending,
                       (SELECT count(*) FROM mime_parts WHERE extract_status='running') AS running,
                       (SELECT count(*) FROM mime_parts WHERE extract_status='error') AS errors,
-                      pg_database_size(current_database()) AS db_bytes"""
+                      pg_database_size(current_database()) AS db_bytes FROM emails"""
         ).fetchone()
     return r
 
@@ -115,7 +123,7 @@ def _index_progress() -> dict:
                    FROM mime_parts WHERE kind='leaf' AND extract_status <> 'none' GROUP BY 1"""
             ).fetchall()
             _index_cache["data"] = {r["st"]: r for r in rows}
-            _index_cache["at"] = now
+            _index_cache["at"] = _t.monotonic()
         by = _index_cache["data"]
         # questi sono economici (indici parziali): sempre aggiornati
         pending = c.execute("SELECT count(*) AS n FROM mime_parts WHERE extract_status='pending'").fetchone()["n"]
@@ -144,7 +152,7 @@ def _index_progress() -> dict:
 
 @app.get("/api/index/progress")
 def index_progress():
-    return _index_progress()
+    return _dashboard.read(_index_progress, 3)
 
 
 def _error_category(msg: str) -> str:

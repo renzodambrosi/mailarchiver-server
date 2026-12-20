@@ -97,13 +97,38 @@ def job_loop():
 
 
 def process_part(row: dict):
+    # A saturated pool is not an extraction failure. Keep the claimed part
+    # until a connection is available, without repeating expensive OCR.
+    while True:
+        try:
+            with db.conn() as c, c.cursor() as cur:
+                meta, data = part_content(cur, row["email_id"], row["path"])
+            break
+        except db.PoolTimeout:
+            time.sleep(2)
+        except Exception as exc:
+            return _save_part(row, _part_error(row, exc))
     try:
-        with db.conn() as c, c.cursor() as cur:
-            meta, data = part_content(cur, row["email_id"], row["path"])
         res = extract(row["content_type"], row["filename"], row["charset"], data)
     except Exception as e:  # noqa: BLE001
-        log.exception("Part %s", row["id"])
-        res = {"text": None, "lang": None, "method": None, "ocr": False, "status": "error", "error": str(e)[:1000]}
+        res = _part_error(row, e)
+    _save_part(row, res)
+
+
+def _part_error(row, exc):
+    log.exception("Part %s", row["id"])
+    return dict(text=None, lang=None, method=None, ocr=False, status="error", error=str(exc)[:1000])
+
+
+def _save_part(row, res):
+    while True:
+        try:
+            return _write_part(row, res)
+        except db.PoolTimeout:
+            time.sleep(2)
+
+
+def _write_part(row, res):
     with db.conn() as c:
         c.execute(
             """UPDATE mime_parts SET extract_status=%s, extract_method=%s, extract_error=%s, text_content=%s,

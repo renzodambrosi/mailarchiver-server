@@ -1192,13 +1192,23 @@ async function refreshStats() {
 }
 
 // ---------------------------------------------------------------- avvio
+const polling = new Set();
+async function pollOnce(task) {
+  if (polling.has(task)) return;
+  polling.add(task);
+  try { await task(); }
+  catch (error) { console.warn(error.message); }
+  finally { polling.delete(task); }
+}
 setInterval(() => {
-  refreshStats(); refreshBadge();
-  if ($("#tab-jobs").classList.contains("active")) loadJobs();
-  if ($("#tab-export").classList.contains("active")) loadIndexProgress();
+  if (document.hidden) return;
+  pollOnce(refreshStats);
+  pollOnce(refreshBadge);
+  if ($("#tab-jobs").classList.contains("active")) pollOnce(loadJobs);
+  if ($("#tab-export").classList.contains("active")) pollOnce(loadIndexProgress);
 }, 4000);
 $("#stats").addEventListener("click", () => showTab("export"));
-refreshStats(); refreshBadge(); loadFolders(); doSearch();
+pollOnce(refreshStats); pollOnce(refreshBadge); loadFolders(); doSearch();
 
 function jobControls(j){
   if(j.status==="waiting")return `<div><button data-batch="preview" data-id="${j.id}">Applica filtri</button> <button data-batch="skip" data-id="${j.id}">Concludi senza filtri</button></div>`;

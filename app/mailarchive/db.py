@@ -5,29 +5,37 @@ from contextlib import contextmanager
 
 import psycopg
 from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
+from threading import Lock
+from psycopg_pool import ConnectionPool, PoolTimeout
 
 from .config import settings
 
 log = logging.getLogger(__name__)
 _pool: ConnectionPool | None = None
+_init_lock = Lock()
 SCHEMA_VERSION = "1"
 
 
 def pool() -> ConnectionPool:
     global _pool
-    if _pool is None:
-        _pool = ConnectionPool(
-            settings.db_dsn, min_size=1, max_size=int(os.environ.get("DB_POOL_SIZE", "10")),
-            kwargs={"row_factory": dict_row, "autocommit": False}, open=True,
-        )
+    with _init_lock:
+        if _pool is None:
+            _pool = ConnectionPool(
+                settings.db_dsn, min_size=1, max_size=int(os.environ.get("DB_POOL_SIZE", "10")),
+                kwargs={"row_factory": dict_row, "autocommit": False}, open=True,
+            )
     return _pool
 
 
 @contextmanager
 def conn():
-    with pool().connection() as c:
-        yield c
+    connections = pool()
+    try:
+        with connections.connection() as c:
+            yield c
+    except PoolTimeout:
+        log.error("PostgreSQL pool timeout: %s", connections.get_stats())
+        raise
 
 
 def wait_for_db(timeout=120):
