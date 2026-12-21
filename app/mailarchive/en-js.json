@@ -366,7 +366,7 @@
   "Disattivato": "Disabled",
   "Attivo": "Enabled",
   "Accesso non riuscito": "Sign-in failed",
-  "Locale": "Local",
+  "\"Locale\"": "\"Local\"",
   "configurato": "configured",
   "non configurato": "not configured",
   "utenti": "users",

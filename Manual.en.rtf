@@ -164,4 +164,11 @@
 {\pard\sa100\keepn\sb200\b\cf0\fs27 1.12.1\par}
 {\pard\sa100\fs22 Address indexes, load testing and user isolation.\par}
 {\pard\sa100\fs22 Sorting by increasing message count now uses a dedicated index with alphabetical tie breaking. After upgrading, the first startup may need additional disk space and time to create this index. See BENCHMARK.md in the repository for the synthetic workload and measurement conditions. Exact address and domain lookups across both roles can now use the existing sender and recipient indexes.\par}
-{\pard\sa100\fs22 Imports update directory counts in batches. Multiple recipients sharing a domain count once per message. Deletion or purging triggers a background rebuild. Counts are also refreshed on the first migration. See load tests (BENCHMARK.md).\par}}
+{\pard\sa100\fs22 Imports update directory counts in batches. Multiple recipients sharing a domain count once per message. Deletion or purging triggers a background rebuild. Counts are also refreshed on the first migration. See load tests (BENCHMARK.md).\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 1.13.0\par}
+{\pard\sa100\fs22 Dashboard, duplicate review, attachment search and mobile PWA.\par}
+{\pard\sa100\keepn\sb200\b\cf0\fs27 Dashboard and attachment search\par}
+{\pard\sa100\fs22 Open Dashboard for the last 12 active months by message date, original EML size, database size and IMAP account totals. A message in several folders counts once per account. Estimated savings count repeated references to shared data, excluding compression.\par}
+{\pard\sa100\fs22 Find duplicates groups active messages by nonempty Message-ID and sender. Review opens the group in Archive. Different SHA-256 values indicate different originals. Compare the messages and select individual copies before using local deletion. There is no automatic deletion. Copies merged during import cannot appear separately.\par}
+{\pard\sa100\fs22 In advanced search, enter pdf or .pdf under Extension, or an exact MIME type such as image/jpeg. Matching ignores case. Each condition applies to the message, so two conditions may match different attachments.\par}
+{\pard\sa100\fs22 To install on your phone, open /mobile over HTTPS under the configured public path and sign in. Use Install Mail Archiver when available or the browser install menu. In Safari use Share and Add to Home Screen. The app requires a connection. The service worker stores no mail or attachments.\par}}

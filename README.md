@@ -347,3 +347,17 @@ Indici per indirizzi, test di carico e isolamento utenti.
 L’ordinamento per numero di messaggi crescente usa un indice dedicato, con indirizzo in ordine alfabetico in caso di parità. Dopo l’aggiornamento la creazione dell’indice può richiedere spazio e tempo al primo avvio. Il file BENCHMARK.md nel repository descrive le prove con messaggi sintetici e le condizioni di misura. La ricerca esatta di indirizzi e domini nella scheda Tutti può ora usare gli indici esistenti di mittenti e destinatari.
 
 Durante le importazioni i conteggi della rubrica vengono aggiornati per lotto. Per uno stesso messaggio un dominio comune a più destinatari viene contato una sola volta. Dopo eliminazioni o spostamenti nel cestino il ricalcolo avviene in background. Alla prima migrazione viene eseguito anche un riallineamento dei conteggi. Vedi [prove di carico](BENCHMARK.md).
+
+### 1.13.0
+
+Dashboard, duplicati, ricerca allegati e PWA mobile.
+
+### Dashboard e ricerca allegati
+
+Apri Dashboard per consultare gli ultimi 12 mesi con messaggi per data della mail, la dimensione degli EML originali, quella del database e i totali per account IMAP. Una mail in più cartelle conta una volta per account. La stima del risparmio considera i riferimenti ripetuti a contenuti condivisi ed esclude la compressione.
+
+Cerca duplicati raggruppa i messaggi attivi con lo stesso Message-ID non vuoto e lo stesso mittente. Confronta apre il gruppo in Archivio. SHA-256 diversi indicano originali diversi. Verifica le mail e seleziona le singole copie prima di eliminarle localmente. La ricerca non cancella nulla. Le copie già unite in fase di importazione non compaiono separatamente.
+
+In ricerca avanzata inserisci pdf o .pdf in Estensione, oppure un tipo MIME esatto come image/jpeg. La ricerca ignora maiuscole e minuscole. Due condizioni sulla stessa mail possono corrispondere ad allegati diversi.
+
+Per installare sul telefono apri /mobile in HTTPS sotto il percorso pubblico configurato ed entra nel tuo account. Usa Installa Mail Archiver se disponibile oppure il menu di installazione del browser. In Safari scegli Condividi e Aggiungi alla schermata Home. Serve una connessione. Il service worker non salva email o allegati.

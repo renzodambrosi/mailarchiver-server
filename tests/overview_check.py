@@ -1,0 +1,64 @@
+"""Integration check for a local disposable test instance, using ALLOW_BENCHMARK=yes."""
+import os,struct,tempfile,time,requests
+from pathlib import Path
+from urllib.parse import urlsplit
+import bench_load as load
+from bench_load import api,submit,base
+
+def done(job):
+    for _ in range(120):
+        row=api(f"jobs/{job}")
+        if row["status"]=="done":return
+        assert row["status"] in ("queued","running"),row
+        time.sleep(.5)
+    raise AssertionError("timeout")
+
+try:
+    prefix=urlsplit(base).path.rstrip("/")
+    manifest=requests.get(base+"/mobile.webmanifest").json()
+    assert manifest["start_url"]==prefix+"/mobile"
+    for icon in manifest["icons"]:
+        n=int(icon["sizes"].split("x")[0])
+        png=requests.get(base+icon["src"][len(prefix):]).content
+        assert struct.unpack(">II",png[16:24])==(n,n)
+    assert "javascript" in requests.get(base+"/mobile-sw.js").headers["Content-Type"]
+    assert requests.get(base+"/api/overview").status_code==401
+    assert requests.get(base+"/mobile",allow_redirects=False).status_code==303
+    load.s=load.fresh()
+    assert prefix+"/mobile.webmanifest" in load.s.get(base+"/mobile").text
+    expected=3 if os.getenv("DEDUP_MODE")=="hash" else 2
+    with tempfile.TemporaryDirectory() as tmp:
+        folder=Path(tmp)
+        from email.message import EmailMessage
+        for i in range(3):
+            msg=EmailMessage()
+            msg["From"]="source@example.test"
+            msg["Message-ID"]="<shared@example.test>"
+            if i==2:
+                msg.replace_header("From","other@example.test")
+            msg["Subject"]=f"Report {i}"
+            msg["Date"]="Sat, 1 Jan 2022 12:00:00 +0000"
+            msg.set_content(f"Test {i}")
+            msg.add_attachment(b"a"*8192,maintype="text",subtype="plain",filename="data.TxT")
+            path=folder/f"report{i}.eml"
+            path.write_bytes(msg.as_bytes())
+            done(submit(path))
+        data=api("overview")
+        assert data["messages"]==expected and data["months"][0]["messages"]==expected,data
+        assert data["saved"]>=8192 and data["bytes"]>=expected*8192,data
+        assert api("stats")["db_bytes"]>0
+        def matches(field,value):
+            return api("search",dict(adv=[dict(field=field,value=value,op="AND")]))["total"]
+        for field,value,count in [("extension",".txt",expected),("extension","TXT",expected),
+                                  ("extension","xt",0),("mime","Text/Plain",expected),("mime","image/jpeg",0)]:
+            assert matches(field,value)==count,(field,value)
+        groups=api("duplicates")
+        if expected==3:
+            assert len(groups)==1 and groups[0]["copies"]==groups[0]["variants"]==2,groups
+            assert matches("duplicate_of",str(groups[0]["anchor"]))==2
+            assert not api("duplicates?page=2")
+        else:
+            assert not groups,groups
+        print("Overview, duplicates and attachment queries OK")
+finally:
+    load.disable()

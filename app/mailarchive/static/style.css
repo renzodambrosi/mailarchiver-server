@@ -241,3 +241,9 @@ dialog::backdrop{background:#07172299}
 .sync-bound { display:grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap:4px 8px; }
 .sync-bound label { grid-column:1 / -1; }
 .sync-bound input { min-width:0; width:100%; box-sizing:border-box; }
+
+#tab-overview.active{display:block;overflow:auto;padding:1rem}
+.overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px}
+.overview-grid strong{display:block;font-size:1.55rem;margin-top:.5rem}
+.overview-line{display:flex;align-items:center;gap:12px;margin:9px 0;overflow-wrap:anywhere}
+.overview-line progress{width:min(60%,620px);accent-color:#248998}

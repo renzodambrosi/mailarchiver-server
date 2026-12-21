@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.13.0
+
+- Dashboard, duplicati, ricerca allegati e PWA mobile.
+- Dashboard, duplicate review, attachment search and mobile PWA.
+
 ## 1.12.1
 
 - Indici e conteggi incrementali per indirizzi, test di carico e isolamento utenti.

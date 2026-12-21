@@ -1,4 +1,7 @@
-<!doctype html><html lang="it"><meta charset="utf-8"><link rel="icon" href="data:,"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><script src="__APP__/assets/preferences.js"></script><title>Posta · Mail Archiver</title><link rel="stylesheet" href="__APP__/assets/server.css">
+<!doctype html><html lang="it"><meta charset="utf-8"><link rel="manifest" href="__APP__/mobile.webmanifest">
+<link rel="apple-touch-icon" href="__APP__/assets/ma-192.png">
+<meta name="theme-color" content="#075965">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><script src="__APP__/assets/preferences.js"></script><title>Posta · Mail Archiver</title><link rel="stylesheet" href="__APP__/assets/server.css">
 <body class="phone">
 <header>
   <strong>Mail Archiver <small>v__VERSION__</small></strong>
@@ -13,7 +16,7 @@
     </form>
   </nav>
 </header>
-<main><form id="search"><div class="line"><input id="q" type="search" aria-label="Cerca" placeholder="Cerca in email e allegati"><button class="primary">Cerca</button></div><select id="folders" aria-label="Cartella"><option value="">Tutte le cartelle</option></select>
+<main><button id="install" hidden type="button"></button><form id="search"><div class="line"><input id="q" type="search" aria-label="Cerca" placeholder="Cerca in email e allegati"><button class="primary">Cerca</button></div><select id="folders" aria-label="Cartella"><option value="">Tutte le cartelle</option></select>
 <details id="advanced"><summary>Ricerca avanzata</summary>
 <div class="dates"><label>Dal<input id="since" type="date"></label><label>Al<input id="until" type="date"></label></div>
 <div class="options">

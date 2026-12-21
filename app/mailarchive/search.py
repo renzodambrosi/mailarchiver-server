@@ -44,6 +44,17 @@ def _field(q: _Q, field: str, value: str) -> str | None:
     value = (value or "").strip()
     if not value:
         return None
+    if field=="duplicate_of":
+        if not value.isascii() or not value.isdigit() or len(value)>18:
+            return "FALSE"
+        return f"e.id IN (SELECT d.id FROM emails d JOIN emails a ON d.msgid_norm=a.msgid_norm AND coalesce(d.from_addr,'')=coalesce(a.from_addr,'') WHERE a.id={q.p(int(value))} AND a.msgid_norm<>'' AND d.purged_at IS NULL)"
+    if field in ("extension","mime"):
+        value=value.lower()
+        if field=="extension" and not value.startswith("."):
+            value="."+value
+        arg=q.p(value)
+        expr=f"right(lower(filename),length({arg}::text))" if field=="extension" else "lower(content_type)"
+        return f"e.id IN (SELECT email_id FROM mime_parts WHERE is_attachment AND {expr}={arg})"
     role=field.removesuffix("_domain")
     if role in ("sender","recipient","all"):
         column="domain" if field.endswith("_domain") else "address"

@@ -1324,3 +1324,25 @@ def save_protection(data:dict):
         except ValueError as exc:
             raise HTTPException(400,str(exc))
     return data
+
+
+@app.get("/api/overview")
+def overview():
+    with db.conn() as c:
+        result=c.execute("SELECT count(*) AS messages,coalesce(sum(raw_size),0) AS bytes FROM emails WHERE purged_at IS NULL").fetchone()
+        result["months"]=c.execute("""SELECT to_char(date AT TIME ZONE %s,'YYYY-MM') AS period,count(*) AS messages FROM emails WHERE purged_at IS NULL AND date IS NOT NULL GROUP BY 1 ORDER BY 1 DESC LIMIT 12""",(settings.tz,)).fetchall()
+        result["accounts"]=c.execute("""SELECT a.id,a.name,count(e.id) AS messages,coalesce(sum(e.raw_size),0) AS bytes FROM accounts a
+LEFT JOIN (SELECT DISTINCT account_id,email_id FROM email_locations WHERE account_id IS NOT NULL) l ON a.id=l.account_id
+LEFT JOIN emails e ON e.id=l.email_id AND e.purged_at IS NULL GROUP BY a.id,a.name ORDER BY count(e.id) DESC,a.name""").fetchall()
+        result["saved"]=c.execute("""SELECT coalesce(sum((refs.n-1)*b.size),0) AS saved FROM (SELECT blob_sha256 AS hash,count(*) AS n FROM mime_parts WHERE blob_sha256 IS NOT NULL GROUP BY blob_sha256 HAVING count(*)>1) refs JOIN blobs b ON b.sha256=refs.hash""").fetchone()["saved"]
+        return result
+
+
+@app.get("/api/duplicates")
+def duplicates(page:int=1):
+    with db.conn() as c:
+        return c.execute("""SELECT MIN(id) AS anchor,MIN(subject) AS subject,from_addr,COUNT(*) AS copies,
+       COUNT(DISTINCT raw_sha256) AS variants,SUM(raw_size) AS bytes
+       FROM emails WHERE purged_at IS NULL AND msgid_norm IS NOT NULL AND msgid_norm<>''
+       GROUP BY msgid_norm,from_addr HAVING COUNT(*)>1
+       ORDER BY COUNT(*) DESC,MIN(id) LIMIT 26 OFFSET %s""",((max(1,page)-1)*25,)).fetchall()

@@ -193,7 +193,7 @@ async def protect(req,call_next):
     path=req.url.path
     if req.method not in ("GET","HEAD") and (req.headers.get("origin")!=ORIGIN or req.headers.get("sec-fetch-site")=="cross-site"):
         return JSONResponse({"detail":tr("Origine non valida, controlla PUBLIC_URL")},403)
-    public=path in ("/login","/auth/local","/auth/keycloak","/auth/callback","/health","/assets/server.css","/assets/login.js","/assets/preferences.js")
+    public=path in ("/login","/auth/local","/auth/keycloak","/auth/callback","/health","/assets/server.css","/assets/login.js","/assets/preferences.js","/mobile.webmanifest","/mobile-sw.js","/assets/ma-192.png","/assets/ma-512.png")
     if not public:
         token=req.cookies.get(COOKIE,"")
         user=await run_in_threadpool(current,token) if token else None
@@ -241,9 +241,26 @@ def login(req:Request):
     return template(req,"login.html")
 
 
+@app.get("/mobile.webmanifest")
+def manifest():
+    from fastapi.responses import JSONResponse
+    return JSONResponse({
+        "name":"Mail Archiver", "short_name":"Mail Archiver",
+        "id":PREFIX+"/mobile","start_url":PREFIX+"/mobile","scope":PREFIX+"/",
+        "display":"standalone","theme_color":"#075965","background_color":"#075965",
+        "icons":[{"src":f"{PREFIX}/assets/ma-{n}.png","sizes":f"{n}x{n}","type":"image/png"}
+                 for n in (192,512)]
+    },media_type="application/manifest+json")
+
+
+@app.get("/mobile-sw.js")
+def mobile_worker():
+    return FileResponse(STATIC/"mobile-sw.js",media_type="text/javascript")
+
+
 @app.get("/assets/{name}")
 def assets(name:str,req:Request):
-    if name not in ("preferences.js","server.css","login.js","mobile.js","attachments.js","admin.js","client.js"):
+    if name not in ("ma-192.png","ma-512.png","preferences.js","server.css","login.js","mobile.js","attachments.js","admin.js","client.js"):
         raise HTTPException(404)
     return template(req,name) if name.endswith(".js") else FileResponse(STATIC/name)
 

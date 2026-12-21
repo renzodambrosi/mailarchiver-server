@@ -1,3 +1,18 @@
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("__APP__/mobile-sw.js",{scope:"__APP__/mobile"})
+    .catch(error=>console.warn("PWA",error));
+  const install=document.getElementById("install");
+  window.addEventListener("beforeinstallprompt",event=>{
+    event.preventDefault();
+    install.textContent=document.documentElement.lang.startsWith("it")?"Installa Mail Archiver":"Install Mail Archiver";
+    install.hidden=false;
+    install.onclick=()=>{
+      install.hidden=true;
+      event.prompt();
+    };
+  });
+  window.addEventListener("appinstalled",()=>{install.hidden=true;});
+}
 const $=q=>document.querySelector(q), list=$("#items"), reader=$("#read");
 let page=1,seq=0;
 async function api(url,body){
@@ -10,7 +25,7 @@ async function api(url,body){
   return r.json();
 }
 function el(tag,text){const node=document.createElement(tag);node.textContent=text;return node}
-const fields=[["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["all","Email esatta"], ["sender","Mittente esatto"], ["recipient","Destinatario esatto"], ["all_domain","Dominio esatto"], ["sender_domain","Dominio mittente"], ["recipient_domain","Dominio destinatario"]];
+const fields=[["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["extension",document.documentElement.lang==="en"?"Extension (pdf)":"Estensione (pdf)"], ["mime",document.documentElement.lang==="en"?"MIME type (image/jpeg)":"Tipo MIME (image/jpeg)"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["all","Email esatta"], ["sender","Mittente esatto"], ["recipient","Destinatario esatto"], ["all_domain","Dominio esatto"], ["sender_domain","Dominio mittente"], ["recipient_domain","Dominio destinatario"]];
 for(const [field,title] of fields){
   const line=el("div","");line.className="rule";line.dataset.field=field;
   const op=document.createElement("select");op.setAttribute("aria-label","AND / OR · "+title);

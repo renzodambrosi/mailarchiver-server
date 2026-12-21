@@ -37,7 +37,7 @@ function showTab(name) {
 }
 
 // ---------------------------------------------------------------- ricerca
-const ADV_FIELDS = [["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["all","Email esatta"], ["sender","Mittente esatto"], ["recipient","Destinatario esatto"], ["all_domain","Dominio esatto"], ["sender_domain","Dominio mittente"], ["recipient_domain","Dominio destinatario"]];
+const ADV_FIELDS = [["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["extension",document.documentElement.lang==="en"?"Extension (pdf)":"Estensione (pdf)"], ["mime",document.documentElement.lang==="en"?"MIME type (image/jpeg)":"Tipo MIME (image/jpeg)"], ["duplicate_of",document.documentElement.lang==="en"?"Copies of ID":"Copie dell’ID"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["all","Email esatta"], ["sender","Mittente esatto"], ["recipient","Destinatario esatto"], ["all_domain","Dominio esatto"], ["sender_domain","Dominio mittente"], ["recipient_domain","Dominio destinatario"]];
 const state = { sort: "date", dir: "desc", page: 1, size: 50, total: 0, items: [], selected: new Set(), trash: false };
 
 function buildAdv() {
@@ -1469,4 +1469,71 @@ $("#integrity").onclick=async()=>{
     }catch(e){status.textContent=e.message}
   };
   refresh();setInterval(refresh,60000);
+})();
+
+;(()=>{
+  const t=(it,en)=>document.documentElement.lang==="en"?en:it;
+  const panel=$("#tab-overview");
+  const count=n=>Number(n).toLocaleString();
+  const button=(name,fn)=>{const b=document.createElement("button");b.textContent=name;b.onclick=fn;return b};
+  function inspect(id){
+    showTab("search");
+    $("#q").value="";$("#q-regex").checked=false;
+    $$("#adv input").forEach(i=>i.type==="checkbox"?i.checked=false:i.value="");
+    $$("#adv-fields select[data-op]").forEach(s=>s.value="AND");
+    selectFolder("",false);
+    state.selected.clear();state.page=1;countKey=null;
+    $('#adv').classList.remove("hidden");
+    $('[data-field="duplicate_of"]').value=id;
+    doSearch();
+  }
+  async function duplicates(box,page){
+    box.textContent=t("Ricerca in corso…","Searching…");
+    try{
+      const data=await api("__APP__/api/duplicates?page="+page);
+      box.replaceChildren();
+      box.append(t("Stesso Message-ID e mittente. Confronta le versioni prima di scegliere le copie da eliminare dall’archivio. Una mail in più cartelle conta una volta.","Same Message-ID and sender. Compare versions before selecting copies for local deletion. A message in several folders counts once."));
+      const list=document.createElement("div");
+      box.append(list);
+      if(!data.length)list.textContent=t("Nessun gruppo trovato.","No groups found.");
+      for(const row of data.slice(0,25)){
+        const line=document.createElement("div");
+        line.className="overview-line";
+        line.append(button(t("Confronta","Review"),()=>inspect(row.anchor)),
+          count(row.copies)+t(" copie"," copies")+" · "+row.variants+t(" versioni SHA-256"," SHA-256 variants")+" · "+fmtBytes(row.bytes)+" · "+(row.from_addr||"—")+" · "+(row.subject||"—"));
+        list.append(line);
+      }
+      if(page>1)box.append(button("←",()=>duplicates(box,page-1)));
+      box.append(" "+page+" ");
+      if(data.length>25)box.append(button("→",()=>duplicates(box,page+1)));
+    }catch(e){box.textContent=e.message}
+  }
+  async function overview(){
+    panel.textContent=t("Calcolo in corso…","Calculating…");
+    try{
+      const [d,stats]=await Promise.all([api("__APP__/api/overview"),api("__APP__/api/stats")]);
+      panel.innerHTML='<div class="overview-grid"></div><div class="card timeline"></div><div class="card sources"></div><div class="card copies"></div>';
+      function add(parent,tag,text){
+        const e=document.createElement(tag);e.textContent=text;parent.append(e);return e;
+      }
+      for(const [label,value] of [[t("Messaggi attivi","Active messages"),count(d.messages)],[t("Dimensione EML","Original EML size"),fmtBytes(d.bytes)],[t("Database e indici","Database and indexes"),fmtBytes(stats.db_bytes)],[t("Risparmio stimato da allegati condivisi","Estimated savings from shared attachments"),fmtBytes(d.saved)]]){
+        const card=add(panel.querySelector(".overview-grid"),"div",label);card.className="card";add(card,"strong",value);
+      }
+      const trend=panel.querySelector(".timeline"),sources=panel.querySelector(".sources"),box=panel.querySelector(".copies");
+      add(trend,"h3",t("Ultimi 12 mesi con messaggi · data email","Last 12 active months · message date"));
+      const max=Math.max(1,...d.months.map(x=>+x.messages));
+      for(const m of d.months){
+        const line=add(trend,"div",m.period);line.className="overview-line";
+        const bar=add(line,"progress","");bar.max=max;bar.value=m.messages;line.append(count(m.messages));
+      }
+      add(sources,"h3",t("Account IMAP · messaggi distinti e dimensione EML","IMAP accounts · distinct messages and EML size"));
+      if(!d.accounts.length)add(sources,"p",t("Nessun account configurato.","No accounts configured."));
+      for(const a of d.accounts)add(sources,"p",a.name+" · "+count(a.messages)+" · "+fmtBytes(a.bytes));
+      add(box,"h3",t("Possibili duplicati","Possible duplicates"));
+      const results=add(box,"div","");
+      results.append(button(t("Cerca duplicati","Find duplicates"),()=>duplicates(results,1)));
+    }catch(e){panel.textContent=e.message}
+  }
+  $('[data-tab="overview"]').addEventListener("click",overview);
+  if(panel.classList.contains("active")) overview();
 })();
