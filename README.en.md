@@ -299,3 +299,11 @@ The default limit of 100 messages applies per IMAP cleanup and per automatic bat
 After a crash during filtering, check the held batch and any remote actions already performed before confirming further actions. An import with CRC or truncation errors may have committed some messages. Repair the source and retry. In-app alerts refresh every minute and list up to ten jobs. No external messages are sent.
 
 Native TAR.GZ backups are read back to verify gzip, TAR, message counts and EML hashes. The PostgreSQL container publishes only free space in KiB to a separate volume. Each user has independent settings.
+
+### 1.12.1
+
+Address indexes, load testing and user isolation.
+
+Sorting by increasing message count now uses a dedicated index with alphabetical tie breaking. After upgrading, the first startup may need additional disk space and time to create this index. See BENCHMARK.md in the repository for the synthetic workload and measurement conditions. Exact address and domain lookups across both roles can now use the existing sender and recipient indexes.
+
+Imports update directory counts in batches. Multiple recipients sharing a domain count once per message. Deletion or purging triggers a background rebuild. Counts are also refreshed on the first migration. See [load tests](BENCHMARK.md).

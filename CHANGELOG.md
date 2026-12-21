@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.12.1
+
+- Indici e conteggi incrementali per indirizzi, test di carico e isolamento utenti.
+- Address indexes and incremental counts, load testing and user isolation.
+
 ## 1.12.0
 
 - Verifica backup, pianificazione, soglie di sicurezza e avvisi.

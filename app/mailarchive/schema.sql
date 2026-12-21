@@ -263,6 +263,7 @@ CREATE TABLE IF NOT EXISTS address_counts (
     domain text NOT NULL, n bigint NOT NULL, PRIMARY KEY(role,domains,value)
 );
 CREATE INDEX IF NOT EXISTS addr_rank ON address_counts(role,domains,n DESC,value);
+CREATE INDEX IF NOT EXISTS addr_rank_asc ON address_counts(role,domains,n,value);
 CREATE INDEX IF NOT EXISTS addr_domain_lookup ON address_counts(role,domain,value);
 CREATE OR REPLACE FUNCTION invalidate_address_counts() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -271,7 +272,11 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER addr_delete AFTER DELETE ON address_book FOR EACH STATEMENT EXECUTE FUNCTION invalidate_address_counts();
 CREATE OR REPLACE TRIGGER addr_purge AFTER UPDATE OF purged_at ON emails FOR EACH STATEMENT EXECUTE FUNCTION invalidate_address_counts();
-INSERT INTO address_dirty VALUES (0) ON CONFLICT DO NOTHING;
+WITH first_run AS (
+    INSERT INTO meta(key,value) VALUES('incremental_addresses','1')
+    ON CONFLICT DO NOTHING RETURNING key
+)
+INSERT INTO address_dirty SELECT 0 FROM first_run ON CONFLICT DO NOTHING;
 
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS sync_cursor timestamptz;
 CREATE TABLE IF NOT EXISTS batch_work (

@@ -47,7 +47,7 @@ def _field(q: _Q, field: str, value: str) -> str | None:
     role=field.removesuffix("_domain")
     if role in ("sender","recipient","all"):
         column="domain" if field.endswith("_domain") else "address"
-        restrict="" if role=="all" else f" AND role={q.p(role)}"
+        restrict=" AND role IN ('sender','recipient')" if role=="all" else f" AND role={q.p(role)}"
         return f"e.id IN (SELECT email_id FROM address_book WHERE {column}={q.p(value.lower())}{restrict})"
     if field in ADDR_COLS:
         return f"{ADDR_COLS[field]} ILIKE {q.p(_like(value))}"

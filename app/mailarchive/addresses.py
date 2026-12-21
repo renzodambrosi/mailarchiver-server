@@ -14,6 +14,9 @@ router=APIRouter()
 
 def batch():
     with db.conn() as c,c.cursor() as cur:
+        # Serialize the count rebuild and incremental additions for this database.
+        if not cur.execute("SELECT pg_try_advisory_xact_lock(749246) AS locked").fetchone()["locked"]:
+            return False
         rows=cur.execute("""SELECT id,from_addr,to_addrs,cc_addrs,bcc_addrs FROM emails
             WHERE NOT addresses_indexed AND purged_at IS NULL ORDER BY id LIMIT 250 FOR UPDATE SKIP LOCKED""").fetchall()
         if not rows:
@@ -35,8 +38,20 @@ def batch():
                     if local and sep and domain and len(address)<=320 and not any(x.isspace() for x in address):
                         entries.add((row["id"],role,address,domain))
         if entries:
-            cur.execute("INSERT INTO address_dirty VALUES (txid_current()) ON CONFLICT DO NOTHING")
-            cur.executemany("INSERT INTO address_book VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING",entries)
+            # A locked email is processed once, with all its addresses in one batch.
+            # Count an email only once even if two recipients share a domain.
+            cur.execute("""WITH added AS (
+                    INSERT INTO address_book(email_id,role,address,domain)
+                    SELECT * FROM unnest(%s::bigint[],%s::text[],%s::text[],%s::text[])
+                    ON CONFLICT DO NOTHING RETURNING email_id,role,address,domain
+                )
+                INSERT INTO address_counts(role,domains,value,domain,n)
+                SELECT coalesce(role,'all'),GROUPING(address)=1,coalesce(address,domain),domain,
+                       count(DISTINCT email_id)
+                FROM added
+                GROUP BY GROUPING SETS ((role,address,domain),(address,domain),(role,domain),(domain))
+                ON CONFLICT(role,domains,value) DO UPDATE SET n=address_counts.n+excluded.n""",
+                tuple(map(list,zip(*entries))))
         cur.execute("UPDATE emails SET addresses_indexed=true WHERE id=ANY(%s)",([r["id"] for r in rows],))
     return True
 

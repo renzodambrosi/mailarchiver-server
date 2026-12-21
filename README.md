@@ -339,3 +339,11 @@ La soglia iniziale di 100 messaggi vale per ciascuna pulizia IMAP e per i lotti 
 Dopo un arresto durante i filtri controlla il lotto sospeso e le operazioni già effettuate sul server remoto prima di confermare altre azioni. Una importazione con errori CRC o troncamenti può aver già salvato alcuni messaggi. Correggi la sorgente e riprova. Gli avvisi nella pagina principale si aggiornano ogni minuto e mostrano fino a dieci attività. Non vengono inviati messaggi esterni.
 
 Il backup nativo TAR.GZ viene riletto per verificare gzip, TAR, conteggi e hash EML. Il container PostgreSQL comunica solo lo spazio libero in KiB tramite un volume separato. Ogni utente ha impostazioni indipendenti.
+
+### 1.12.1
+
+Indici per indirizzi, test di carico e isolamento utenti.
+
+L’ordinamento per numero di messaggi crescente usa un indice dedicato, con indirizzo in ordine alfabetico in caso di parità. Dopo l’aggiornamento la creazione dell’indice può richiedere spazio e tempo al primo avvio. Il file BENCHMARK.md nel repository descrive le prove con messaggi sintetici e le condizioni di misura. La ricerca esatta di indirizzi e domini nella scheda Tutti può ora usare gli indici esistenti di mittenti e destinatari.
+
+Durante le importazioni i conteggi della rubrica vengono aggiornati per lotto. Per uno stesso messaggio un dominio comune a più destinatari viene contato una sola volta. Dopo eliminazioni o spostamenti nel cestino il ricalcolo avviene in background. Alla prima migrazione viene eseguito anche un riallineamento dei conteggi. Vedi [prove di carico](BENCHMARK.md).
