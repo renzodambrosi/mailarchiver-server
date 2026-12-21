@@ -302,3 +302,10 @@ CREATE TABLE IF NOT EXISTS mime_body_chunks (
 CREATE TABLE IF NOT EXISTS auto_copies(name text PRIMARY KEY);
 
 CREATE TABLE IF NOT EXISTS smart_folders (name TEXT PRIMARY KEY, criteria TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS restore_plan(
+ job_id bigint REFERENCES jobs(id) ON DELETE CASCADE,
+ mid bigint NOT NULL, sha text NOT NULL, destination text NOT NULL, identity_key text NOT NULL,
+ done integer NOT NULL DEFAULT 0, PRIMARY KEY(job_id,destination,mid));
+CREATE TABLE IF NOT EXISTS stripped_messages (
+ email_id bigint REFERENCES emails(id) ON DELETE CASCADE, original_sha text PRIMARY KEY);

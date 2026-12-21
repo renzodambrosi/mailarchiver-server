@@ -66,6 +66,9 @@ try:
         assert len(largest)==expected and largest[0]["size"]==8192
         api("smart",{"name":"Reports","criteria":{"adv":[{"field":"extension","value":"txt"}]}})
         assert api("smart")[0]["name"]=="Reports"
+        api("smart",dict(previous=api("smart"),replace=[dict(name="Work/Reports",criteria=dict(q="Report"))]))
+        assert api("smart")[0]["criteria"]["_order"]==0
+        api("smart",dict(previous=api("smart"),replace=[dict(name="Reports",criteria={})]))
         api("smart",{"name":"Reports","remove":True})
         assert not api("smart")
         for i in range(2):
@@ -100,6 +103,15 @@ try:
         assert query([size,("attachments","photo.jpg","AND",False)])==1
         assert query([size,("attachments","tiny.PDF","AND",False)])==0
         assert query([size,("part_max","1","AND",False)])==0
+        threads=api("search",dict(group_threads=True,size=1))
+        assert threads["total"]==2,threads
+        groups=api("search",dict(group_threads=True))["items"]
+        ids=max((g["members"] for g in groups),key=len)
+        assert len(ids)==expected+2
+        assert len(api("search?count=0",dict(subset=ids[1:]))["items"])==expected+1
+        api("remove-attachment",largest[0])
+        assert matches("extension","txt")==expected-1
+        assert api("overview")["messages"]==expected+3
         print("Overview, duplicates and attachment queries OK")
 finally:
     load.disable()

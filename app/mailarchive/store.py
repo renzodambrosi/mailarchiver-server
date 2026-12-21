@@ -170,7 +170,7 @@ def store_message(cur, raw: bytes, locations: list[dict] | None = None, internal
                   extracted: dict | None = None, flags: dict | None = None, by_hash=False, check=lambda:None) -> tuple[int, bool]:
     """Archivia un messaggio. Ritorna (email_id, nuovo?)."""
     h = sha256(raw)
-    cur.execute("SELECT id FROM emails WHERE raw_sha256=%s", (h,))
+    cur.execute("SELECT id FROM emails WHERE raw_sha256=%s UNION ALL SELECT email_id FROM stripped_messages WHERE original_sha=%s", (h,h))
     row = cur.fetchone()
     if row:
         add_locations(cur, row["id"], locations)

@@ -190,6 +190,29 @@ def count(params: dict) -> int:
         return c.execute(f"SELECT count(*) AS n FROM emails e WHERE {where}", args).fetchone()["n"]
 
 
+def conversations(rows):
+    import re
+    links,parent={},{}
+    def find(k):
+        while parent[k]!=k:
+            parent[k]=parent[parent[k]]
+            k=parent[k]
+        return k
+    for row in rows:
+        mid=row["id"]
+        parent[mid]=mid
+        refs=(row["references_hdr"] or "")+" "+(row["in_reply_to"] or "")
+        for key in [row["msgid_norm"],*re.findall(r"<([^<>]+)>",refs)]:
+            if key:
+                a=find(mid)
+                b=find(links.setdefault(key.strip().lower(),mid))
+                parent[a]=b
+    groups={}
+    for mid in parent:
+        groups.setdefault(find(mid),[]).append(mid)
+    return list(groups.values())
+
+
 def search(params: dict, with_count: bool = True) -> dict:
     sort = SORTS.get(params.get("sort") or "date", "e.date")
     direction = "ASC" if str(params.get("dir", "desc")).lower() == "asc" else "DESC"
@@ -200,15 +223,31 @@ def search(params: dict, with_count: bool = True) -> dict:
         args.update(tz=settings.tz, lim=size, off=(page - 1) * size)
         total = c.execute(f"SELECT count(*) AS n FROM emails e WHERE {where}", args).fetchone()["n"] \
             if with_count else None
+        members={}
+        if params.get("group_threads"):
+            with c.cursor(name="conversation_ids") as cursor:
+                cursor.execute(f"""SELECT e.id,e.msgid_norm,e.references_hdr,e.in_reply_to FROM emails e
+                  WHERE {where} ORDER BY {sort} {direction} NULLS LAST,e.id {direction}""",args)
+                groups=conversations(cursor)
+            total=len(groups)
+            members={g[0]:g for g in groups[args["off"]:args["off"]+size]}
+            args.update(heads=list(members),off=0)
+            where="e.id=ANY(%(heads)s)"
+        elif isinstance(params.get("subset"),list):
+            args["subset"]=[int(x) for x in params["subset"]]
+            where=f"({where}) AND e.id=ANY(%(subset)s)"
         rows = c.execute(
             f"""SELECT e.id, to_char(e.date AT TIME ZONE %(tz)s, 'YYYY-MM-DD HH24:MI') AS date,
                        e.from_addr, e.to_addrs, e.cc_addrs, e.bcc_addrs, e.subject, e.attachments,
-                       e.attachment_count, e.seen, e.flagged, e.purged_at IS NOT NULL AS purged
+                       e.raw_size,e.attachment_count, e.seen, e.flagged, e.purged_at IS NOT NULL AS purged
                 FROM emails e WHERE {where}
                 ORDER BY {sort} {direction} NULLS LAST, e.id {direction}
                 LIMIT %(lim)s OFFSET %(off)s""",
             args,
         ).fetchall()
+    if members:
+        for row in rows:
+            row["members"]=members[row["id"]]
     return {"total": total, "page": page, "size": size, "items": rows}
 
 

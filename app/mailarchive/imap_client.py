@@ -536,7 +536,7 @@ def delete_job(ctx: JobCtx):
         ok = []
         with db.conn() as c, c.cursor() as cur:
             for i, t in enumerate(targets):
-                if t["purged_at"] or verify_email(cur, t["id"]):
+                if not cur.execute("SELECT 1 FROM stripped_messages WHERE email_id=%s",(t["id"],)).fetchone() and (t["purged_at"] or verify_email(cur, t["id"])):
                     ok.append(t)
                 else:
                     ctx.log(f"email {t['id']} NON verificata: esclusa dalla cancellazione")
@@ -812,37 +812,84 @@ def retain(ctx, r, acc, targets, trash):
     return count, skipped
 
 
-def append_original(client,mailbox,flags,raw):
+def append_original(client,mailbox,flags,raw,stamp=None):
     """Use imaplib's literal framing directly. IMAP4.append rewrites CR and LF."""
     client.literal=raw
     try:
-        return client._simple_command("APPEND",imap_quote(mailbox),"("+flags+")")
+        return client._simple_command("APPEND",imap_quote(mailbox),"("+flags+")", *([imaplib.Time2Internaldate(stamp)] if stamp else []))
     finally:
         client.literal=None
 
 
 def restore_job(ctx):
-    import hashlib
+    import json
     from .archive import resolve_target_ids
-    from .store import load_raw
-    ids=resolve_target_ids(ctx.params)
-    r=Remote(load_account(int(ctx.params["account_id"]))).connect()
+    from .store import load_raw,sha256
+    from .util import imap_utf7_encode
+    acc=load_account(int(ctx.params["account_id"]))
+    identity=json.dumps([acc["host"],acc["port"],acc["username"]])
+    r=Remote(acc).connect()
     try:
-        box=next((x["raw"] for x in r.folders() if x["name"]==ctx.params["folder"]),None)
-        if not box or any(ord(ch)<32 for ch in box):
-            raise ValueError("Invalid mailbox")
-        ctx.update(total=len(ids),progress=0,message="IMAP APPEND",force=True)
-        for i,mid in enumerate(ids,1):
+        folders=r.folders()
+        delim=folders[0].get("delim","/") if folders else "/"
+        existing={f["raw"] for f in folders}
+        with db.conn() as c:
+            if not c.execute("SELECT 1 FROM restore_plan WHERE job_id=%s",(ctx.id,)).fetchone():
+                for mid in resolve_target_ids(ctx.params):
+                    locations=c.execute("""SELECT e.raw_sha256,l.vfolder FROM emails e LEFT JOIN email_locations l
+                        ON l.email_id=e.id AND NOT l.hidden WHERE e.id=%s AND e.purged_at IS NULL""",(mid,)).fetchall()
+                    if not locations:
+                        raise ValueError("Missing message")
+                    for loc in locations:
+                        path=ctx.params.get("folder","")
+                        if ctx.params.get("tree"):
+                            path+=(delim if path else "")+(loc["vfolder"] or "INBOX").replace("/",delim)
+                        if not path or any(ord(x)<32 for x in path):
+                            raise ValueError("Invalid mailbox")
+                        c.execute("""INSERT INTO restore_plan(job_id,mid,sha,destination,identity_key)
+                             VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                             (ctx.id,mid,loc["raw_sha256"],imap_utf7_encode(path),identity))
+            plan=c.execute("SELECT * FROM restore_plan WHERE job_id=%s ORDER BY destination,mid",(ctx.id,)).fetchall()
+        ctx.update(total=len(plan),progress=0,message="IMAP APPEND",force=True)
+        selected=None
+        count=0
+        for i,item in enumerate(plan,1):
+            box,mid=item["destination"],item["mid"]
+            if identity!=item["identity_key"]:
+                raise ValueError("Destination changed")
+            ctx.update(progress=i-1,message=f"IMAP APPEND {mid}")
+            if item["done"]:
+                continue
             with db.conn() as c,c.cursor() as cur:
-                row=cur.execute("SELECT raw_sha256,seen,flagged FROM emails WHERE id=%s AND purged_at IS NULL",(mid,)).fetchone()
+                row=cur.execute("""SELECT seen,flagged,coalesce((SELECT min(internal_date) FROM email_locations
+                    WHERE email_id=e.id),date) AS stamp FROM emails e WHERE id=%s AND purged_at IS NULL""",(mid,)).fetchone()
                 raw=load_raw(cur,mid)
-            if not row or hashlib.sha256(raw).hexdigest()!=row["raw_sha256"]:
+            if not row or sha256(raw)!=item["sha"]:
                 raise ValueError("SHA-256 mismatch")
-            flags=" ".join(x for x,key in [(r"\Seen","seen"),(r"\Flagged","flagged")] if row[key])
-            status,_=append_original(r.M,box,flags,raw)
-            if status!="OK":
-                raise ValueError(f"APPEND failed at {mid}")
-            ctx.update(progress=i,message=f"IMAP APPEND {mid}")
-        return {"restored":len(ids)},f"IMAP APPEND: {len(ids)}"
+            if box not in existing:
+                if r.M.create(imap_quote(box))[0]!="OK":
+                    raise ValueError("CREATE failed")
+                existing.add(box)
+            if box!=selected:
+                r.select(box)
+                selected=box
+            for uid in r.uid_search(None,"LARGER",str(max(0,len(raw)-1)),"SMALLER",str(len(raw)+1)):
+                hits=r.fetch([uid],"(UID BODY.PEEK[])")
+                if len(hits)!=1 or not hits[0].get("body"):
+                    raise ValueError("Cannot verify IMAP copy")
+                if hits[0]["body"]==raw:
+                    break
+            else:
+                flags=" ".join(x for x,key in [(r"\Seen","seen"),(r"\Flagged","flagged")] if row[key])
+                status,_=append_original(r.M,box,flags,raw,row["stamp"])
+                if status!="OK":
+                    raise ValueError(f"APPEND failed at {mid}")
+                count+=1
+            with db.conn() as c:
+                c.execute("UPDATE restore_plan SET done=1 WHERE job_id=%s AND mid=%s AND destination=%s",(ctx.id,mid,box))
+        ctx.update(progress=len(plan),force=True)
+        with db.conn() as c:
+            c.execute("DELETE FROM restore_plan WHERE job_id=%s",(ctx.id,))
+        return {"restored":count,"skipped":len(plan)-count},f"IMAP APPEND: {count} / {len(plan)}"
     finally:
         r.close()

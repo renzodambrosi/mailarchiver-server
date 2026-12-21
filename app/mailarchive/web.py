@@ -58,6 +58,8 @@ class SearchReq(BaseModel):
     adv: list[dict] | None = None
     date_from: str | None = None
     date_to: str | None = None
+    group_threads: bool = False
+    subset: list[int] | None = None
     same_attachment: bool = False
     has_attachments: bool | None = None
     vfolder: str | None = None
@@ -1352,7 +1354,7 @@ def duplicates(page:int=1):
 @app.get("/api/largest")
 def largest(page:int=1):
     with db.conn() as c:
-        return c.execute("""SELECT p.email_id,p.filename,p.size,e.subject FROM mime_parts p JOIN emails e ON e.id=p.email_id
+        return c.execute("""SELECT p.email_id,p.path,e.raw_sha256,p.filename,p.size,e.subject FROM mime_parts p JOIN emails e ON e.id=p.email_id
 WHERE p.is_attachment AND p.size>0 AND e.purged_at IS NULL ORDER BY p.size DESC,p.id LIMIT 51 OFFSET %s""",((max(1,page)-1)*50,)).fetchall()
 
 
@@ -1365,6 +1367,18 @@ def smart():
 @app.post("/api/smart")
 def save_smart(data:dict):
     import json
+    if isinstance(data.get("replace"),list):
+        with db.conn() as c:
+            c.execute("LOCK TABLE smart_folders IN EXCLUSIVE MODE")
+            if c.execute("SELECT name,criteria::json AS criteria FROM smart_folders ORDER BY name").fetchall()!=data.get("previous"):
+                raise HTTPException(409,"Reload smart folders")
+            c.execute("DELETE FROM smart_folders")
+            for i,row in enumerate(data["replace"]):
+                name=row["name"].strip()
+                if not name or len(name)>150 or not isinstance(row["criteria"],dict):
+                    raise HTTPException(400,"Invalid smart folder")
+                c.execute("INSERT INTO smart_folders VALUES(%s,%s)",(name,json.dumps(dict(row["criteria"],_order=i))))
+        return {}
     name=str(data.get("name","")).strip()
     if not name or len(name)>150:
         raise HTTPException(400,"Invalid name")
@@ -1382,6 +1396,44 @@ def save_smart(data:dict):
 
 @app.post("/api/restore-imap")
 def restore_imap(data:dict):
+    if "resume" in data:
+        with db.conn() as c:
+            row=c.execute("""UPDATE jobs SET status='queued',cancel_requested=false,pause_requested=false,finished_at=NULL
+                WHERE id=%s AND type='restore_imap' AND status IN ('cancelled','error') RETURNING id""",(int(data["resume"]),)).fetchone()
+            if not row:
+                raise HTTPException(409,"Cannot resume")
+            return {"job_id":row["id"]}
     if not data.get("email_ids") and not isinstance(data.get("search"),dict):
         raise HTTPException(400,"Select messages")
     return {"job_id":jobs.enqueue("restore_imap",data)}
+
+
+@app.post("/api/remove-attachment")
+def remove_attachment(data:dict):
+    from . import archive,store
+    mid,path=int(data["email_id"]),data["path"]
+    with db.conn() as c,c.cursor() as cur:
+        row=cur.execute("""SELECT * FROM emails WHERE id=%s AND purged_at IS NULL
+            AND raw_fallback IS NULL FOR UPDATE""",(mid,)).fetchone()
+        if not path or not row or row["raw_sha256"]!=data["raw_sha256"] or not store.verify_email(cur,mid):
+            raise HTTPException(409,"Message changed or unavailable")
+        refs=archive._blob_refs(cur,[mid])
+        part=cur.execute("""DELETE FROM mime_parts WHERE email_id=%s AND path=%s AND is_attachment
+            AND kind='leaf' AND extract_status!='running' RETURNING parent_path,lead""",(mid,path)).fetchone()
+        if not part:
+            raise HTTPException(409,"Invalid or busy part")
+        cur.execute("""INSERT INTO mime_parts(email_id,path,parent_path,kind,header_raw,sep,lead,body_raw,content_type,size,extract_status)
+            VALUES(%s,%s,%s,'leaf',%s,%s,%s,%s,'application/x-removed',0,'skipped')""",
+            (mid,path,part["parent_path"],b"Content-Type: application/x-removed",b"\r\n\r\n",part["lead"],b""))
+        raw=store.load_raw(cur,mid)
+        atts=[n for n in ms.parse(raw).walk() if n.is_attachment]
+        if len(atts)!=row["attachment_count"]-1:
+            raise HTTPException(409,"Unexpected attachment count")
+        names=", ".join(n.filename or f"senza-nome.{n.content_type.split('/')[-1]}" for n in atts)
+        cur.execute("INSERT INTO stripped_messages VALUES(%s,%s)",(mid,row["raw_sha256"]))
+        cur.execute("""UPDATE emails SET raw_sha256=%s,raw_size=%s,attachments=%s,attachment_count=%s,
+            tsv=setweight(safe_tsv(subject),'A') || setweight(safe_tsv(concat_ws(' ',from_addr,to_addrs,cc_addrs,bcc_addrs,reply_to)),'B')
+            || setweight(safe_tsv(%s),'B') || setweight(body_tsv,'C') WHERE id=%s""",
+            (store.sha256(raw),len(raw),names,len(atts),names,mid))
+        archive.gc_blobs(cur,refs)
+    return {"ok":True}

@@ -403,3 +403,17 @@ Ripristino IMAP fedele, esportazione SQLite a blocchi, cartelle dinamiche e rice
 In ricerca avanzata attiva Condizioni sullo stesso allegato per combinare estensione, tipo MIME, dimensione e nome o testo indicizzato. I criteri sugli allegati formano un gruppo nella posizione del primo criterio di questo tipo. AND, OR e NOT interni al gruppo si applicano a ciascun allegato. Almeno un allegato deve soddisfare il gruppo. Cercando PDF e dimensione minima 10240 KiB, una mail con un piccolo PDF e un JPEG grande viene esclusa. Lascia disattivata l’opzione per mantenere le corrispondenze indipendenti. Filtri e cartelle dinamiche conservano la scelta.
 
 Il ripristino IMAP invia i byte originali, comprese le terminazioni di riga, dopo aver verificato SHA-256. Il provider remoto può comunque modificare la copia salvata. Per messaggi oltre 32 MiB l’esportazione SQLite usa un file temporaneo compresso e scrive nel database a blocchi. Riserva spazio temporaneo per il messaggio compresso più grande. Restano i limiti di SQLite sulla singola riga. Le cartelle dinamiche vengono trasferite da e verso Light. I conflitti di nome ricevono un suffisso numerico. I riferimenti a conversazioni e duplicati provenienti da Light vengono riallineati tramite l’impronta dell’email originale.
+
+### 1.15.0
+
+Ripristino IMAP, cartelle dinamiche, conversazioni, duplicati e allegati.
+
+### Ripristino e organizzazione della posta
+
+Sul desktop, Conversazioni raggruppa tutta la ricerca prima di suddividerla in pagine, usando Message-ID, References e In-Reply-To. Espandi una riga per selezionare singole email. Le azioni su tutti i risultati riguardano ogni email corrispondente. Su ricerche molto grandi il raggruppamento richiede memoria aggiuntiva.
+
+Salva la ricerca come Gruppo/Nome per creare una sottocartella dinamica. Apri Conteggio e modifica per vedere il conteggio aggiornato, riordinare o rinominare. Per cambiare i criteri apri la cartella, modifica la ricerca e scegli Usa ricerca corrente.
+
+Ripristina su IMAP accetta una destinazione unica o un prefisso seguito da /* per ricreare la struttura visibile in archivio. Usa /* da solo per partire dalla radice. Una mail in più cartelle può essere copiata in ciascuna. In assenza della data di ricezione viene usata la data del messaggio e infine quella del server. Si saltano solo copie di pari dimensione IMAP e identiche byte per byte. I provider che riscrivono i messaggi possono generare duplicati. Riprendi IMAP in Attività continua il piano salvato dopo annullamento o errore. Pulire l’attività elimina il punto di ripresa.
+
+In Panoramica, Scegli automaticamente propone le copie da eliminare in un gruppo di duplicati secondo dimensione, numero di allegati o data. Controlla prima di confermare perché le copie possono differire. Rimuovi allegato modifica definitivamente l’EML locale conservando testo e dati condivisi. Le firme possono perdere validità. Esporta prima gli originali. Sono escluse le parti in elaborazione e quelle che costituiscono l’intero messaggio. Lo spazio è riutilizzabile internamente fino alla compattazione.

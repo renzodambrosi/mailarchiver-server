@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.15.0
+
+- Ripristino IMAP, cartelle dinamiche, conversazioni, duplicati e allegati.
+- IMAP restore, smart folders, conversations, duplicates and attachments.
+
 ## 1.14.1
 
 - Ripristino IMAP fedele, esportazione SQLite a blocchi, cartelle dinamiche e ricerca sullo stesso allegato.

@@ -87,13 +87,14 @@ function setBusy(on) {
 }
 async function doSearch() {
   const base = searchParams();
-  const p = { ...base, sort: state.sort, dir: state.dir, page: state.page, size: state.size };
+  const p = { ...base, group_threads:!!state.grouped, sort: state.sort, dir: state.dir, page: state.page, size: state.size };
   if (searchCtl) searchCtl.abort();
   const ctl = searchCtl = new AbortController();
   setBusy(true);
   const key = JSON.stringify(base);
   const needCount = key !== countKey;
-  if (needCount) {
+  if(state.grouped){countCtl?.abort();countCtl=null;countKey=null;state.total=null;}
+  else if (needCount) {
     if (countCtl) countCtl.abort();
     countKey = key; state.total = null;
     const cctl = countCtl = new AbortController();
@@ -105,6 +106,7 @@ async function doSearch() {
   try {
     const r = await api("__APP__/api/search?count=0", { method: "POST", body: p, signal: ctl.signal });
     if (ctl !== searchCtl) return;
+    if(state.grouped)state.total=r.total;
     state.items = r.items; state.selected.clear();
     renderResults();
   } catch (e) {
@@ -117,7 +119,8 @@ async function doSearch() {
 function renderPager() {
   const known = state.total != null;
   const pages = known ? Math.max(1, Math.ceil(state.total / state.size)) : null;
-  if (known) $("#count").textContent = `${state.total.toLocaleString("it-IT")} email`;
+  if(known&&state.grouped)$("#count").textContent=state.total+dual(" conversazioni"," conversations");
+  else if (known) $("#count").textContent = `${state.total.toLocaleString("it-IT")} email`;
   $("#pageinfo").textContent = known ? `pagina ${state.page} di ${pages.toLocaleString("it-IT")}` : `pagina ${state.page}`;
   $("#prev").disabled = state.page <= 1;
   $("#next").disabled = known ? state.page >= pages : state.items.length < state.size;
@@ -125,7 +128,8 @@ function renderPager() {
 
 function renderResults() {
   const tb = $("#results tbody");
-  tb.innerHTML = state.items.map((m) => `
+  tb.innerHTML = state.items.map(messageRow).join("");
+  function messageRow(m){return `
     <tr data-id="${m.id}" class="${m.purged ? "purged" : m.seen ? "" : "unread"}">
       <td class="cb"><input type="checkbox" data-sel="${m.id}"></td>
       <td class="date">${esc(m.date)}</td>
@@ -135,7 +139,39 @@ function renderResults() {
       <td title="${esc(m.bcc_addrs)}">${esc(m.bcc_addrs)}</td>
       <td class="subj" title="${esc(m.subject)}">${m.flagged ? "★ " : ""}${esc(m.subject) || "<i>(senza oggetto)</i>"}</td>
       <td title="${esc(m.attachments)}">${esc(m.attachments)}</td>
-    </tr>`).join("");
+    </tr>`;}
+  for(const m of state.items){
+    if(!(m.members?.length>1))continue;
+    const tr=tb.querySelector('tr[data-id="'+m.id+'"]');
+    const cell=tr.querySelector(".subj");
+    let children=[];
+    const toggle=control(cell,"▸ "+m.members.length,async()=>{
+      if(children.length){
+        for(const row of children)row.remove();
+        children=[];toggle.textContent="▸ "+m.members.length;return;
+      }
+      toggle.textContent="▾ "+m.members.length;
+      let after=tr;
+      async function more(start){
+        const subset=m.members.slice(start,start+100);
+        const r=await api("__APP__/api/search?count=0",{method:"POST",body:{...searchParams(),subset,size:100,sort:state.sort,dir:state.dir}});
+        for(const row of r.items){
+          after.insertAdjacentHTML("afterend",messageRow(row));
+          after=after.nextElementSibling;
+          after.querySelector(".subj").prepend("↳ ");
+          after.querySelector("input").checked=state.selected.has(row.id);
+          children.push(after);
+        }
+        if(start+100<m.members.length){
+          const next=document.createElement("tr");after.after(next);children.push(next);
+          const td=next.insertCell();td.colSpan=8;
+          control(td,"+ 100",async()=>{await more(start+100);next.remove()});
+        }
+      }
+      await more(1);
+    });
+    cell.prepend(toggle);
+  }
   renderPager();
   $$("#results th.sortable").forEach((th) => { th.classList.remove("sorted-asc", "sorted-desc"); if (th.dataset.sort === state.sort) th.classList.add("sorted-" + state.dir); });
   $("#sel-all").checked = false; updateSel();
@@ -221,6 +257,7 @@ $$("#results th.sortable").forEach((th) => th.addEventListener("click", () => {
   state.page = 1; doSearch();
 }));
 $("#results tbody").addEventListener("click", (e) => {
+  if(e.target.closest("button"))return;
   const cb = e.target.closest("[data-sel]");
   if (cb) { const id = +cb.dataset.sel; cb.checked ? state.selected.add(id) : state.selected.delete(id); updateSel(); return; }
   if (e.target.closest(".cb")) return;
@@ -652,7 +689,7 @@ $("#fa-save").addEventListener("click", async () => {
 // ---------------------------------------------------------------- menu azioni
 function actionSelection(scope) {
   if (scope === "sel") return { sel: { email_ids: [...state.selected] }, desc: `${state.selected.size.toLocaleString("it-IT")} email selezionate` };
-  return { sel: { search: searchParams() }, desc: state.total != null ? `tutti i ${state.total.toLocaleString("it-IT")} risultati della ricerca corrente` : "tutti i risultati della ricerca corrente" };
+  return { sel: { search: searchParams() }, desc: !state.grouped && state.total != null ? `tutti i ${state.total.toLocaleString("it-IT")} risultati della ricerca corrente` : "tutti i risultati della ricerca corrente" };
 }
 async function runAction(act, scope) {
   const { sel, desc } = actionSelection(scope);
@@ -1157,8 +1194,12 @@ async function loadJobs() {
       <td class="status-${esc(j.status)}">${statusLabel(j.status)}</td>
       <td><span class="progress"><div style="width:${pct}%"></div></span> ${pct}%</td>
       <td>${esc(j.message || "")}${jobControls(j)}</td>
-      <td><button data-log="${j.id}">Log</button>${["queued", "running","paused"].includes(j.status) ? ` <button data-cancel="${j.id}">Annulla</button>` : ""}</td></tr>`;
+      <td>${j.type==="restore_imap"&&["error","cancelled"].includes(j.status)?`<button data-retry-restore="${j.id}">${dual("Riprendi IMAP","Resume IMAP")}</button>`:""} <button data-log="${j.id}">Log</button>${["queued", "running","paused"].includes(j.status) ? ` <button data-cancel="${j.id}">Annulla</button>` : ""}</td></tr>`;
   }).join("");
+  $$("#jobs-table [data-retry-restore]").forEach(b=>b.onclick=async()=>{
+    if(!confirm(dual("Riprendere la copia su IMAP?","Resume IMAP copy?")))return;
+    try{await api("__APP__/api/restore-imap",{method:"POST",body:{resume:+b.dataset.retryRestore}});loadJobs()}catch(e){toast(e.message)}
+  });
   $$("#jobs-table [data-log]").forEach((b) => b.addEventListener("click", async () => { const j = await api(`__APP__/api/jobs/${b.dataset.log}`); const el = $("#job-log"); el.textContent = j.log || "(vuoto)"; el.classList.remove("hidden"); }));
   $$("#jobs-table [data-cancel]").forEach((b) => b.addEventListener("click", async () => { await api(`__APP__/api/jobs/${b.dataset.cancel}/cancel`, { method: "POST" }); loadJobs(); }));
 }
@@ -1485,14 +1526,40 @@ function control(host,name,fn){
   host.append(b);
   return b;
 }
+const groupToggle=control($("#search-form"),dual("Conversazioni","Conversations"),()=>{
+  state.grouped=!state.grouped;state.page=1;
+  groupToggle.textContent=(state.grouped?"✓ ":"")+dual("Conversazioni","Conversations");
+  groupToggle.setAttribute("aria-pressed",String(state.grouped));
+  return doSearch();
+});
+async function chooseCopies(row){
+  const mode=prompt(dual("Conserva una copia nel gruppo\n1 · Più grande\n2 · Più allegati\n3 · Più recente\n4 · Più vecchia","Keep one copy in group\n1 · Largest\n2 · Most attachments\n3 · Newest\n4 · Oldest"),"1");
+  if(!["1","2","3","4"].includes(mode))return;
+  const items=[];
+  for(let page=1;items.length<row.copies;page++){
+    const r=await api("__APP__/api/search?count=0",{method:"POST",body:{adv:[{field:"duplicate_of",value:String(row.anchor)}],sort:"date",dir:mode==="4"?"asc":"desc",page,size:500}});
+    if(!r.items.length)break;
+    items.push(...r.items);
+  }
+  if(items.length!==Number(row.copies)||new Set(items.map(x=>x.id)).size!==items.length)throw Error(dual("Aggiorna l’elenco","Refresh the list"));
+  if(+mode<=2)items.sort((a,b)=>(mode==="2"?b.attachment_count-a.attachment_count:0)||b.raw_size-a.raw_size);
+  const keep=items.shift();
+  if(!confirm(dual("Le copie possono avere contenuti diversi. Conservo","Copies may differ. Keeping")+" #"+keep.id+" · "+keep.subject+" · "+keep.date+" · "+fmtBytes(keep.raw_size)+"\n"+dual("Da eliminare","To delete")+" ("+items.length+")\n"+items.slice(0,20).map(x=>"#"+x.id+" · "+x.date+" · "+fmtBytes(x.raw_size)).join("\n")+(items.length>20?"\n…":"")))return;
+  await openArchiveDelete({email_ids:items.map(x=>x.id)});
+}
 async function largeFiles(box,page){
   const rows=await api("__APP__/api/largest?page="+page);
   box.replaceChildren();
-  box.append(dual("L’eliminazione riguarda l’intera email. Gli allegati condivisi restano finché esiste una copia.","Deletion affects the whole email. Shared attachments remain while still referenced."));
+  box.append(dual("Lo spazio degli allegati condivisi resta occupato finché esistono altre copie.","Shared attachments remain while still referenced."));
   for(const row of rows.slice(0,50)){
     const el=document.createElement("div");el.className="overview-line";box.append(el);
     control(el,dual("Apri","Open"),()=>openEmail(row.email_id));
     control(el,dual("Elimina email…","Delete email…"),()=>openArchiveDelete({email_ids:[row.email_id]}));
+    if(row.path)control(el,dual("Rimuovi allegato…","Remove attachment…"),async()=>{
+      if(!confirm((row.filename||row.path)+" · "+fmtBytes(row.size)+"\n"+row.subject+"\n"+dual("Rimozione locale irreversibile. Il testo resta, ma l’EML cambia e le firme possono perdere validità. Continuare?","Permanent local removal. The body remains but the EML changes and signatures may become invalid. Continue?")))return;
+      await api("__APP__/api/remove-attachment",{method:"POST",body:row});
+      await largeFiles(box,page);countKey=null;doSearch();
+    });
     el.append(fmtBytes(row.size)+" · "+(row.filename||"—")+" · "+row.subject);
   }
   if(page>1)control(box,"←",()=>largeFiles(box,page-1));
@@ -1505,20 +1572,53 @@ async function smartFolders(){
   box.replaceChildren();
   control(box,dual("☆ Salva ricerca","☆ Save search"),async()=>{
     if(state.trash)throw Error(dual("Esci dal cestino","Leave trash first"));
-    const name=prompt(dual("Nome cartella dinamica","Smart folder name"))?.trim();
+    const name=prompt(dual("Nome cartella dinamica (Gruppo/Nome)","Smart folder name (Group/Name)"))?.trim();
     if(!name)return;
     await api("__APP__/api/smart",{method:"POST",body:{name,criteria:searchParams()}});
     await smartFolders();
   });
-  for(const row of rows){
-    const line=document.createElement("div");box.append(line);
-    control(line,"★ "+row.name,()=>{
-      state.selected.clear();applyCriteria(typeof row.criteria==="string"?JSON.parse(row.criteria):row.criteria);
+  const previous=JSON.parse(JSON.stringify(rows));
+  rows.sort((a,b)=>(a.criteria._order??Infinity)-(b.criteria._order??Infinity));
+  async function save(next){
+    if(new Set(next.map(x=>x.name)).size!==next.length)throw Error(dual("Nome già usato","Name already used"));
+    await api("__APP__/api/smart",{method:"POST",body:{replace:next,previous}});
+    await smartFolders();
+  }
+  const parents=new Map([["",box]]);
+  function parent(path){
+    if(!parents.has(path)){
+      const d=document.createElement("details");d.open=true;
+      const title=document.createElement("summary");title.textContent=path.split("/").pop();
+      d.append(title);d.style.marginLeft="8px";
+      parent(path.split("/").slice(0,-1).join("/")).append(d);parents.set(path,d);
+    }
+    return parents.get(path);
+  }
+  for(const [i,row] of rows.entries()){
+    const line=document.createElement("div");
+    const parts=row.name.split("/"),name=parts.pop();
+    parent(parts.join("/")).append(line);
+    control(line,"★ "+name,()=>{state.selected.clear();applyCriteria(row.criteria)});
+    const tools=document.createElement("details");
+    const label=document.createElement("summary");label.textContent=dual("Conteggio e modifica","Count and edit");tools.append(label);line.append(tools);
+    tools.ontoggle=async()=>{
+      if(!tools.open)return;
+      try{const r=await api("__APP__/api/search/count",{method:"POST",body:row.criteria});label.textContent=r.total+dual(" email · Modifica"," messages · Edit")}
+      catch(e){label.textContent=e.message}
+    };
+    for(const delta of [-1,1])if(rows[i+delta]){
+      control(tools,delta<0?"↑":"↓",()=>{
+        const next=rows.slice();next.splice(i,1);next.splice(i+delta,0,row);return save(next);
+      });
+    }
+    control(tools,dual("Rinomina","Rename"),()=>{
+      const key=prompt(dual("Percorso, es. Lavoro/Fatture","Path, e.g. Work/Invoices"),row.name)?.trim();
+      if(key)return save(rows.map(x=>x===row||x.name.startsWith(row.name+"/")?{...x,name:key+x.name.slice(row.name.length)}:x));
     });
-    control(line,"×",async()=>{
-      if(!confirm(dual("Eliminare solo la ricerca salvata? ","Delete saved search only? ")+row.name))return;
-      await api("__APP__/api/smart",{method:"POST",body:{name:row.name,remove:true}});await smartFolders();
-    }).title=dual("Rimuovi ricerca","Remove search");
+    control(tools,dual("Usa ricerca corrente","Use current search"),()=>{
+      if(!state.trash&&confirm(dual("Sostituire i criteri di ","Replace criteria for ")+row.name+"?"))return save(rows.map(x=>x===row?{...x,criteria:searchParams()}:x));
+    });
+    control(tools,"×",()=>{if(confirm(dual("Rimuovere ","Remove ")+row.name+"?"))return save(rows.filter(x=>x!==row))});
   }
 }
 async function restoreMessages(sel){
@@ -1529,9 +1629,11 @@ async function restoreMessages(sel){
   if(!choice)return;
   const account=accounts.find(a=>a.id===Number(choice));
   if(!account)throw Error(dual("Account non trovato","Account not found"));
-  const folder=prompt(dual("Cartella IMAP esistente","Existing IMAP mailbox"),"INBOX");
-  if(!folder || !confirm(dual("Copiare su IMAP? Ripetere può creare duplicati.","Copy to IMAP? Repeating may create duplicates.")+"\n"+count+" → "+account.name+" ("+account.username+") / "+folder))return;
-  await api("__APP__/api/restore-imap",{method:"POST",body:{...sel,account_id:account.id,folder}});
+  const folder=prompt(dual("Cartella IMAP da creare o usare. Aggiungi /* per ricreare le cartelle dell’archivio al suo interno.","IMAP mailbox to use or create. Append /* to recreate archive folders inside it."),"INBOX")?.trim();
+  if(!folder)return;
+  const tree=folder.endsWith("/*");
+  if(!confirm(dual("Copiare su IMAP con la data originale? Salterò le copie identiche. Il provider potrebbe riscrivere i messaggi.","Copy to IMAP with original date? Identical copies are skipped. Providers may rewrite messages.")+"\n"+count+" → "+account.name+" ("+account.username+") / "+folder))return;
+  await api("__APP__/api/restore-imap",{method:"POST",body:{...sel,account_id:account.id,tree,folder:tree?folder.slice(0,-2):folder}});
   showTab("jobs");
 }
 for(const menu of [$("#act-sel"),$("#act-all")]){
@@ -1568,6 +1670,7 @@ smartFolders().catch(e=>$("#smart").textContent=e.message);
         line.className="overview-line";
         line.append(button(t("Confronta","Review"),()=>inspect(row.anchor)),
           count(row.copies)+t(" copie"," copies")+" · "+row.variants+t(" versioni SHA-256"," SHA-256 variants")+" · "+fmtBytes(row.bytes)+" · "+(row.from_addr||"—")+" · "+(row.subject||"—"));
+        control(line,dual("Scegli automaticamente…","Auto-select…"),()=>chooseCopies(row));
         list.append(line);
       }
       if(page>1)box.append(button("←",()=>duplicates(box,page-1)));

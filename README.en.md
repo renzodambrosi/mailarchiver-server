@@ -363,3 +363,17 @@ Exact IMAP literals, streaming SQLite export, smart folders and same-attachment 
 Enable Match conditions on the same attachment in advanced search to combine extension, MIME type, size and attachment name or indexed content. The attachment rules form one group at the position of the first such rule. AND, OR and NOT within this group apply to each attachment. At least one attachment must match the group. Searching for PDF and a minimum size of 10240 KiB excludes mail with only a small PDF and a large JPEG. Leave the option off for independent matches. Filters and smart folders retain this setting.
 
 IMAP restore sends the original message bytes, including line endings, after SHA-256 verification. The remote provider can still rewrite the stored copy. SQLite exports of messages over 32 MiB spool compressed data to temporary disk and write it into SQLite incrementally. Allow temporary space for the largest compressed message. SQLite row limits still apply. Smart folders travel in both directions with Light. Conflicting names receive a numeric suffix. Conversation and duplicate references from Light are remapped by the original message hash.
+
+### 1.15.0
+
+IMAP restore, smart folders, conversations, duplicates and attachments.
+
+### Restore and organize mail
+
+On the desktop, Conversations groups the whole search before pagination using Message-ID, References and In-Reply-To. Expand a row to select individual messages. Actions on all results still apply to every matching message. Grouping very large searches needs additional memory.
+
+Save a search as Group/Name to create a smart subfolder. Expand Count and edit to see its current count, reorder or rename it. Open a saved search, change the criteria and choose Use current search to update it.
+
+Restore to IMAP accepts one destination or a prefix followed by /* to recreate the visible archive tree. Use /* alone for the root. Messages in several folders can be copied to each. Original reception time falls back to the message date and finally server time. Only byte-identical copies with matching IMAP size are skipped. Providers that rewrite messages can cause duplicates. Resume IMAP in Jobs continues the saved plan after cancellation or failure. Clearing the job discards its checkpoint.
+
+In Overview, Auto-select suggests which copies to remove in a duplicate group by size, attachment count or date. Review before confirming because copies can differ. Remove attachment permanently rewrites the local EML, preserving its body and retaining shared data. Signatures can break. Export originals first. Busy parts and root messages cannot be stripped. Database space is reused internally until compaction.
