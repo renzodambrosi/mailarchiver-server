@@ -49,6 +49,12 @@ def files_for(light, tag):
                 f"Checksum mismatch: {name}")
         files[name] = path
     require(set(files) == expected | {sums.name}, "Missing release files")
+    signature=folder/"SHA256SUMS.asc"
+    require(signature.is_file(),"Missing release signature")
+    with __import__("tempfile").TemporaryDirectory() as tmp:
+        subprocess.run(["gpg","--batch","--dearmor","--output",tmp+"/trusted.gpg","tools/release-key.asc"],check=True)
+        subprocess.run(["gpgv","--keyring",tmp+"/trusted.gpg",str(signature),str(sums)],check=True)
+    files[signature.name]=signature
     return files
 
 

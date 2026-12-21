@@ -44,6 +44,25 @@ def _field(q: _Q, field: str, value: str) -> str | None:
     value = (value or "").strip()
     if not value:
         return None
+    if field in ("message_min","message_max","part_min","part_max","thread"):
+        if not value.isascii() or not value.isdigit() or len(value)>18:
+            raise ValueError("Expected a positive integer")
+        if field=="thread":
+            return f"""e.id IN (WITH RECURSIVE links AS MATERIALIZED (
+                SELECT id,msgid_norm AS token FROM emails WHERE purged_at IS NULL AND msgid_norm<>''
+                UNION ALL SELECT id,lower(trim(m[1])) FROM emails
+                CROSS JOIN LATERAL regexp_matches(concat_ws(' ',references_hdr,in_reply_to),'<([^<>]+)>','g') m
+                WHERE purged_at IS NULL AND trim(m[1])<>''),
+                chain(id) AS (SELECT {q.p(int(value))}::bigint UNION
+                SELECT b.id FROM chain c JOIN links a ON a.id=c.id JOIN links b ON b.token=a.token)
+                SELECT id FROM chain)"""
+        if int(value)>9000000000000000:
+            raise ValueError("Size too large")
+        op=">=" if field.endswith("min") else "<="
+        bound=q.p(int(value)*1024)
+        if field.startswith("message"):
+            return f"e.raw_size{op}{bound}"
+        return f"e.id IN (SELECT email_id FROM mime_parts WHERE is_attachment AND size{op}{bound})"
     if field=="duplicate_of":
         if not value.isascii() or not value.isdigit() or len(value)>18:
             return "FALSE"

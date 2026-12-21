@@ -300,3 +300,5 @@ CREATE TABLE IF NOT EXISTS mime_body_chunks (
   FOREIGN KEY(email_id,path) REFERENCES mime_parts(email_id,path) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS auto_copies(name text PRIMARY KEY);
+
+CREATE TABLE IF NOT EXISTS smart_folders (name TEXT PRIMARY KEY, criteria TEXT NOT NULL);

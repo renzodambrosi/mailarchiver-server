@@ -810,3 +810,30 @@ def retain(ctx, r, acc, targets, trash):
                     skipped-=1
                     ctx.retained=(count,skipped)
     return count, skipped
+
+
+def restore_job(ctx):
+    import hashlib
+    from .archive import resolve_target_ids
+    from .store import load_raw
+    ids=resolve_target_ids(ctx.params)
+    r=Remote(load_account(int(ctx.params["account_id"]))).connect()
+    try:
+        box=next((x["raw"] for x in r.folders() if x["name"]==ctx.params["folder"]),None)
+        if not box or any(ord(ch)<32 for ch in box):
+            raise ValueError("Invalid mailbox")
+        ctx.update(total=len(ids),progress=0,message="IMAP APPEND",force=True)
+        for i,mid in enumerate(ids,1):
+            with db.conn() as c,c.cursor() as cur:
+                row=cur.execute("SELECT raw_sha256,seen,flagged FROM emails WHERE id=%s AND purged_at IS NULL",(mid,)).fetchone()
+                raw=load_raw(cur,mid)
+            if not row or hashlib.sha256(raw).hexdigest()!=row["raw_sha256"]:
+                raise ValueError("SHA-256 mismatch")
+            flags=" ".join(x for x,key in [(r"\Seen","seen"),(r"\Flagged","flagged")] if row[key])
+            status,_=r.M.append(imap_quote(box),"("+flags+")",None,raw)
+            if status!="OK":
+                raise ValueError(f"APPEND failed at {mid}")
+            ctx.update(progress=i,message=f"IMAP APPEND {mid}")
+        return {"restored":len(ids)},f"IMAP APPEND: {len(ids)}"
+    finally:
+        r.close()

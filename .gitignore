@@ -7,3 +7,6 @@ certs/
 __pycache__/
 .pytest_cache/
 .dev/
+
+rclone.conf
+nas/

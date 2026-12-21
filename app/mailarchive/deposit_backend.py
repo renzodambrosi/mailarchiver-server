@@ -41,6 +41,8 @@ def _db_uidnext() -> int:
 
 
 def _db_append(mailbox: str, data: bytes, seen: bool, flagged: bool, internal_date) -> int:
+    from .capacity import check
+    check(len(data),fresh=True)
     with db.conn() as c:
         with c.cursor() as cur:
             loc = {"vfolder": f"IMAP/{mailbox}", "source_type": "imap-in", "source_path": "client IMAP",

@@ -25,7 +25,7 @@ async function api(url,body){
   return r.json();
 }
 function el(tag,text){const node=document.createElement(tag);node.textContent=text;return node}
-const fields=[["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["extension",document.documentElement.lang==="en"?"Extension (pdf)":"Estensione (pdf)"], ["mime",document.documentElement.lang==="en"?"MIME type (image/jpeg)":"Tipo MIME (image/jpeg)"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["all","Email esatta"], ["sender","Mittente esatto"], ["recipient","Destinatario esatto"], ["all_domain","Dominio esatto"], ["sender_domain","Dominio mittente"], ["recipient_domain","Dominio destinatario"]];
+const fields=[["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["message_min",document.documentElement.lang==="en"?"Message min (KiB)":"Email min (KiB)"], ["message_max",document.documentElement.lang==="en"?"Message max (KiB)":"Email max (KiB)"], ["part_min",document.documentElement.lang==="en"?"Attachment min (KiB)":"Allegato min (KiB)"], ["part_max",document.documentElement.lang==="en"?"Attachment max (KiB)":"Allegato max (KiB)"], ["duplicate_of",document.documentElement.lang==="en"?"Copies of ID":"Copie ID"], ["thread",document.documentElement.lang==="en"?"Thread ID":"Conversazione ID"], ["extension",document.documentElement.lang==="en"?"Extension (pdf)":"Estensione (pdf)"], ["mime",document.documentElement.lang==="en"?"MIME type (image/jpeg)":"Tipo MIME (image/jpeg)"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["all","Email esatta"], ["sender","Mittente esatto"], ["recipient","Destinatario esatto"], ["all_domain","Dominio esatto"], ["sender_domain","Dominio mittente"], ["recipient_domain","Dominio destinatario"]];
 for(const [field,title] of fields){
   const line=el("div","");line.className="rule";line.dataset.field=field;
   const op=document.createElement("select");op.setAttribute("aria-label","AND / OR · "+title);
@@ -46,6 +46,27 @@ function criteria(){
   $("#criteria").textContent=count?" · "+count+" "+(document.documentElement.lang==="en"?"active options":"opzioni attive"):"";
   return {adv,date_from:from||null,date_to:to||null,has_attachments:files,q_regex:$("#any-regex").checked,
           q:$("#q").value,vfolder:$("#folders").value};
+}
+function applySaved(c){
+  $("#q").value=c.q||"";
+  $("#since").value=c.date_from||"";
+  $("#until").value=c.date_to||"";
+  $("#has-files").checked=!!c.has_attachments;
+  $("#any-regex").checked=!!c.q_regex;
+  $("#body-regex").checked=false;
+  const folders=$("#folders");
+  if(c.vfolder&&![...folders.options].some(o=>o.value===c.vfolder))
+    folders.add(new Option(c.vfolder,c.vfolder));
+  folders.value=c.vfolder||"";
+  for(const line of document.querySelectorAll(".rule")){
+    const a=(c.adv||[]).find(x=>x.field===line.dataset.field)||{};
+    line.querySelector("select").value=a.op||"AND";
+    line.querySelector("input").value=a.value||"";
+    line.querySelector("input[type=checkbox]").checked=!!a.not;
+    if(a.field==="text")$("#body-regex").checked=!!a.regex;
+  }
+  $("#advanced").open=false;
+  search();
 }
 async function search(n=1){
   const current=++seq;page=n;list.textContent="Ricerca…";
@@ -73,6 +94,9 @@ async function read(){
     if(location.hash!=="#mail-"+id)return;
     $("#read h2").textContent=msg.subject||"(senza oggetto)";
     $("#read p").textContent=msg.from_addr+" → "+msg.to_addrs+" · "+(msg.date||"");
+    const thread=el("button",document.documentElement.lang==="en"?"Conversation":"Conversazione");
+    thread.onclick=()=>{location.hash="";applySaved({adv:[{field:"thread",value:String(id)}]})};
+    $("#files").append(thread);
     for(const part of msg.parts.filter(x=>x.is_attachment)){
       const a=el("a","📎 "+(part.filename||part.content_type));
       a.dataset.file=part.filename||"";a.dataset.mime=part.content_type||"";
@@ -93,6 +117,19 @@ async function init(){
     const data=await api("folders");
     for(const f of data.folders)$("#folders").add(new Option(f.vfolder+" ("+f.n+")",f.vfolder));
     search();read();
+    const saved=await api("smart");
+    if(saved.length){
+      const picker=el("select","");
+      const title=document.documentElement.lang==="en"?"Smart folders":"Cartelle dinamiche";
+      picker.setAttribute("aria-label",title);
+      picker.add(new Option("★ "+title,""));
+      saved.forEach((f,i)=>picker.add(new Option(f.name,String(i))));
+      picker.onchange=()=>{
+        if(picker.value!=="")applySaved(saved[Number(picker.value)].criteria);
+        picker.value="";
+      };
+      $("#folders").after(picker);
+    }
   }catch(e){list.textContent=e.message;setTimeout(init,4000)}
 }
 init();

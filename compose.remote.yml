@@ -1,0 +1,24 @@
+services:
+  remote-backup:
+    image: rclone/rclone:1.70.3
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    environment:
+      DEST: ${BACKUP_DEST:?Set BACKUP_DEST}
+      INTERVAL: ${BACKUP_SECONDS:-3600}
+    volumes:
+      - ${STORAGE:-./storage}:/source:ro
+      - ${RCLONE_CONFIG_FILE:-./rclone.conf}:/config/rclone/rclone.conf:ro
+      - ${NAS_DIR:-./nas}:/nas
+    entrypoint: ["/bin/sh","-ec"]
+    command:
+      - |
+        case "$$INTERVAL" in *[!0-9]*|"") exit 2;; esac
+        test "$$INTERVAL" -ge 60
+        while true; do
+          rclone copy /source "$$DEST" --config /config/rclone/rclone.conf --immutable --include '/*/export/mailarchive-*.tar' --include '/*/export/mailarchive-*.tar.gz' --log-level INFO || echo "Remote backup failed" >&2
+          sleep "$$INTERVAL"
+        done

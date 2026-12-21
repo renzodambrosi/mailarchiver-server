@@ -31,6 +31,12 @@ async def start(data:dict):
         raise HTTPException(413,"Dimensione fuori limite")
     if not name or name.startswith(".") or re.search(r"[/\\\x00-\x1f]",name) or len(name.encode())>210:
         raise HTTPException(400,"Nome non valido")
+    from .capacity import check
+    from starlette.concurrency import run_in_threadpool
+    try:
+        await run_in_threadpool(check,fresh=True)
+    except OSError as exc:
+        raise HTTPException(413,str(exc)) from exc
     meta=dict(name=name,size=size,stamp=int(data["stamp"]),sample=str(data["sample"])[:128])
     key=hashlib.sha256(json.dumps(meta).encode()).hexdigest()
     info,part=files(key)
@@ -49,6 +55,12 @@ async def append(key:str,offset:int,req:Request):
         if not info.is_file() or offset!=part.stat().st_size:
             raise HTTPException(409,"Riprendi selezionando di nuovo il file")
         limit=min(chunk,json.loads(info.read_text())["size"]-offset)
+        from .capacity import check
+        from starlette.concurrency import run_in_threadpool
+        try:
+            await run_in_threadpool(check,limit,fresh=True)
+        except OSError as exc:
+            raise HTTPException(413,str(exc)) from exc
         with part.open("ab") as f:
             n=0
             async for buf in req.stream():

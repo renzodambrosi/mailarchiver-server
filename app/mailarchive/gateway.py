@@ -85,6 +85,9 @@ def init():
         CREATE TABLE IF NOT EXISTS members(
           id serial PRIMARY KEY, login text UNIQUE NOT NULL, pw text, admin boolean DEFAULT false,
           enabled boolean DEFAULT true, issuer text, sub text, UNIQUE(issuer,sub));
+        ALTER TABLE members ADD COLUMN IF NOT EXISTS totp text;
+        ALTER TABLE members ADD COLUMN IF NOT EXISTS last_step bigint DEFAULT -1;
+        ALTER TABLE members ADD COLUMN IF NOT EXISTS quota_mib bigint NOT NULL DEFAULT 0;
         ALTER TABLE members ADD COLUMN IF NOT EXISTS deposit_hash text;
         CREATE TABLE IF NOT EXISTS sessions(
           token text PRIMARY KEY, member int REFERENCES members(id), expires timestamptz NOT NULL);
@@ -120,7 +123,7 @@ def provision(uid):
     (sock/"api").unlink(missing_ok=True)
     config={k:v for k,v in os.environ.items() if k.startswith(("OCR_","MS_","EXTRACT_","TIKA_","IMAP_EXCLUDE_","MAX_","PDF_"))
             or k in ("PATH","LANG","TZ","LANG_PRIORITY","IMAGE_DECODE_TIMEOUT","DB_POOL_SIZE","UPLOAD_MAX_GB","DEDUP_MODE","ALLOW_INSECURE_IMAP","SSL_CERT_FILE")}
-    config.update(DEPOSIT_KEY=derive(uid,"deposit"),HOME=str(home),TMPDIR=str(home/"work"),TENANT_HOME=str(home),
+    config.update(QUOTA_FILE=f"/run/quota-{uid}",DEPOSIT_KEY=derive(uid,"deposit"),HOME=str(home),TMPDIR=str(home/"work"),TENANT_HOME=str(home),
                   EXPORT_DIR_INTERNAL=str(home/"export"),WORK_DIR=str(home/"work"),DATA_DIR=str(home/"data"),
                   DATABASE_URL=f"postgresql://{role}:{pwd}@db/{role}",SECRET_KEY=derive(uid,"credentials"),
                   PYTHONDONTWRITEBYTECODE="1",PYTHONUNBUFFERED="1",ARCHIVE_SOCKET=str(sock/"api"),
@@ -131,7 +134,15 @@ def provision(uid):
 
 def manage():
     with registry() as c:
-        ids={u["id"] for u in c.execute("SELECT id FROM members WHERE enabled")}
+        limits={u["id"]:u["quota_mib"] for u in c.execute("SELECT id,quota_mib FROM members WHERE enabled")}
+    ids=set(limits)
+    for uid,quota in limits.items():
+        dest=Path("/run")/f"quota-{uid}"
+        if not dest.exists() or dest.read_text()!=str(quota):
+            temp=dest.with_suffix(".tmp")
+            temp.write_text(str(quota))
+            temp.chmod(0o644)
+            temp.replace(dest)
     for uid,proc in list(children.items()):
         if uid not in ids or proc.poll() is not None:
             if proc.poll() is None:
@@ -183,7 +194,7 @@ app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 
 def current(token):
     with registry() as c:
-        return c.execute("""SELECT id,login,admin,pw IS NOT NULL AS local FROM members
+        return c.execute("""SELECT id,login,admin,totp IS NOT NULL AS mfa,pw IS NOT NULL AS local FROM members
             JOIN sessions ON member=id WHERE token=%s AND expires>now() AND enabled""",(digest(token),)).fetchone()
 
 
@@ -319,6 +330,65 @@ def callback(req:Request,state:str="",code:str=""):
 
 
 attempts=defaultdict(deque)
+def vault(uid):
+    from cryptography.fernet import Fernet
+    return Fernet(base64.urlsafe_b64encode(bytes.fromhex(derive(uid,"totp-v1"))))
+
+
+def match_step(key,code,now):
+    if not isinstance(code,str) or not re.fullmatch("[0-9]{6}",code):
+        return None
+    step=int(now)//30
+    for counter in (step,step-1,step+1):
+        block=hmac.digest(key,counter.to_bytes(8,"big"),"sha1")
+        pos=block[-1]&15
+        value=int.from_bytes(block[pos:pos+4],"big") & 0x7fffffff
+        if hmac.compare_digest(code,f"{value%1000000:06}"):
+            return counter
+
+
+def consume(c,uid,secret,code):
+    step=match_step(vault(uid).decrypt(secret.encode()),code,time.time())
+    if step is None or not c.execute("""UPDATE members SET last_step=%s
+        WHERE id=%s AND totp=%s AND last_step<%s RETURNING id""",(step,uid,secret,step)).fetchone():
+        raise HTTPException(401,"TOTP non valido o già usato / Invalid or reused TOTP")
+
+
+@app.post("/auth/totp")
+def factor(req:Request,data:dict):
+    from cryptography.fernet import InvalidToken
+    uid=req.state.user["id"]
+    with registry() as c:
+        u=c.execute("SELECT pw,totp FROM members WHERE id=%s FOR UPDATE",(uid,)).fetchone()
+        try:
+            if not u["pw"] or not ph.verify(u["pw"],str(data.get("password",""))[:257]):
+                raise HTTPException(403,"Password")
+        except VerificationError:
+            raise HTTPException(403,"Password")
+        cipher=vault(uid)
+        if u["totp"]:
+            if data.get("action")!="disable":
+                raise HTTPException(409,"TOTP enabled")
+            consume(c,uid,u["totp"],data.get("code"))
+            c.execute("UPDATE members SET totp=NULL,last_step=-1 WHERE id=%s",(uid,))
+        elif data.get("action")=="start":
+            key=secrets.token_bytes(20)
+            return {"key":base64.b32encode(key).decode(),"ticket":cipher.encrypt(key).decode()}
+        elif data.get("action")=="enable":
+            try:
+                key=cipher.decrypt(str(data.get("ticket","")).encode(),ttl=300)
+            except InvalidToken:
+                raise HTTPException(400,"TOTP expired")
+            step=match_step(key,data.get("code"),time.time())
+            if step is None:
+                raise HTTPException(400,"TOTP")
+            c.execute("UPDATE members SET totp=%s,last_step=%s WHERE id=%s",(cipher.encrypt(key).decode(),step,uid))
+        else:
+            raise HTTPException(400,"TOTP")
+        c.execute("DELETE FROM sessions WHERE member=%s AND token<>%s",(uid,digest(req.cookies[COOKIE])))
+    return {"ok":True}
+
+
 login_slots=asyncio.Semaphore(3)
 
 
@@ -334,13 +404,16 @@ async def local(req:Request):
     record.append(time.monotonic())
     def check():
         with registry() as c:
-            user=c.execute("SELECT id,pw FROM members WHERE login=%s AND enabled",(name,)).fetchone()
+            user=c.execute("SELECT id,pw,totp FROM members WHERE login=%s AND enabled",(name,)).fetchone()
         try:
             ph.verify(user["pw"] if user and user["pw"] else dummy,str(data.get("password",""))[:257])
         except VerificationError:
             raise HTTPException(401,"Credenziali non valide")
         if not user or not user["pw"]:
             raise HTTPException(401,"Credenziali non valide")
+        if user["totp"]:
+            with registry() as c:
+                consume(c,user["id"],user["totp"],data.get("code"))
         return session(user["id"],data.get("view"))
     async with login_slots:
         res=await run_in_threadpool(check)
@@ -399,9 +472,11 @@ def deposit_change(req:Request,data:dict):
 @app.get("/manage/users")
 def users():
     with registry() as c:
-        rows=c.execute("SELECT id,login,admin,enabled,sub,pw IS NOT NULL AS local FROM members ORDER BY id").fetchall()
+        rows=c.execute("SELECT id,login,admin,enabled,sub,quota_mib,totp IS NOT NULL AS mfa,pw IS NOT NULL AS local FROM members ORDER BY id").fetchall()
         for row in rows:
             uid=row["id"]
+            from .capacity import files_size
+            row["files"]=files_size(ROOT/str(uid))
             row["ready"]=uid in children and Path(f"/run/archives/{uid}/api").is_socket()
             row["bytes"]=c.execute("SELECT pg_database_size(oid) AS n FROM pg_database WHERE datname=%s",
                                     (f"archive_{uid}",)).fetchone()
@@ -437,8 +512,15 @@ def save_user(req:Request,data:dict):
                           (pw,admin,data.get("enabled") is True,ISSUER if sub else None,sub,uid))
                 c.execute("DELETE FROM sessions WHERE member=%s",(uid,))
             else:
-                c.execute("INSERT INTO members(login,pw,admin,issuer,sub) VALUES(%s,%s,%s,%s,%s)",
-                          (username(str(data.get("login","")).lower()),pw,admin,ISSUER if sub else None,sub))
+                uid=c.execute("INSERT INTO members(login,pw,admin,issuer,sub) VALUES(%s,%s,%s,%s,%s) RETURNING id",
+                          (username(str(data.get("login","")).lower()),pw,admin,ISSUER if sub else None,sub)).fetchone()["id"]
+            if "quota_mib" in data:
+                n=data["quota_mib"]
+                if type(n)!=int or not 0<=n<=1000000000:
+                    raise HTTPException(400,"Quota MiB")
+                c.execute("UPDATE members SET quota_mib=%s WHERE id=%s",(n,uid))
+            if data.get("reset_totp") is True or not pw:
+                c.execute("UPDATE members SET totp=NULL,last_step=-1 WHERE id=%s",(uid,))
             if not c.execute("SELECT 1 FROM members WHERE admin AND enabled AND pw IS NOT NULL").fetchone():
                 raise HTTPException(400,"Mantieni un amministratore locale attivo")
     except psycopg.errors.UniqueViolation:

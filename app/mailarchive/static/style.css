@@ -247,3 +247,9 @@ dialog::backdrop{background:#07172299}
 .overview-grid strong{display:block;font-size:1.55rem;margin-top:.5rem}
 .overview-line{display:flex;align-items:center;gap:12px;margin:9px 0;overflow-wrap:anywhere}
 .overview-line progress{width:min(60%,620px);accent-color:#248998}
+
+#smart {max-height:28vh; overflow:auto; padding:4px}
+#smart div{display:flex;align-items:center}
+#smart div button:first-child{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#smart button{border:0;background:transparent;color:inherit}
+#smart button:hover{text-decoration:underline}

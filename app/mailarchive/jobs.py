@@ -84,6 +84,8 @@ class JobCtx:
             return
         from . import protection
         protection.check()
+        from .capacity import job as enforce_quota
+        enforce_quota(self.job.get("type"))
         self._last = now
         logtxt = "\n".join(self._logbuf) + ("\n" if self._logbuf else "")
         self._logbuf = []

@@ -141,6 +141,7 @@ def export_job(ctx: JobCtx):
             ctx.update(progress=n, message=f"esportate {n}/{total}")
 
         with db.conn() as c:
+            _add(tar,"smart.json",_jdump(c.execute("SELECT name,criteria::json AS criteria FROM smart_folders ORDER BY name").fetchall()))
             _add(tar, "folders.json", _jdump([r["path"] for r in c.execute("SELECT path FROM folders ORDER BY path")]))
             _add(tar, "folder_moves.json", _jdump(c.execute("SELECT src, dst FROM folder_moves ORDER BY src").fetchall()))
             accn = {a["id"]: a["name"] for a in c.execute("SELECT id, name FROM accounts").fetchall()}
@@ -245,6 +246,12 @@ def import_archive_job(ctx: JobCtx):
                               (entry["type"],entry["status"],entry["progress"],entry["total"],
                                entry["message"],entry["log"] or "",entry["created_at"],
                                entry["started_at"],entry["finished_at"],key))
+                continue
+            if ti.name=="smart.json":
+                for item in json.loads(data):
+                    if isinstance(item.get("criteria"),dict) and isinstance(item.get("name"),str):
+                        c.execute("INSERT INTO smart_folders VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                                  (item["name"],json.dumps(item["criteria"])))
                 continue
             if ti.name == "filters.json":
                 from .filters import jsonb

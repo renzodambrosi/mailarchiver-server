@@ -361,3 +361,35 @@ Cerca duplicati raggruppa i messaggi attivi con lo stesso Message-ID non vuoto e
 In ricerca avanzata inserisci pdf o .pdf in Estensione, oppure un tipo MIME esatto come image/jpeg. La ricerca ignora maiuscole e minuscole. Due condizioni sulla stessa mail possono corrispondere ad allegati diversi.
 
 Per installare sul telefono apri /mobile in HTTPS sotto il percorso pubblico configurato ed entra nel tuo account. Usa Installa Mail Archiver se disponibile oppure il menu di installazione del browser. In Safari scegli Condividi e Aggiungi alla schermata Home. Serve una connessione. Il service worker non salva email o allegati.
+
+### 1.14.0
+
+Allegati, conversazioni, cartelle dinamiche, ripristino IMAP, backup remoto, quote, TOTP e aggiornamenti.
+
+## 1.14.0 – Spazio, conversazioni e ripristino
+
+In Dashboard apri Allegati più grandi. Apri l’email per controllarla oppure scegli Elimina email e conferma la modalità. Viene rimosso l’intero messaggio. Lo spazio dei contenuti condivisi è recuperabile solo dopo l’ultima copia e quello del database può essere riutilizzato internamente.
+
+In Ricerca avanzata imposta limiti inclusivi in KiB (1 KiB = 1024 byte). Ogni criterio sugli allegati verifica se almeno un allegato lo soddisfa. Criteri diversi possono riferirsi ad allegati diversi.
+
+Dal lettore scegli Conversazione. La ricerca segue Message-ID, References e In-Reply-To anche per risposte indirette. Con Salva ricerca sopra l’albero crei una cartella dinamica. Ogni apertura ripete la ricerca. La × elimina solo la ricerca.
+
+Per il ripristino configura l’account di destinazione in Account IMAP e crea prima la cartella sul server remoto. Da Azioni sui selezionati o su tutti i risultati scegli Ripristina su IMAP, indica l’ID account e il nome della cartella e controlla la destinazione. APPEND copia i messaggi con i flag letto e speciale. La data di ricezione sul server può cambiare. Se interrompi, le copie già caricate rimangono. Ripetere può creare duplicati.
+
+La Dashboard può controllare GitHub una volta al giorno mentre resta aperta l’applicazione. L’opzione è disattivata all’inizio. Per installare gli aggiornamenti firmati consulta il README.
+
+Per gli utenti locali apri il profilo, inserisci la password attuale, scegli Attiva TOTP e inserisci la chiave nell’app di autenticazione (SHA1, sei cifre, 30 secondi). Conferma un codice entro cinque minuti e attendi il codice successivo prima di accedere. Le altre sessioni vengono revocate. Un altro amministratore può azzerare TOTP. Mantieni un secondo amministratore locale per il recupero. Keycloak gestisce autonomamente il secondo fattore.
+
+Modifica l’utente in Admin per impostare la quota in MiB (0 = illimitata). Il limite applicativo conteggia PostgreSQL e i file dell’utente, blocca upload e deposito e controlla periodicamente attività e indicizzazione. Le scritture in corso possono superare temporaneamente il limite. Dopo le eliminazioni può essere necessario compattare il database.
+
+Il backup remoto copia i backup nativi completi, anche programmati, separandoli per ID utente. Le copie remote hanno conservazione indipendente. Pianifica prima i backup in Esporta. Per NAS monta la condivisione sull’host. Per SFTP o S3 configura in rclone un remoto dedicato chiamato vault, limita l’accesso al bucket o alla directory e verifica la chiave host SFTP. Mantieni rclone.conf riservato fuori da Git. Imposta BACKUP_DEST=vault:mailarchiver oppure /nas/mailarchiver e NAS_DIR per NAS. Il file di configurazione può essere vuoto per il NAS. Avvia il servizio opzionale con il comando seguente e controlla i log. Al primo avvio copia anche i backup esistenti.
+
+
+
+    docker compose -f docker-compose.yml -f compose.remote.yml up -d remote-backup
+
+
+
+GPG · D4FE FC84 A0C6 428B 9466 CBE3 C4AC BDC0 E367 5DF2
+
+Esegui python3 tools/update.py per controllare le release. Pianifica lo stesso comando con --apply tramite cron o Utilità di pianificazione per installare automaticamente. Servono Python 3.12+, GnuPG e accesso a GitHub. Gli aggiornamenti verificano la firma del manifesto con la chiave prevista. Prima esegui un backup. Usa solo su installazioni Compose standard con .env. La procedura ricostruisce e riavvia lo stack e conserva la precedente app e il file Compose. Riapplica le personalizzazioni separatamente.

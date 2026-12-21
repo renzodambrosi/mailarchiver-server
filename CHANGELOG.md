@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.14.0
+
+- Allegati, conversazioni, cartelle dinamiche, ripristino IMAP, backup remoto, quote, TOTP e aggiornamenti.
+- Attachments, threads, smart folders, IMAP restore, remote backup, quotas, TOTP and updates.
+
 ## 1.13.0
 
 - Dashboard, duplicati, ricerca allegati e PWA mobile.

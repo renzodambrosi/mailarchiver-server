@@ -59,6 +59,25 @@ try:
             assert not api("duplicates?page=2")
         else:
             assert not groups,groups
+        for field,value,count in [("message_min","1",expected),("message_max","1",0),
+                                  ("part_min","8",expected),("part_max","7",0)]:
+            assert matches(field,value)==count,(field,value)
+        largest=api("largest")
+        assert len(largest)==expected and largest[0]["size"]==8192
+        api("smart",{"name":"Reports","criteria":{"adv":[{"field":"extension","value":"txt"}]}})
+        assert api("smart")[0]["name"]=="Reports"
+        api("smart",{"name":"Reports","remove":True})
+        assert not api("smart")
+        for i in range(2):
+            msg=EmailMessage()
+            msg["From"]="reply@example.test"
+            msg["Message-ID"]=f"<reply{i}@example.test>"
+            msg["References"]="<shared@example.test>" if not i else "<reply0@example.test>"
+            msg.set_content("Test")
+            path=folder/f"reply{i}.eml"
+            path.write_bytes(msg.as_bytes())
+            done(submit(path))
+        assert matches("thread",str(largest[0]["email_id"]))==expected+2
         print("Overview, duplicates and attachment queries OK")
 finally:
     load.disable()

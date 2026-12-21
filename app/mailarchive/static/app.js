@@ -37,7 +37,7 @@ function showTab(name) {
 }
 
 // ---------------------------------------------------------------- ricerca
-const ADV_FIELDS = [["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["extension",document.documentElement.lang==="en"?"Extension (pdf)":"Estensione (pdf)"], ["mime",document.documentElement.lang==="en"?"MIME type (image/jpeg)":"Tipo MIME (image/jpeg)"], ["duplicate_of",document.documentElement.lang==="en"?"Copies of ID":"Copie dell’ID"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["all","Email esatta"], ["sender","Mittente esatto"], ["recipient","Destinatario esatto"], ["all_domain","Dominio esatto"], ["sender_domain","Dominio mittente"], ["recipient_domain","Dominio destinatario"]];
+const ADV_FIELDS = [["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["message_min",document.documentElement.lang==="en"?"Message min (KiB)":"Email min (KiB)"], ["message_max",document.documentElement.lang==="en"?"Message max (KiB)":"Email max (KiB)"], ["part_min",document.documentElement.lang==="en"?"Attachment min (KiB)":"Allegato min (KiB)"], ["part_max",document.documentElement.lang==="en"?"Attachment max (KiB)":"Allegato max (KiB)"], ["thread",document.documentElement.lang==="en"?"Thread ID":"Conversazione ID"], ["extension",document.documentElement.lang==="en"?"Extension (pdf)":"Estensione (pdf)"], ["mime",document.documentElement.lang==="en"?"MIME type (image/jpeg)":"Tipo MIME (image/jpeg)"], ["duplicate_of",document.documentElement.lang==="en"?"Copies of ID":"Copie dell’ID"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["all","Email esatta"], ["sender","Mittente esatto"], ["recipient","Destinatario esatto"], ["all_domain","Dominio esatto"], ["sender_domain","Dominio mittente"], ["recipient_domain","Dominio destinatario"]];
 const state = { sort: "date", dir: "desc", page: 1, size: 50, total: 0, items: [], selected: new Set(), trash: false };
 
 function buildAdv() {
@@ -465,6 +465,11 @@ async function openEmail(id) {
     e.locations.map((l) => `<tr><td>${esc(l.vfolder)}${l.hidden ? ' <small class="hint">(tolta da questa cartella)</small>' : ""}</td><td>${esc(l.source_type)}</td><td>${esc(l.account || l.source_path || "")}</td><td>${esc(l.folder || "")}</td><td>${esc(l.uid || "")}</td><td>${esc(fmtTs(l.remote_deleted_at))}</td></tr>`).join("")}</tbody></table>
     <p class="hint">Message-ID: ${esc(e.message_id || "—")}<br>SHA-256 originale: <code>${esc(e.raw_sha256)}</code></p>`;
   setVTab("body");
+  $("#conversation").textContent=dual("Conversazione","Conversation");
+  $("#conversation").onclick=()=>{
+    $("#viewer").classList.add("hidden");state.selected.clear();
+    applyCriteria({adv:[{field:"thread",value:String(id)}]});
+  };
   $("#viewer").classList.remove("hidden");
 }
 function setVTab(t) {
@@ -652,6 +657,7 @@ function actionSelection(scope) {
 async function runAction(act, scope) {
   const { sel, desc } = actionSelection(scope);
   try {
+    if (act === "restore") await restoreMessages(sel);
     if (act === "adel") await openArchiveDelete(sel);
     if (act === "del") await openDelete(sel, desc);
     if (act === "assign") await openAssign(sel);
@@ -1471,6 +1477,67 @@ $("#integrity").onclick=async()=>{
   refresh();setInterval(refresh,60000);
 })();
 
+const dual=(it,en)=>document.documentElement.lang==="en"?en:it;
+function control(host,name,fn){
+  const b=document.createElement("button");
+  b.type="button";b.textContent=name;
+  b.onclick=async()=>{b.disabled=true;try{await fn()}catch(err){alert(err.message)}finally{b.disabled=false}};
+  host.append(b);
+  return b;
+}
+async function largeFiles(box,page){
+  const rows=await api("__APP__/api/largest?page="+page);
+  box.replaceChildren();
+  box.append(dual("L’eliminazione riguarda l’intera email. Gli allegati condivisi restano finché esiste una copia.","Deletion affects the whole email. Shared attachments remain while still referenced."));
+  for(const row of rows.slice(0,50)){
+    const el=document.createElement("div");el.className="overview-line";box.append(el);
+    control(el,dual("Apri","Open"),()=>openEmail(row.email_id));
+    control(el,dual("Elimina email…","Delete email…"),()=>openArchiveDelete({email_ids:[row.email_id]}));
+    el.append(fmtBytes(row.size)+" · "+(row.filename||"—")+" · "+row.subject);
+  }
+  if(page>1)control(box,"←",()=>largeFiles(box,page-1));
+  if(rows.length>50)control(box,"→",()=>largeFiles(box,page+1));
+  control(box,dual("Aggiorna","Refresh"),()=>largeFiles(box,page));
+}
+async function smartFolders(){
+  const rows=await api("__APP__/api/smart");
+  const box=$("#smart");
+  box.replaceChildren();
+  control(box,dual("☆ Salva ricerca","☆ Save search"),async()=>{
+    if(state.trash)throw Error(dual("Esci dal cestino","Leave trash first"));
+    const name=prompt(dual("Nome cartella dinamica","Smart folder name"))?.trim();
+    if(!name)return;
+    await api("__APP__/api/smart",{method:"POST",body:{name,criteria:searchParams()}});
+    await smartFolders();
+  });
+  for(const row of rows){
+    const line=document.createElement("div");box.append(line);
+    control(line,"★ "+row.name,()=>{
+      state.selected.clear();applyCriteria(typeof row.criteria==="string"?JSON.parse(row.criteria):row.criteria);
+    });
+    control(line,"×",async()=>{
+      if(!confirm(dual("Eliminare solo la ricerca salvata? ","Delete saved search only? ")+row.name))return;
+      await api("__APP__/api/smart",{method:"POST",body:{name:row.name,remove:true}});await smartFolders();
+    }).title=dual("Rimuovi ricerca","Remove search");
+  }
+}
+async function restoreMessages(sel){
+  const accounts=await api("__APP__/api/accounts");
+  const {count}=await api("__APP__/api/archive/count",{method:"POST",body:sel});
+  if(!count || !accounts.length)throw Error(dual("Seleziona email e configura un account","Select mail and configure an account"));
+  const choice=prompt(dual("ID account IMAP di destinazione","Destination IMAP account ID")+"\n"+accounts.map(a=>a.id+" · "+a.name+" ("+a.username+")").join("\n"));
+  if(!choice)return;
+  const account=accounts.find(a=>a.id===Number(choice));
+  if(!account)throw Error(dual("Account non trovato","Account not found"));
+  const folder=prompt(dual("Cartella IMAP esistente","Existing IMAP mailbox"),"INBOX");
+  if(!folder || !confirm(dual("Copiare su IMAP? Ripetere può creare duplicati.","Copy to IMAP? Repeating may create duplicates.")+"\n"+count+" → "+account.name+" ("+account.username+") / "+folder))return;
+  await api("__APP__/api/restore-imap",{method:"POST",body:{...sel,account_id:account.id,folder}});
+  showTab("jobs");
+}
+for(const menu of [$("#act-sel"),$("#act-all")]){
+  if(menu)menu.add(new Option(dual("Ripristina su IMAP…","Restore to IMAP…"),"restore"));
+}
+smartFolders().catch(e=>$("#smart").textContent=e.message);
 ;(()=>{
   const t=(it,en)=>document.documentElement.lang==="en"?en:it;
   const panel=$("#tab-overview");
@@ -1529,6 +1596,8 @@ $("#integrity").onclick=async()=>{
       add(sources,"h3",t("Account IMAP · messaggi distinti e dimensione EML","IMAP accounts · distinct messages and EML size"));
       if(!d.accounts.length)add(sources,"p",t("Nessun account configurato.","No accounts configured."));
       for(const a of d.accounts)add(sources,"p",a.name+" · "+count(a.messages)+" · "+fmtBytes(a.bytes));
+      const large=add(panel,"div","");large.className="card";
+      control(large,t("Allegati più grandi","Largest attachments"),()=>largeFiles(large,1));
       add(box,"h3",t("Possibili duplicati","Possible duplicates"));
       const results=add(box,"div","");
       results.append(button(t("Cerca duplicati","Find duplicates"),()=>duplicates(results,1)));
@@ -1536,4 +1605,43 @@ $("#integrity").onclick=async()=>{
   }
   $('[data-tab="overview"]').addEventListener("click",overview);
   if(panel.classList.contains("active")) overview();
+})();
+;(()=>{
+  const project="mailarchiver-server";
+  const version=$(".brand").textContent.match(/\d+\.\d+\.\d+/)[0];
+  const key=project+".check";
+  const note=document.createElement("span");
+  const check=async()=>{
+    note.textContent="…";
+    try{
+      const response=await fetch("https://api.github.com/repos/renzodambrosi/"+project+"/releases/latest",
+        {credentials:"omit",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(15000)});
+      if(!response.ok)throw Error(String(response.status));
+      const tag=(await response.json()).tag_name;
+      if(!/^v\d+\.\d+\.\d+$/.test(tag))throw Error("version");
+      const latest=tag.slice(1).split(".").map(Number),current=version.split(".").map(Number);
+      const idx=latest.findIndex((v,i)=>v!==current[i]);
+      const link=document.createElement("a");
+      link.href="https://github.com/renzodambrosi/"+project+"/releases/tag/"+tag;
+      link.rel="noreferrer";link.target="_blank";
+      link.textContent=(idx>=0 && latest[idx]>current[idx]?dual("Aggiornamento disponibile ","Update available "):dual("Ultima release ","Latest release "))+tag;
+      note.replaceChildren(link);
+      localStorage.setItem(key+".last",Date.now());
+      if(idx>=0 && latest[idx]>current[idx])toast(link.textContent,8000);
+    }catch(e){note.textContent=dual("Verifica non riuscita","Check failed")}
+  };
+  const host=document.createElement("div");host.className="card";
+  const label=document.createElement("label"),auto=document.createElement("input");
+  auto.type="checkbox";
+  label.append(auto,dual(" Controllo giornaliero su GitHub"," Daily check on GitHub"));
+  control(host,dual("Verifica aggiornamenti","Check for updates"),check);
+  host.append(" ",label," ",note);
+  const panel=$("#tab-overview");
+  const place=()=>{if(panel.querySelector(".overview-grid")&&!host.isConnected)panel.append(host)};
+  new MutationObserver(place).observe(panel,{childList:true});
+  place();
+  auto.checked=localStorage.getItem(key)==="1";
+  auto.onchange=()=>{localStorage.setItem(key,auto.checked?"1":"0");if(auto.checked)check()};
+  function scheduled(){if(auto.checked && Date.now()-Number(localStorage.getItem(key+".last")||0)>86400000)check()}
+  scheduled();setInterval(scheduled,3600000);
 })();

@@ -1346,3 +1346,41 @@ def duplicates(page:int=1):
        FROM emails WHERE purged_at IS NULL AND msgid_norm IS NOT NULL AND msgid_norm<>''
        GROUP BY msgid_norm,from_addr HAVING COUNT(*)>1
        ORDER BY COUNT(*) DESC,MIN(id) LIMIT 26 OFFSET %s""",((max(1,page)-1)*25,)).fetchall()
+
+
+@app.get("/api/largest")
+def largest(page:int=1):
+    with db.conn() as c:
+        return c.execute("""SELECT p.email_id,p.filename,p.size,e.subject FROM mime_parts p JOIN emails e ON e.id=p.email_id
+WHERE p.is_attachment AND p.size>0 AND e.purged_at IS NULL ORDER BY p.size DESC,p.id LIMIT 51 OFFSET %s""",((max(1,page)-1)*50,)).fetchall()
+
+
+@app.get("/api/smart")
+def smart():
+    with db.conn() as c:
+        return c.execute("SELECT name,criteria::json AS criteria FROM smart_folders ORDER BY name").fetchall()
+
+
+@app.post("/api/smart")
+def save_smart(data:dict):
+    import json
+    name=str(data.get("name","")).strip()
+    if not name or len(name)>150:
+        raise HTTPException(400,"Invalid name")
+    with db.conn() as c:
+        if data.get("remove"):
+            c.execute("DELETE FROM smart_folders WHERE name=%s",(name,))
+        elif isinstance(data.get("criteria"),dict):
+            if not c.execute("INSERT INTO smart_folders VALUES(%s,%s) ON CONFLICT DO NOTHING RETURNING name",
+                             (name,json.dumps(data["criteria"]))).fetchone():
+                raise HTTPException(409,"Name already used")
+        else:
+            raise HTTPException(400,"Invalid search")
+    return {}
+
+
+@app.post("/api/restore-imap")
+def restore_imap(data:dict):
+    if not data.get("email_ids") and not isinstance(data.get("search"),dict):
+        raise HTTPException(400,"Select messages")
+    return {"job_id":jobs.enqueue("restore_imap",data)}

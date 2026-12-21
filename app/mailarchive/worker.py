@@ -22,7 +22,7 @@ def _handlers():
 
     from .archive import archive_delete_job, assign_folder_job, export_selection_job, move_folder_job, vacuum_job
     from .export import export_job, import_archive_job
-    from .imap_client import delete_job, sync_job
+    from .imap_client import delete_job, sync_job, restore_job
     from .importers.files import run_import_job
 
     def reindex(ctx):
@@ -40,6 +40,7 @@ def _handlers():
         "import_path": run_import_job,
         "light": migrate,
         "takeout_link": link_takeout,
+        "restore_imap": restore_job,
         "imap_sync": sync_job,
         "imap_delete": delete_job,
         "export": export_job,
@@ -77,6 +78,8 @@ def job_loop():
             log.info("Starting job %s %s", job["id"], job["type"])
             from . import protection
             protection.check()
+            from .capacity import job as enforce_quota
+            enforce_quota(job["type"])
             result, message = fn(ctx)
             if ctx.params.get("recovered") and job["type"] in ("import_path","imap_sync"):
                 with db.conn() as c:
@@ -151,6 +154,11 @@ def _write_part(row, res):
 def _extract_next():
     from . import protection
     with db.conn() as c:
+        from .capacity import check
+        try:
+            check(conn=c)
+        except OSError:
+            return False
         if protection.low(protection.options(c)):
             return False
         row = c.execute(

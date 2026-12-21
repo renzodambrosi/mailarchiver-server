@@ -33,6 +33,7 @@
     <div class="tree-title"><span>Cartelle</span><span>
       <button type="button" id="tree-new" class="icon-btn" title="Nuova cartella (dentro quella selezionata)">＋</button>
       <button type="button" id="tree-hide" class="icon-btn" title="Nascondi le cartelle">«</button></span></div>
+    <div id="smart"></div>
     <div id="folder-tree" class="tree"></div>
   </aside>
   <div id="tree-splitter" class="splitter" title="Trascina per cambiare la larghezza · doppio clic per nascondere"></div>
@@ -304,6 +305,7 @@
         <a id="v-eml" class="btn">Scarica .eml</a>
         <a id="v-src" class="btn" target="_blank">Sorgente</a>
         <button id="v-del">Elimina dal server…</button>
+        <button id="conversation"></button>
         <button id="v-close" class="close">✕</button>
       </div>
     </div>
@@ -532,7 +534,8 @@
 <script src="__APP__/static/app.js"></script>
 <dialog id="password-box"><form class="form"><h2>Cambia password</h2>
 <label>Attuale <input type="password" name="old" required></label>
-<label>Nuova <input type="password" name="password" minlength="12" required></label>
+<button type="button" id="totp"></button>
+<label>Nuova <input<label>Nuova <input type="password" name="password" minlength="12" required></label>
 <button>Salva ed esci</button><button type="button" onclick="this.closest('dialog').close()">Annulla</button></form></dialog>
 <dialog id="auto-box"><form class="form"><h2>Sincronizzazione automatica</h2>
 <label>Ogni quanti minuti (0 per disattivare)<input type="number" min="0" max="525600" name="sync_minutes" required></label>

@@ -3,6 +3,8 @@
 <main><div class="line"><h1>Amministrazione</h1><button id="new" class="primary">Nuovo utente</button></div><p id="status"></p><div id="list"></div></main>
 <dialog id="edit"><form id="member"><h2>Utente</h2><label>Nome di accesso<input name="login" required pattern="[a-z0-9._\-]+"></label>
 <label>Password locale · almeno 12 caratteri<input name="password" type="password" autocomplete="new-password" minlength="12" placeholder="Lascia vuoto per non cambiarla"></label>
+<label>Quota MiB (0 = ∞)<input name="quota_mib" type="number" min="0" max="1000000000" required></label>
+<label><input name="reset_totp" type="checkbox"> Reset TOTP</label>
 <label>ID utente Keycloak (sub)<input name="sub" autocomplete="off"></label>
 <label><input name="sso_only" type="checkbox"> Solo accesso Keycloak</label>
 <label><input name="admin" type="checkbox"> Amministratore</label><label><input name="enabled" type="checkbox"> Attivo</label>

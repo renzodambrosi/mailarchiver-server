@@ -4,6 +4,19 @@ const guard=fn=>async e=>{e.preventDefault();try{await fn(e)}catch(err){toast(er
 api("__APP__/auth/me").then(me=>{
   $("#admin-link").hidden=!me.admin;
   $("#profile").textContent=me.login;$("#profile").disabled=!me.local;
+  const it=document.documentElement.lang==="it", btn=$("#totp");
+  btn.textContent=me.mfa?(it?"Disattiva TOTP":"Disable TOTP"):(it?"Attiva TOTP":"Enable TOTP");
+  btn.onclick=guard(async()=>{
+    const old=$("#password-box [name=old]");
+    if(!old.reportValidity())return;
+    const password=old.value;
+    let r={};
+    if(!me.mfa)r=await post("__APP__/auth/totp",{action:"start",password});
+    const code=prompt(me.mfa?"TOTP":(it?"Inserisci questa chiave nell’app di autenticazione e digita il codice":"Enter this key in your authenticator and type the code")+" (SHA1, 30 s)\n"+r.key);
+    if(!code)return;
+    await post("__APP__/auth/totp",{action:me.mfa?"disable":"enable",ticket:r.ticket,code,password});
+    location.reload();
+  });
   $("#profile").onclick=()=>$("#password-box").showModal();
 });
 $("#password-box form").onsubmit=guard(async e=>{
