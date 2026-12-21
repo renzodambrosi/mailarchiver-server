@@ -82,6 +82,8 @@ class JobCtx:
         now = time.time()
         if not force and now - self._last < 1.5:
             return
+        from . import protection
+        protection.check()
         self._last = now
         logtxt = "\n".join(self._logbuf) + ("\n" if self._logbuf else "")
         self._logbuf = []

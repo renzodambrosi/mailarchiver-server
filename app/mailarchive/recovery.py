@@ -83,6 +83,11 @@ class Position:
 
 
 def restart(c):
+    # A remote action might have succeeded before interruption. Never repeat it.
+    c.execute("""UPDATE jobs SET status='waiting',pause_requested=false,message='STOP · Review interrupted filters'
+        WHERE status IN ('running','paused') AND NOT cancel_requested
+        AND EXISTS(SELECT 1 FROM batch_work b WHERE b.job_id=jobs.id)""")
+    c.execute("DELETE FROM batch_work WHERE job_id IN (SELECT id FROM jobs WHERE status='waiting')")
     c.execute("""UPDATE jobs SET status='queued',pause_requested=false,
         params=params||'{"recovered":true,"auto_filters":false,"retention":null}'::jsonb
         WHERE status IN ('running','paused') AND NOT cancel_requested

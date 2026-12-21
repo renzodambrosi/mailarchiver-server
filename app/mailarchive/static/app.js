@@ -1421,3 +1421,52 @@ $("#integrity").onclick=async()=>{
   try{await api("__APP__/api/integrity",{method:"POST"});showTab("jobs")}
   catch(e){toast(e.message)}
 };
+
+// Protection settings and persistent job warnings
+;(()=>{
+  const en=document.documentElement.lang==="en",t=(it,eng)=>en?eng:it;
+  const path="__APP__/api/protection";
+  const banner=document.createElement("details");
+  banner.style.cssText="padding:5px 12px;border-left:5px solid #d99000;overflow-wrap:anywhere";
+  banner.hidden=true;
+  const summary=document.createElement("summary"), alerts=document.createElement("div");
+  banner.append(summary,alerts);
+  document.querySelector("header").after(banner);
+  const panel=document.createElement("details"), title=document.createElement("summary");
+  title.textContent=t("Protezione dati e pianificazione","Data protection and schedules");
+  const form=document.createElement("form");
+  form.style.cssText="display:flex;flex-wrap:wrap;gap:12px;align-items:end;padding:12px 0";
+  const hint=document.createElement("p");
+  hint.textContent=t("Intervalli in ore, 0 disattiva. Il primo controllo o backup parte entro un ciclo. I backup automatici escludono le credenziali. La rotazione elimina solo le vecchie copie automatiche dopo la verifica della nuova.","Intervals in hours, 0 disables. The first run starts on the next cycle. Automatic backups exclude credentials. Only older automatic copies are removed after the new copy passes verification.");
+  const fields={backup:t("Backup ogni (ore)","Backup interval (hours)"),keep:t("Copie da tenere","Copies to keep"),verify:t("Verifica SHA-256 ogni (ore)","SHA-256 interval (hours)"),reserve:t("Spazio minimo (MiB)","Free space reserve (MiB)"),limit:t("Soglia cancellazioni automatiche per lotto","Automatic deletion limit per batch")};
+  for(const [name,text] of Object.entries(fields)){
+    const label=document.createElement("label"),input=document.createElement("input");
+    label.textContent=text+" ";
+    Object.assign(input,{type:"number",name,required:true,min:["keep","limit"].includes(name)?1:0,max:1000000});
+    input.style.width="8em";label.append(input);form.append(label);
+  }
+  const save=document.createElement("button"),status=document.createElement("output");
+  save.textContent=t("Salva","Save");save.disabled=true;
+  form.append(save,status);panel.append(title,hint,form);
+  document.querySelector("#tab-export").prepend(panel);
+  async function refresh(){
+    try{
+      const data=await api(path);
+      if(save.disabled){
+        for(const key in fields)form.elements.namedItem(key).value=data[key];
+        save.disabled=false;
+      }
+      banner.hidden=!data.low&&!data.alerts.length;
+      summary.textContent=(data.low?t("Spazio insufficiente. ","Low disk space. "):"")+t("Attività da verificare","Jobs to review")+" ("+data.alerts.length+")";
+      alerts.textContent=data.alerts.map(a=>"#"+a.id+" "+a.type).join(" · ");
+    }catch(e){status.textContent=e.message}
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    try{
+      const body=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)]));
+      await api(path,{method:"POST",body});status.textContent=t("Salvato","Saved");refresh();
+    }catch(e){status.textContent=e.message}
+  };
+  refresh();setInterval(refresh,60000);
+})();

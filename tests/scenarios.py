@@ -39,6 +39,12 @@ def upload(name,data,password="",restore_filters=False):
 
 try:
     s=fresh()
+    defaults=dict(backup=0,verify=0,keep=3,reserve=256,limit=100)
+    assert api("protection")==dict(defaults,alerts=[],low=False)
+    assert api("protection",dict(defaults,reserve=1000000))["reserve"]==1000000
+    assert api("protection")["low"]
+    api("protection",defaults)
+    print("Protection settings OK")
     assert api("accounts/discover",dict(domain="gmail.com"))[0]["host"]=="imap.gmail.com"
     aid=api("accounts",dict(name="Fake",username="test",password="demo",host="imap.example.test",enabled=False))["id"]
     api(f"accounts/{aid}/automation",dict(sync_minutes=45,sync_days=7,retention_days=120,retention_mode="trash",retention_scope="all",auto_filters=True))
@@ -128,6 +134,18 @@ try:
     done(j)
     assert api("search",{})["total"]==1200
     print("pause/resume/skip OK")
+    s=fresh()
+    api("protection",dict(defaults,backup=1,verify=1))
+    for _ in range(90):
+        rows=api("jobs")
+        assert not any(j["status"]=="error" for j in rows),rows
+        if {"export","integrity"}<={j["type"] for j in rows if j["status"]=="done"}:
+            break
+        time.sleep(1)
+    else:
+        raise AssertionError(rows)
+    assert any(j["result"]["file"].startswith("mailarchive-auto-") for j in rows if j["type"]=="export")
+    print("Scheduled backup and verification OK")
 finally:
     for uid in users:
         admin.post(base+"/manage/users",json=dict(id=uid,enabled=False)).raise_for_status()

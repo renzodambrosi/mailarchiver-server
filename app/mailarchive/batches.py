@@ -79,6 +79,12 @@ def decide(jid,mode,token=None):
                     return
                 snapshot=saved["snapshot"]
             groups,digest=plan(c,jid,snapshot)
+            if mode=="automatic":
+                from .protection import options
+                amount=sum(len(g["ids"]) for g in groups if any(a["type"] in ("adel","del") for a in g["rule"]["actions"]))
+                if amount>options(c)["limit"]:
+                    c.execute("UPDATE jobs SET status='waiting',message='STOP · Automatic deletion limit' WHERE id=%s",(jid,))
+                    return {"ok":False}
             if mode=="preview":
                 names={a["id"]:a["name"] for a in c.execute("SELECT id,name FROM accounts")}
                 def describe(action):

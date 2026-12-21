@@ -294,3 +294,4 @@ CREATE TABLE IF NOT EXISTS mime_body_chunks (
   data bytea NOT NULL, PRIMARY KEY(email_id,path,seq),
   FOREIGN KEY(email_id,path) REFERENCES mime_parts(email_id,path) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS auto_copies(name text PRIMARY KEY);

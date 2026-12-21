@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.12.0
+
+- Verifica backup, pianificazione, soglie di sicurezza e avvisi.
+- Backup verification, schedules, safety limits and alerts.
+
 ## 1.11.1
 
 - Ripresa e trasferimento delle attività, backup nativi con lotti facoltativi, esportazione a blocchi e allegati MIME.

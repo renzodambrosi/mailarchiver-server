@@ -321,3 +321,21 @@ Le esportazioni MBOX, ZIP e TAR.GZ elaborano i messaggi a blocchi. TAR.GZ può u
 ### 1.11.1
 
 Ripresa e trasferimento delle attività, backup nativi con lotti facoltativi, esportazione a blocchi e allegati MIME.
+
+### 1.12.0
+
+Verifica backup, pianificazione, soglie di sicurezza e avvisi.
+
+## Protezione dati e pianificazione
+
+In Esporta apri Protezione dati e pianificazione. Imposta gli intervalli in ore per backup e verifica SHA-256 di messaggi e allegati. Entrambi sono inizialmente disattivati (0). Al primo avvio della pianificazione il programma accoda una attività alla volta. Lascia il programma in esecuzione. Gli intervalli decorrono dall’ultimo avvio programmato.
+
+Ogni backup SQLite viene riaperto per controllare la struttura e i riferimenti. Questo controllo non sostituisce la verifica periodica SHA-256. I backup automatici escludono le credenziali. Dopo la verifica di una nuova copia vengono rimosse solo le copie automatiche registrate in eccesso (3 da conservare per impostazione iniziale). Conserva una copia separata su un altro supporto.
+
+Sotto la riserva di spazio (256 MiB iniziali) le operazioni controllate possono fermarsi con errore. L’indicizzazione attende che torni spazio disponibile. La riserva è una soglia di controllo, non una prenotazione. Per importare o esportare file grandi considera anche il volume temporaneo.
+
+La soglia iniziale di 100 messaggi vale per ciascuna pulizia IMAP e per i lotti con filtri di eliminazione automatica. Il conteggio preventivo può includere messaggi che verrebbero poi esclusi. Se la soglia è superata controlla le attività prima di procedere manualmente. Le operazioni manuali restano sotto il tuo controllo.
+
+Dopo un arresto durante i filtri controlla il lotto sospeso e le operazioni già effettuate sul server remoto prima di confermare altre azioni. Una importazione con errori CRC o troncamenti può aver già salvato alcuni messaggi. Correggi la sorgente e riprova. Gli avvisi nella pagina principale si aggiornano ogni minuto e mostrano fino a dieci attività. Non vengono inviati messaggi esterni.
+
+Il backup nativo TAR.GZ viene riletto per verificare gzip, TAR, conteggi e hash EML. Il container PostgreSQL comunica solo lo spazio libero in KiB tramite un volume separato. Ogni utente ha impostazioni indipendenti.

@@ -1302,3 +1302,25 @@ app.include_router(deposit_router)
 @app.post("/api/integrity")
 def check_archive():
     return {"job_id":jobs.enqueue("integrity",{})}
+
+
+@app.get("/api/protection")
+def protection_settings():
+    from . import protection
+    with db.conn() as c:
+        p=protection.options(c)
+        alerts=c.execute("""SELECT id,type FROM jobs WHERE status<>'cleared' AND (status='error' OR message LIKE 'STOP %'
+            OR coalesce(result->>'errors','0') NOT IN ('0','[]','false')
+            OR coalesce(result->>'cleanup_skipped','0')!='0') ORDER BY id DESC LIMIT 10""").fetchall()
+        return dict(p,low=protection.low(p),alerts=alerts)
+
+
+@app.post("/api/protection")
+def save_protection(data:dict):
+    from . import protection
+    with db.conn() as c:
+        try:
+            protection.save(c,data)
+        except ValueError as exc:
+            raise HTTPException(400,str(exc))
+    return data

@@ -723,6 +723,18 @@ def retain(ctx, r, acc, targets, trash):
     if not move and "UIDPLUS" not in r.caps:
         raise RuntimeError("Per questo account usa il cestino. Eliminazione definitiva non disponibile senza UIDPLUS.")
     limit = datetime.now(timezone.utc) - timedelta(days=acc["retention_days"])
+    targets=[f for f in targets if not (trash and f["raw"]==trash["raw"])
+             and not {chr(92)+"drafts",chr(92)+"trash"}.intersection(flag.lower() for flag in f.get("flags",()))]
+    if not targets:
+        return 0,0
+    from .protection import options
+    with db.conn() as c:
+        maximum=options(c)["limit"]
+        candidates=c.execute("""SELECT count(*) n FROM email_locations l JOIN emails e ON e.id=l.email_id
+            WHERE l.account_id=%s AND l.internal_date<%s AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL AND l.folder=ANY(%s)""",
+            (acc["id"],limit,[f["raw"] for f in targets])).fetchone()["n"]
+    if candidates>maximum:
+        raise ValueError("Automatic deletion limit")
     count = skipped = 0
     for folder in targets:
         name = folder["raw"]
@@ -742,6 +754,8 @@ def retain(ctx, r, acc, targets, trash):
                     (acc["id"],name,uv,last,limit)).fetchall()
             if not rows:
                 break
+            if count+len(rows)>maximum:
+                raise ValueError("Automatic deletion limit")
             last = rows[-1]["uid"]
             fields="(UID INTERNALDATE BODY.PEEK[] X-GM-MSGID)" if r.is_gmail else "(UID INTERNALDATE BODY.PEEK[])"
             responses={}

@@ -384,7 +384,8 @@ def import_tar(imp, fp, vfolder):
     # Sequential access. Only formats requiring a path use a single temporary file.
     from pathlib import PurePosixPath
     base=imp.bytes_done
-    with open(fp,"rb") as source, tarfile.open(fileobj=source,mode="r|*") as archive:
+    from ..protection import archive_stream
+    with open(fp,"rb") as source, archive_stream(source,imp.ctx) as archive:
         for entry in archive:
             if imp.ctx:
                 imp.ctx.check_cancel()

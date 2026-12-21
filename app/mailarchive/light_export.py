@@ -201,8 +201,10 @@ def export_sqlite(ctx):
                 with out:
                     out.execute(Path(__file__).with_name("light_schema.sql").read_text())
                     count=copy_archive(c,out,ctx)
-                if out.execute("PRAGMA quick_check").fetchone()[0]!="ok":
+                if out.execute("PRAGMA integrity_check").fetchone()[0]!="ok":
                     raise ValueError("Backup non valido")
+                if out.execute("PRAGMA foreign_key_check").fetchone():
+                    raise ValueError("SQLite foreign key check failed")
             finally:
                 out.close()
         tmp.replace(folder/name)

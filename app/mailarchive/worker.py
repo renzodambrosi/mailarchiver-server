@@ -75,6 +75,8 @@ def job_loop():
             if not fn:
                 raise ValueError(f"tipo di lavoro sconosciuto: {job['type']}")
             log.info("Starting job %s %s", job["id"], job["type"])
+            from . import protection
+            protection.check()
             result, message = fn(ctx)
             if ctx.params.get("recovered") and job["type"] in ("import_path","imap_sync"):
                 with db.conn() as c:
@@ -147,7 +149,10 @@ def _write_part(row, res):
 
 
 def _extract_next():
+    from . import protection
     with db.conn() as c:
+        if protection.low(protection.options(c)):
+            return False
         row = c.execute(
             """UPDATE mime_parts SET extract_status='running'
                WHERE id = (SELECT id FROM mime_parts WHERE extract_status='pending'
@@ -181,6 +186,8 @@ def scheduler_loop():
     while True:
         try:
             with db.conn() as c:
+                from . import protection
+                protection.schedule(c)
                 c.execute("UPDATE accounts SET last_check_at=now() WHERE enabled AND sync_minutes>0 AND last_check_at IS NULL")
                 due=c.execute("""SELECT id,sync_days,auto_filters FROM accounts a WHERE enabled AND sync_minutes>0
                     AND (CASE WHEN auth_type='oauth2_ms' THEN oauth_enc IS NOT NULL ELSE secret_enc IS NOT NULL END)

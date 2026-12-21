@@ -52,7 +52,10 @@ def export_job(ctx: JobCtx):
 
     ensure_writable(settings.export_dir)
     gz = ctx.params.get("compress", True)
-    name = f"mailarchive-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.tar" + (".gz" if gz else "")
+    from . import protection
+    auto=ctx.params.get("maintenance",False)
+    prefix="mailarchive-auto-" if auto else "mailarchive-"
+    name = prefix+f"{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.tar" + (".gz" if gz else "")
     tmp = os.path.join(settings.export_dir, "." + name + ".part")
     final = os.path.join(settings.export_dir, name)
     bad = n = 0
@@ -161,7 +164,14 @@ def export_job(ctx: JobCtx):
                     _add(tar,f"history/{batch}.json",_jdump(records))
                     batch+=1
         _add(tar, "summary.json", _jdump({"emails": n, "hash_mismatch": bad}))
-    os.replace(tmp, final)
+    try:
+        protection.verify(tmp,ctx,n)
+        os.replace(tmp, final)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    if auto:
+        protection.rotate(name)
     return {"file": name, "emails": n, "hash_mismatch": bad}, f"creato {name}: {n} email"
 
 
