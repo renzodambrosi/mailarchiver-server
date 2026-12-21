@@ -127,6 +127,7 @@
   <h2>Carica nel tuo archivio</h2>
   <div class="card">
   <p>Scegli un file oppure seleziona di nuovo lo stesso file per riprendere il trasferimento.</p>
+      <label class="chk"><input type="checkbox" id="cache-stream"><span></span></label>
   <label>Password backup Server facoltativa <input type="password" autocomplete="off" id="restore-password"></label><input id="upload-file" type="file"><button id="upload-go" class="primary">Carica e importa</button>
   <button id="upload-stop" disabled>Pausa</button>
   <progress id="up-progress" value="0" max="1"></progress> <output id="up-result"></output>
@@ -231,9 +232,9 @@
 <section id="tab-export" class="tab">
   <h2>Esporta l'intero archivio</h2>
   <label>Formato <select id="full-format"><option value="sqlite">SQLite per Light</option><option value="backup" selected>Backup completo TAR.GZ con indici e OCR</option><option value="mbox">Mbox unico</option><option value="mbox.gz">Mbox compresso</option><option value="eml-folders">ZIP di EML per cartella</option><option value="mbox-folders">ZIP di mbox per cartella</option></select></label>
-  <div id="light-options" hidden>
+  <div id="light-options">
     <label><input id="save-pending" type="checkbox"> <span></span></label>
-    <label><input id="save-active" type="checkbox"> <span></span></label>
+    <label hidden><input id="save-active" type="checkbox"> <span></span></label>
   </div>
   <div id="vault"><label><input id="secrets" type="checkbox"> Includi credenziali cifrate</label>
   <div id="sqlite-vault" hidden>

@@ -35,7 +35,7 @@ Apri [localhost](http://localhost:8080) con utente `admin` e la password mostrat
 
 Il collegamento vale per questa importazione. Non dimostra la completezza dell’archivio e non assegna UID IMAP ipotetici. La verifica incrementale può saltare messaggi più vecchi mancanti o aggiunti in seguito con data arretrata. Scegli **Tutto** per ricontrollare l’intera casella, soprattutto prima di attivare la pulizia del server remoto.
 
-Le esportazioni SQLite includono solo lo storico delle attività concluse, con messaggi e log potenzialmente sensibili anche se escludi le credenziali. Le code attive restano sul server. Al rientro da Light, le parti in elaborazione tornano in attesa. Gli errori e le parti ignorate conservano il loro stato.
+Per impostazione predefinita le esportazioni SQLite includono solo lo storico delle attività concluse, con messaggi e log potenzialmente sensibili anche se escludi le credenziali. Le code attive restano sul server. Al rientro da Light, le parti in elaborazione tornano in attesa. Gli errori e le parti ignorate conservano il loro stato.
 
 ## Accesso da remoto
 
@@ -307,3 +307,17 @@ Anteprima PDF nativa facoltativa, migrazione bidirezionale di attività e filtri
 **Ripresa da Light.** In Attività seleziona Riavvia e indica lo stesso file MBOX non compresso nella cartella di importazione. Con un punto di ripresa salvato, il server controlla dimensione, numero di messaggi e impronta della parte già elaborata prima di riprendere dal byte successivo. Se il controllo fallisce, verifica il file. Puoi avviare una nuova importazione con deduplicazione. Per le cartelle, i flussi compressi e i backup senza punto di ripresa si ricomincia dall’inizio. Le sincronizzazioni ripartono dai riferimenti IMAP disponibili.
 
 **Backup nativo.** Il ripristino degli EML grandi usa blocchi da 1 MiB e un file temporaneo per messaggio oltre 8 MiB. Riserva spazio nella cartella di lavoro. Lo storico comprende le attività concluse, in errore e annullate. Le regole vengono ripristinate solo se la destinazione non contiene già filtri.
+
+### Ripresa delle importazioni e trasferimento dei lotti
+
+In Esporta puoi includere le attività in sospeso sia nel backup TAR.GZ sia nel file SQLite per Light. La scelta è disattivata per impostazione predefinita. Il ripristino non avvia le operazioni. In Attività controlla i messaggi del lotto e le azioni prima di confermare. Per una sincronizzazione verifica l’account. Per i file seleziona di nuovo la sorgente. I parametri portabili escludono percorsi assoluti, credenziali e richieste di cancellazione. Tratta comunque come riservati i log e il backup.
+
+Con Light 1.6.1 o successivo, il trasferimento di un punto di ripresa MBOX permette di verificare i messaggi precedenti prima di continuare dal punto salvato. Serve lo stesso file originale. La copia temporanea di un archivio compresso resta locale.
+
+In Importa la ripresa rapida è facoltativa per un singolo archivio compresso. La prima fase scrive i messaggi decompressi nella cartella di lavoro. Riserva spazio per tutti i messaggi e i metadati. Dopo un arresto improvviso durante la seconda fase, il programma può riprendere dal blocco salvato. Se la prima fase viene interrotta deve ripartire. Senza questa opzione il programma legge direttamente il flusso.
+
+Le esportazioni MBOX, ZIP e TAR.GZ elaborano i messaggi a blocchi. TAR.GZ può usare spazio temporaneo per un messaggio alla volta. Anche gli allegati quoted-printable e uuencode vengono decodificati a blocchi durante il download.
+
+### 1.11.1
+
+Ripresa e trasferimento delle attività, backup nativi con lotti facoltativi, esportazione a blocchi e allegati MIME.

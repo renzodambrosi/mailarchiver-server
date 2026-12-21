@@ -48,7 +48,7 @@ go.onclick=guard(async()=>{
     const {path}=await post("__APP__/api/uploads/"+id+"/finish",{});
     result.textContent="Caricato in "+path;
     if(/\.(sqlite3?|db)$/i.test(path)){$("#light-path").value=path;await migrate(path)}
-    else{await post("__APP__/api/import/path",{...takeout,root:"1",path,restore_filters:$("#restore-active").checked,backup_password:$("#restore-password").value,vfolder:$("#import-vfolder").value});$("#gmail-target").value="";$("#gmail-target").onchange();showTab("jobs")}
+    else{await post("__APP__/api/import/path",{...takeout,root:"1",path,cache_stream:$("#cache-stream").checked,restore_filters:$("#restore-active").checked,backup_password:$("#restore-password").value,vfolder:$("#import-vfolder").value});$("#gmail-target").value="";$("#gmail-target").onchange();showTab("jobs")}
   }finally{go.disabled=false;stop.disabled=true}
 });
 const box=$("#auto-box"),form=box.querySelector("form");
@@ -197,3 +197,7 @@ for(const id of ["restore","restore-file"]){
   box.onchange=()=>{if(box.checked&&!confirm(en?"Allow automatic deletions by restored filters?":"Consentire cancellazioni automatiche tramite i filtri ripristinati?"))box.checked=false};
   password.parentElement.after(option);
 }
+
+document.querySelector("#cache-stream").nextElementSibling.textContent=document.documentElement.lang==="en"?
+ "Fast archive resume · requires temporary space for all extracted messages":
+ "Ripresa rapida archivi compressi · richiede spazio temporaneo per tutti i messaggi estratti";

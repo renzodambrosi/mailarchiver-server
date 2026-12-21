@@ -168,24 +168,22 @@ def copy_archive(c,out,ctx):
             ctx.update(i,total,f"esportate {i}/{total}")
     if ctx.params.get("pending"):
         pending=insert(out,"jobs","id type status params progress total message log created_at started_at")
-        for record in c.execute("""SELECT id,type,status,params,progress,total,message,log,created_at,started_at
+        for record in c.execute("""SELECT id,type,status,params,resume_state,progress,total,message,log,created_at,started_at
                 FROM jobs WHERE status NOT IN ('done','cancelled','error') AND id<>%s""",(ctx.id,)).fetchall():
             ctx.check_cancel()
-            params=record["params"] or {}
-            if record["type"]=="light_pending":
-                record["type"]=params.get("original_type","light_pending")
-            record["params"]={k:params[k] for k in ("account_id","date_from","date_to") if k in params}
-            record["params"]["original_status"]=record["status"]
-            if record["type"]=="import_path" and params.get("resume"):
-                record["params"]["resume"]=params["resume"]
+            from .pending import describe
+            record["type"],record["params"]=describe(record)
             waiting=record["status"]=="waiting" and record["type"] in ("import_path","imap_sync","deposit")
             record["status"]="waiting" if waiting else "held"
             pending(record)
-            if waiting:
+            if record["type"] in ("import_path","imap_sync","deposit"):
                 with c.cursor(name="pending_members") as rows:
                     rows.execute("SELECT id FROM emails WHERE intake=%s AND purged_at IS NULL",(record["id"],))
                     out.executemany("INSERT INTO sync_members(job_id,email_id) VALUES(?,?)",
                                     ((record["id"],item["id"]) for item in rows))
+                if waiting:
+                    out.execute("""UPDATE jobs SET result=json_object('new',(SELECT count(*) FROM sync_members WHERE job_id=?)) WHERE id=?""",
+                                (record["id"],record["id"]))
     return total
 
 

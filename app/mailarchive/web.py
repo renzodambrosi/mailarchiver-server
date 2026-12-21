@@ -385,7 +385,7 @@ def email_part(eid: int, path: str, inline: int = 0):
         if not meta:
             raise HTTPException(404)
         chunks=(meta["enc_params"] or {}).get("chunks")
-        if chunks and meta["cte"] in ("","7bit","8bit","binary","base64",None):
+        if chunks:
             def stream():
                 with db.conn() as conn,conn.cursor() as reader:
                     reader.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
@@ -472,6 +472,7 @@ def import_browse(root: str, path: str = ""):
 
 
 class ImportReq(BaseModel):
+    cache_stream: bool=False
     gmail_account_id: int | None = None
     takeout_date: str = ""
     takeout_complete: bool = False
@@ -512,7 +513,7 @@ def import_from_path(req: ImportReq):
     if backup:
         jid = jobs.enqueue("import_archive", {"restore_filters":req.restore_filters,"ticket":ticket(req.backup_password),"path": p, "display": f"{label}/{req.path}"})
     else:
-        jid = jobs.enqueue("import_path", {**extra,"path": p, "vfolder": vf, "explicit_vfolder": explicit,
+        jid = jobs.enqueue("import_path", {**extra,"cache_stream":req.cache_stream,"path": p, "vfolder": vf, "explicit_vfolder": explicit,
                                            "display": f"{label}/{req.path}"})
     return {"job_id": jid}
 
@@ -1143,7 +1144,7 @@ def recover_light_job(jid:int,data:dict):
         new=None
         if data.get("action")=="restart" and data.get("confirm") is True:
             if old.get("account_id") and old["original_type"]=="imap_sync":
-                params={k:old[k] for k in ("account_id","date_from","date_to") if k in old}
+                params={k:old[k] for k in ("account_id","date_from","date_to","full") if k in old}
                 if not c.execute("SELECT id FROM accounts WHERE id=%s AND enabled",(params["account_id"],)).fetchone():
                     raise HTTPException(409,"Abilita prima l’account IMAP")
                 new=jobs.enqueue_sync(c,params,cleanup=False)
@@ -1154,7 +1155,7 @@ def recover_light_job(jid:int,data:dict):
                 if not os.path.exists(path):
                     raise HTTPException(404,"percorso inesistente")
                 from psycopg.types.json import Jsonb
-                params={"path":path,"display":os.path.basename(path),"vfolder":"Import/"+os.path.basename(path)}
+                params={"path":path,"display":os.path.basename(path),"vfolder":old.get("vfolder") or "Import/"+os.path.basename(path),"explicit_vfolder":bool(old.get("explicit_vfolder")),"cache_stream":bool(old.get("cache_stream"))}
                 if old.get("resume"):
                     params["light_resume"]=old["resume"]
                 new=c.execute("INSERT INTO jobs(type,params) VALUES('import_path',%s) RETURNING id",
@@ -1206,7 +1207,7 @@ def start_export(compress: bool = True,data:dict|None=None):
     if fmt!="backup" or data.get("include_credentials") and not data.get("password"):
         raise HTTPException(400,"Formato o password non validi")
     key=ticket(data.get("password")) if data.get("include_credentials") else None
-    return {"job_id": jobs.enqueue("export", {"compress":compress,"ticket":key})}
+    return {"job_id": jobs.enqueue("export", {"compress":compress,"ticket":key,"pending":data.get("pending") is True})}
 
 
 @app.get("/api/exports")

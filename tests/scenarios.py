@@ -35,7 +35,7 @@ def upload(name,data,password="",restore_filters=False):
     for i in range(0,len(data),meta["chunk"]):
         s.put(base+"/api/"+key+"?offset="+str(i),data=data[i:i+meta["chunk"]]).raise_for_status()
     path=api(key+"/finish",{})["path"]
-    return api("import/path",dict(root="1",path=path,backup_password=password,restore_filters=restore_filters))["job_id"]
+    return api("import/path",dict(root="1",path=path,cache_stream=True,backup_password=password,restore_filters=restore_filters))["job_id"]
 
 try:
     s=fresh()
@@ -58,6 +58,15 @@ try:
     done(j,"waiting")
     assert api("search",{})["total"]==3
     assert not api("exports")
+    user=s
+    snapshot=done(api("export",dict(format="backup",pending=True))["job_id"])["result"]["file"]
+    blob=s.get(base+"/api/exports/"+snapshot).content
+    s=fresh()
+    done(upload("pending.tar.gz",blob))
+    waiting=[job for job in api("jobs") if job["status"]=="waiting"]
+    assert len(waiting)==1 and waiting[0]["result"]["new"]==3,waiting
+    s=user
+    print("Pending native batch OK")
     url=f"jobs/{j}/filters/"
     deadline = time.monotonic() + 90
     while True:
@@ -76,7 +85,7 @@ try:
     assert s.post(base+"/api/"+url+"apply",json=dict(token=preview["token"])).status_code==409
     assert done(j)["result"]["filters"][0]["name"]=="first"
     assert not any(row["type"]=="filter_run" for row in api("jobs"))
-    file=api("exports")[0]["name"]
+    file=next(f["name"] for f in api("exports") if f["name"].endswith(".mbox.gz"))
     assert gzip.decompress(s.get(base+"/api/exports/"+file).content).count(b"Subject: Test")==3
     print("batch, preview, dedup and maildir OK",flush=True)
     for fmt in ("mbox","mbox.gz","eml-folders","mbox-folders","tgz","backup"):

@@ -805,7 +805,7 @@ async function loadBrowse() {
 $("#import-here").addEventListener("click", () => startImport(browse.path));
 async function startImport(path) {
   try {
-    const { job_id } = await api("__APP__/api/import/path", { method: "POST", body: { restore_filters:$("#restore-active").checked,backup_password:$("#restore-password").value, ...takeoutOptions(), root: browse.root, path, vfolder: $("#import-vfolder").value || null } });
+    const { job_id } = await api("__APP__/api/import/path", { method: "POST", body: { restore_filters:$("#restore-active").checked,backup_password:$("#restore-password").value, ...takeoutOptions(),cache_stream:$("#cache-stream").checked, root: browse.root, path, vfolder: $("#import-vfolder").value || null } });
     $("#gmail-target").value=""; $("#gmail-target").onchange();
     toast(`Importazione avviata (attività #${job_id})`);
     refreshBadge();
@@ -1276,7 +1276,9 @@ function vaultOptions(){
 $("#save-pending").nextElementSibling.textContent=document.documentElement.lang==="en"?"Include pending jobs without running them":"Includi le attività in sospeso senza avviarle";
 $("#save-active").nextElementSibling.textContent=document.documentElement.lang==="en"?"Preserve active filters, including automatic deletions":"Conserva i filtri attivi, incluse le cancellazioni automatiche";
 $("#full-format").onchange=()=>{
-    $("#light-options").hidden=$("#full-format").value!=="sqlite";
+    $("#light-options").hidden=!["backup","sqlite"].includes($("#full-format").value);
+    $("#save-active").parentElement.hidden=$("#full-format").value!=="sqlite";
+    $("#save-active").checked=$("#save-pending").checked=false;
   $("#secrets").checked=false;
   $("#backup-password").value=$("#export-light-key").value="";
   vaultOptions();
@@ -1285,9 +1287,8 @@ $("#secrets").onchange=vaultOptions;
 $("#do-export").onclick=async()=>{
   try{
     const format=$("#full-format").value,include_credentials=["backup","sqlite"].includes(format)&&$("#secrets").checked;
-    const body={format,include_credentials};
+    const body={format,include_credentials,pending:$("#save-pending").checked};
     if(format==="sqlite"){
-      body.pending=$("#save-pending").checked;
       body.keep_filters=$("#save-active").checked;
     }
     if(include_credentials && format==="sqlite" && !$("#backup-password").value){

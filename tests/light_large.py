@@ -120,7 +120,10 @@ try:
     print("Pending tasks and active/disabled filters OK")
     again=done(api("light",dict(path=path,restore_pending=False))["job_id"])
     assert again["duplicates"]==1 and not again["pending_jobs"] and not again["active_filters"]
-    for fmt in ("backup","sqlite"):
+    formats=("backup","sqlite")
+    if size < 64*1024**2:
+        formats+=("tgz","mbox","mbox.gz","eml-folders","mbox-folders")
+    for fmt in formats:
         exported=done(api("export",dict(format=fmt))["job_id"])
         assert exported["file"]
         print("Export OK",fmt)

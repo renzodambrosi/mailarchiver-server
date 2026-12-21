@@ -366,11 +366,18 @@ def restore_pending(src,c,ctx,ids):
         params=json.loads(row["params"] or "{}")
         # Never copy paths, credentials, snapshots or queued filter actions to the worker.
         clean={"original_type":row["type"],"original_status":row["status"],"original_id":row["id"]}
+        clean["original_status"]=params.get("original_status") or row["status"]
+        if row["type"]=="import_path":
+            if isinstance(params.get("vfolder"),str):
+                clean["vfolder"]=params["vfolder"]
+            clean["explicit_vfolder"]=bool(params.get("explicit_vfolder"))
+            clean["cache_stream"]=bool(params.get("cache_stream"))
         if row["type"]=="import_path" and isinstance(params.get("resume"),dict):
             resume=params["resume"]
             if isinstance(resume.get("offset"),int) and resume["offset"]>0:
                 clean["resume"]={k:resume.get(k) for k in ("offset","count","chain","stamp")}
         if row["type"]=="imap_sync" and "sync_filters" not in params:
+            clean["full"]=bool(params.get("full"))
             aid=ids.get(params.get("account_id"))
             if aid:
                 clean["account_id"]=aid
@@ -395,7 +402,7 @@ def restore_pending(src,c,ctx,ids):
                 members+=c.execute("""UPDATE emails SET intake=%s,filters_applied=true
                     WHERE raw_sha256=ANY(%s) AND purged_at IS NULL AND intake IS NULL""",
                     (jid,[r[0] for r in group])).rowcount
-        if members and not clean.get("resume"):
+        if members and (clean["original_status"]=="waiting" or row["type"]=="deposit"):
             c.execute("""UPDATE jobs SET status='waiting',result=%s WHERE id=%s""",
                       (Jsonb({"new":members}),jid))
     return count

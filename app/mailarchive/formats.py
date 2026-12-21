@@ -1,5 +1,7 @@
 """Streaming mbox, gzip and ZIP64 exports, including multiple virtual folders."""
 import gzip
+import hashlib
+import tempfile
 import io
 import os
 import re
@@ -21,8 +23,66 @@ def mbox(out,row,raw):
     sender=re.sub(r"\s","_",sender)
     d=row["date"] or datetime.now(timezone.utc)
     out.write(f"From {sender} {d.astimezone(timezone.utc):%a %b %d %H:%M:%S %Y}\n".encode())
-    out.write(re.sub(rb"(?m)^(>*From )",rb">\1",raw))
-    out.write(b"\n" if raw.endswith(b"\n") else b"\n\n")
+    # Delay only the leading greater-than count and a possible partial "From ".
+    prefix=True
+    arrows=0
+    tail=b""
+    newline=False
+    for block in raw:
+        if block: newline=block.endswith(b"\n")
+        data=tail+block
+        tail=b""
+        if prefix:
+            stripped=data.lstrip(b">")
+            arrows+=len(data)-len(stripped)
+            data=stripped
+            if len(data)<5 and b"From ".startswith(data):
+                tail=data
+                continue
+            if data.startswith(b"From "):
+                arrows+=1
+                data=data[5:]
+                tail=b"From "
+            while arrows:
+                n=min(arrows,65536)
+                out.write(b">"*n)
+                arrows-=n
+            if tail:
+                out.write(tail)
+                tail=b""
+        last=data.rfind(b"\n")
+        if last>=0:
+            rest=data[last+1:]
+            stripped=rest.lstrip(b">")
+            prefix=len(stripped)<5 and b"From ".startswith(stripped)
+            if prefix:
+                arrows=len(rest)-len(stripped)
+                tail=stripped
+                data=data[:last+1]
+        else:
+            prefix=False
+        if data:
+            # At this point any prefix at index zero was handled above.
+            out.write(re.sub(rb"\n(>*From )",rb"\n>\1",data))
+    while arrows:
+        n=min(arrows,65536)
+        out.write(b">"*n)
+        arrows-=n
+    out.write(tail)
+    out.write(b"\n" if newline else b"\n\n")
+
+
+def verified(cur,row,ctx):
+    digest=hashlib.sha256()
+    for block in store.iter_raw(cur,row["id"]):
+        view=memoryview(block)
+        for start in range(0,len(view),1024**2):
+            ctx.check_cancel()
+            data=bytes(view[start:start+1024**2])
+            digest.update(data)
+            yield data
+    if digest.hexdigest()!=row["raw_sha256"]:
+        raise ValueError("Errore di integrità, esportazione interrotta")
 
 
 def selection(ctx):
@@ -67,9 +127,7 @@ def selection(ctx):
             folders={}
             used=set()
             for row in stream:
-                raw=store.load_raw(cur,row["id"])
-                if store.sha256(raw)!=row["raw_sha256"]:
-                    raise ValueError("Errore di integrità, esportazione interrotta")
+                raw=verified(cur,row,ctx)
                 vf=row["folder"]
                 if vf not in folders:
                     clean="/".join(_safe_name(x,60) for x in vf.split("/"))
@@ -81,7 +139,9 @@ def selection(ctx):
                 dest=folders[vf]
                 fn=f"{dest}/{row['id']}-{_safe_name(row['subject'])}.eml"
                 if fmt=="eml-folders":
-                    z.writestr(fn,raw)
+                    with z.open(fn,"w",force_zip64=True) as entry:
+                        for block in raw:
+                            entry.write(block)
                 elif fmt=="mbox-folders":
                     if current!=vf:
                         if box:
@@ -91,8 +151,12 @@ def selection(ctx):
                     mbox(box,row,raw)
                 elif fmt=="tgz":
                     entry=tarfile.TarInfo(fn)
-                    entry.size=len(raw)
-                    tar.addfile(entry,io.BytesIO(raw))
+                    with tempfile.SpooledTemporaryFile(max_size=8*1024**2,dir=settings.work_dir) as spool:
+                        for block in raw:
+                            spool.write(block)
+                        entry.size=spool.tell()
+                        spool.seek(0)
+                        tar.addfile(entry,spool)
                 else:
                     mbox(out,row,raw)
                 n+=1

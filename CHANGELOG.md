@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.11.1
+
+- Ripresa e trasferimento delle attività, backup nativi con lotti facoltativi, esportazione a blocchi e allegati MIME.
+- Job recovery and transfer, optional pending batches in native backups, bounded exports and MIME attachment decoding.
+
 ## 1.11.0
 
 - Anteprima PDF nativa facoltativa, migrazione bidirezionale di attività e filtri, ripresa MBOX verificata e ripristino EML a blocchi.

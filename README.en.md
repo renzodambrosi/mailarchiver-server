@@ -31,7 +31,7 @@ The root page chooses a layout by device. Use /desktop for full management, /mob
 
 Linking applies to this import only. It cannot certify completeness or infer IMAP UIDs. Incremental sync can miss older gaps or backdated additions. Choose **All** to check the entire mailbox, especially before enabling remote cleanup.
 
-SQLite exports include only closed jobs. Their messages and logs may be sensitive even when credentials are excluded. Active queues stay on the server. On import from Light, running parts return to pending. Failed and skipped parts retain their status.
+By default SQLite exports include only closed jobs. Their messages and logs may be sensitive even when credentials are excluded. Active queues stay on the server. On import from Light, running parts return to pending. Failed and skipped parts retain their status.
 
 ## HTTPS and reverse proxy
 
@@ -267,3 +267,17 @@ Optional native PDF preview, two-way job and filter migration, verified mbox res
 **Resume from Light.** In Jobs choose Restart and select the original uncompressed mbox in the import directory. With a saved checkpoint the server verifies file size, message count and a digest of the processed prefix before continuing at the next byte. If verification fails, check the file or start a fresh import with deduplication. Folders, compressed streams and files without a checkpoint restart from the beginning. IMAP sync uses available folder checkpoints.
 
 **Native backup.** Large EMLs are restored in 1 MiB chunks using a temporary file for each message above 8 MiB. Reserve space in the work directory. History includes completed, failed and cancelled jobs. Filters are restored only if the destination has no existing rules.
+
+### Resuming imports and transferring batches
+
+Under Export you can include pending jobs in native TAR.GZ backups and in SQLite exports for Light. This is off by default. Restoring jobs does not run them. In Jobs, review the batch and actions before confirming. Check the account for a sync or select the original source again for a file import. Portable parameters exclude absolute paths, credentials and deletion requests. Treat backups and logs as sensitive.
+
+With Light 1.6.1 or later, a transferred MBOX checkpoint lets the application verify the preceding messages before continuing at the saved position. Select the same original file. Temporary compressed archive data stays on the original installation.
+
+Under Import, fast recovery is optional for a single compressed archive. The first stage writes decompressed messages to the working directory. Allow space for all messages and metadata. After a crash during the second stage, processing can resume at the committed block. Interrupted preparation must start again. Direct streaming remains the default.
+
+MBOX, ZIP and TAR.GZ exports process messages in blocks. TAR.GZ may need temporary space for one message at a time. Downloads also decode quoted-printable and uuencoded attachments in blocks.
+
+### 1.11.1
+
+Job recovery and transfer, optional pending batches in native backups, bounded exports and MIME attachment decoding.

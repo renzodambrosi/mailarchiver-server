@@ -141,6 +141,9 @@ def export_job(ctx: JobCtx):
             _add(tar, "folders.json", _jdump([r["path"] for r in c.execute("SELECT path FROM folders ORDER BY path")]))
             _add(tar, "folder_moves.json", _jdump(c.execute("SELECT src, dst FROM folder_moves ORDER BY src").fetchall()))
             accn = {a["id"]: a["name"] for a in c.execute("SELECT id, name FROM accounts").fetchall()}
+            if ctx.params.get("pending"):
+                from . import pending
+                pending.save(tar,c,ctx,_add,_jdump,accn)
             flts = c.execute("""SELECT name, position, enabled, criteria, actions, matched_total, last_matched_at, created_at FROM filters
                                 ORDER BY position, id""").fetchall()
             for f in flts:
@@ -189,6 +192,7 @@ def import_archive_job(ctx: JobCtx):
     with db.conn() as c:
         accmap = {a["name"]: a["id"] for a in c.execute("SELECT id, name FROM accounts").fetchall()}
     meta = None
+    pending_ids={}
     with open(path,"rb") as source,tarfile.open(fileobj=source,mode="r|*") as archive,db.conn() as conn:
         accounts,keys=[],{}
         for member in archive:
@@ -215,6 +219,10 @@ def import_archive_job(ctx: JobCtx):
                 m = json.loads(data)
                 if m.get("format") != FORMAT:
                     raise ValueError("file non riconosciuto come esportazione mailarchive")
+                continue
+            if ti.name.startswith("pending/") and ti.name.endswith(".json"):
+                from . import pending
+                pending.restore(c,ti.name,data,pending_ids,accmap)
                 continue
             if ti.name.startswith("history/") and ti.name.endswith(".json"):
                 for entry in json.loads(data):

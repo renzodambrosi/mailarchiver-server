@@ -349,6 +349,18 @@ def attachment_blocks(cur,eid,path,chunks,cte):
     import base64
     pending=b""
     for block in body_chunks(cur,eid,path,chunks):
+        if cte in ("quoted-printable","x-uuencode","uuencode","x-uue"):
+            data=pending+block
+            if cte=="quoted-printable":
+                stop=len(data)-(1 if data.endswith(b"=") else 2 if data[-2:-1]==b"=" else 0)
+            else:
+                stop=data.rfind(b"\n")+1
+                if len(data)-stop>65536:
+                    raise ValueError("Invalid uuencode line")
+            pending=data[stop:]
+            if stop:
+                yield ms.decode_body(data[:stop],cte)
+            continue
         if cte!="base64":
             yield block
             continue

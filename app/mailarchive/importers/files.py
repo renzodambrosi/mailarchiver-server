@@ -549,7 +549,12 @@ def run_import_job(ctx: JobCtx):
         if isinstance(getattr(ctx,"job",None),dict):
             imp.position=Position(imp)
             imp.conn.execute("SELECT 1")
-        import_path(imp, path, vfolder)
+        if imp.position and ctx.params.get("cache_stream") and os.path.isfile(path) and path.lower().endswith(ARCH_EXT+(".mbox.gz",".mbx.gz")):
+            from .cache import import_cached
+            imp.position.cache=True
+            import_cached(imp,path,vfolder,import_path)
+        else:
+            import_path(imp, path, vfolder)
         if imp.position and imp.position.skip:
             raise ValueError("Incomplete import prefix")
     finally:
