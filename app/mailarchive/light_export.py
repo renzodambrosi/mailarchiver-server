@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import uuid
 import zlib
+import tempfile
 
 import apsw
 
@@ -80,7 +81,7 @@ def metadata(c,out,box,keep_filters):
         a["certificate_enc"]=rewrap(box,secret.get("p12"))
         a["oauth_enc"]=rewrap(box,decrypt(a["oauth_enc"])) if box else None
         write(dict(a,enabled=False,starttls=not (a["plain_imap"] or a["use_ssl"]),sync_range=ranges[a["sync_days"]]))
-    for table,cols in (("folders","path created_at"),("folder_moves","src dst created_at"),
+    for table,cols in (("smart_folders","name criteria"),("folders","path created_at"),("folder_moves","src dst created_at"),
                        ("imap_folders","name"),("account_folders","account_id name uidvalidity last_uid"),
                        ("filters","id name position enabled criteria actions matched_total last_matched_at created_at")):
         write=insert(out,table,cols)
@@ -88,6 +89,37 @@ def metadata(c,out,box,keep_filters):
             if table=="filters" and not keep_filters:
                 row["enabled"]=False
             write(row)
+
+
+BLOCK=1024**2
+
+
+def put_large(out,cur,e,put,ctx):
+    """Spool one zlib stream, reserve its exact size and fill the SQLite BLOB."""
+    digest=hashlib.sha256()
+    encoder=zlib.compressobj(3)
+    with tempfile.TemporaryFile(dir=settings.work_dir) as spool:
+        for block in store.iter_raw(cur,e["id"],bounded=True):
+            for start in range(0,len(block),BLOCK):
+                ctx.check_cancel()
+                piece=memoryview(block)[start:start+BLOCK]
+                digest.update(piece)
+                spool.write(encoder.compress(piece))
+        spool.write(encoder.flush())
+        if digest.hexdigest()!=e["raw_sha256"]:
+            raise ValueError(f"Verifica SHA-256 fallita per il messaggio {e['id']}")
+        size=spool.tell()
+        e["skel"]=apsw.zeroblob(size)
+        try:
+            put(e)
+        except apsw.TooBigError as exc:
+            raise ValueError(f"SQLite row size limit exceeded for message {e['id']} ({size} bytes)") from exc
+        spool.seek(0)
+        with out.blob_open("main","emails","skel",e["id"],True) as dest:
+            while block:=spool.read(BLOCK):
+                ctx.check_cancel()
+                dest.write(block)
+        ctx.bytes+=e["raw_size"]
 
 
 def copy_archive(c,out,ctx):
@@ -126,29 +158,17 @@ def copy_archive(c,out,ctx):
             e.update(filters_applied=True,skel=None,segs=[])
             if e["purged_at"]:
                 e["purged_headers"]=zlib.compress(e["purged_headers"] or b"")
+                put(e)
+            elif e["raw_size"]>32*1024**2:
+                put_large(out,cur,e,put,ctx)
             else:
-                if e["raw_size"]>32*1024**2:
-                    digest=hashlib.sha256()
-                    encoder=zlib.compressobj(3)
-                    compressed=bytearray()
-                    for block in store.iter_raw(cur,eid):
-                        ctx.check_cancel()
-                        digest.update(block)
-                        compressed.extend(encoder.compress(block))
-                    compressed.extend(encoder.flush())
-                    if digest.hexdigest()!=e["raw_sha256"]:
-                        raise ValueError(f"Verifica SHA-256 fallita per il messaggio {eid}")
-                    e["skel"]=bytes(compressed)
-                    ctx.bytes+=e["raw_size"]
-                    del compressed
-                else:
-                    raw=store.load_raw(cur,eid)
-                    if hashlib.sha256(raw).hexdigest()!=e["raw_sha256"]:
-                        raise ValueError(f"Verifica SHA-256 fallita per il messaggio {eid}")
-                    e["skel"],e["segs"]=skeleton(raw,out)
-                    ctx.bytes+=len(raw)
-                    del raw
-            put(e)
+                raw=store.load_raw(cur,eid)
+                if hashlib.sha256(raw).hexdigest()!=e["raw_sha256"]:
+                    raise ValueError(f"Verifica SHA-256 fallita per il messaggio {eid}")
+                e["skel"],e["segs"]=skeleton(raw,out)
+                ctx.bytes+=len(raw)
+                del raw
+                put(e)
             for sha in {seg["h"] for seg in e["segs"]}:
                 out.execute("INSERT INTO email_blobs(email_id,sha256) VALUES(?,?)",(eid,sha))
             header=" ".join(e[k] for k in ("subject","from_addr","to_addrs","cc_addrs","bcc_addrs","attachments"))

@@ -133,7 +133,7 @@ def filter_run_job(ctx):
 
 
 def clean_criteria(c: dict) -> dict:
-    keep = ("q", "q_regex", "legacy_search", "adv", "date_from", "date_to", "has_attachments", "vfolder")
+    keep = ("q", "q_regex", "legacy_search", "adv", "date_from", "date_to", "has_attachments", "same_attachment", "vfolder")
     out = {k: c.get(k) for k in keep if c.get(k)}
     out["adv"] = [a for a in (c.get("adv") or []) if str(a.get("value", "")).strip()]
     return out
@@ -159,6 +159,8 @@ def describe(criteria: dict) -> str:
         parts.append(s)
     if criteria.get("date_from") or criteria.get("date_to"):
         parts.append(tr("date {} → {}").format(criteria.get("date_from") or "…", criteria.get("date_to") or "…"))
+    if criteria.get("same_attachment"):
+        parts.append(tr("stesso allegato"))
     if criteria.get("has_attachments"):
         parts.append(tr("con allegati"))
     if criteria.get("vfolder"):

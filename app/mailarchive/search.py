@@ -40,6 +40,36 @@ def _free(q: _Q, text: str) -> str:
     return "(" + " OR ".join(ors) + ")"
 
 
+PART_FIELDS={"part_min","part_max","extension","mime","attachments"}
+
+
+def matching_part(q,rules):
+    """Fold a single attachment group at the position of its first condition."""
+    expr=None
+    for rule in rules:
+        f=rule.get("field")
+        value=(rule.get("value") or "").strip()
+        if f not in PART_FIELDS or not value:
+            continue
+        if f=="attachments":
+            sub=(f"coalesce(p.filename,'') ILIKE {q.p(_like(value))} OR "
+                 f"coalesce(p.tsv @@ websearch_to_tsquery('archive',{q.p(value)}),false)")
+        elif f=="mime":
+            sub=f"lower(coalesce(p.content_type,''))={q.p(value.lower())}"
+        elif f=="extension":
+            suffix=q.p(value.lower() if value.startswith(".") else "."+value.lower())
+            sub=f"right(lower(coalesce(p.filename,'')),length({suffix}::text))={suffix}"
+        else:
+            if not value.isascii() or not value.isdigit() or len(value)>18 or int(value)>9000000000000000:
+                raise ValueError("Invalid size")
+            op=">=" if f=="part_min" else "<="
+            sub=f"p.size{op}{q.p(int(value)*1024)}"
+        sub=("NOT " if rule.get("not") else "")+f"({sub})"
+        op="OR" if str(rule.get("op","AND")).upper()=="OR" else "AND"
+        expr=sub if expr is None else f"({expr} {op} {sub})"
+    return f"e.id IN (SELECT p.email_id FROM mime_parts p WHERE p.is_attachment AND ({expr}))"
+
+
 def _field(q: _Q, field: str, value: str) -> str | None:
     value = (value or "").strip()
     if not value:
@@ -122,12 +152,19 @@ def build_where(params: dict, conn, intake=None) -> tuple[str, dict]:
     if (params.get("q") or "").strip():
         conds.append(predicate(q, "any", params["q"].strip(),params.get("q_regex")))
     expr = None
+    grouped=False
     for c in params.get("adv") or []:
-        sub = predicate(q, c.get("field", ""), c.get("value", ""), c.get("regex"))
-        if not sub:
-            continue
-        if c.get("not"):
-            sub = f"NOT {sub}"
+        if params.get("same_attachment") and c.get("field") in PART_FIELDS:
+            if grouped or not (c.get("value") or "").strip():
+                continue
+            grouped=True
+            sub=matching_part(q,params["adv"])
+        else:
+            sub=predicate(q,c.get("field",""),c.get("value",""),c.get("regex"))
+            if not sub:
+                continue
+            if c.get("not"):
+                sub=f"NOT {sub}"
         op = "OR" if str(c.get("op", "AND")).upper() == "OR" else "AND"
         expr = sub if expr is None else f"({expr} {op} {sub})"
     if expr:

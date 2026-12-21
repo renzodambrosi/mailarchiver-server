@@ -812,6 +812,15 @@ def retain(ctx, r, acc, targets, trash):
     return count, skipped
 
 
+def append_original(client,mailbox,flags,raw):
+    """Use imaplib's literal framing directly. IMAP4.append rewrites CR and LF."""
+    client.literal=raw
+    try:
+        return client._simple_command("APPEND",imap_quote(mailbox),"("+flags+")")
+    finally:
+        client.literal=None
+
+
 def restore_job(ctx):
     import hashlib
     from .archive import resolve_target_ids
@@ -830,7 +839,7 @@ def restore_job(ctx):
             if not row or hashlib.sha256(raw).hexdigest()!=row["raw_sha256"]:
                 raise ValueError("SHA-256 mismatch")
             flags=" ".join(x for x,key in [(r"\Seen","seen"),(r"\Flagged","flagged")] if row[key])
-            status,_=r.M.append(imap_quote(box),"("+flags+")",None,raw)
+            status,_=append_original(r.M,box,flags,raw)
             if status!="OK":
                 raise ValueError(f"APPEND failed at {mid}")
             ctx.update(progress=i,message=f"IMAP APPEND {mid}")

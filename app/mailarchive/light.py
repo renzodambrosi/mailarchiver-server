@@ -260,6 +260,40 @@ def message(src,cur,e,ids,check=lambda:None):
     return new
 
 
+def restore_smart(src,c,ctx):
+    """Older Light snapshots have no smart folders. Resolve local IDs by hash."""
+    if not src.execute("""SELECT 1 FROM sqlite_schema WHERE name='smart_folders'
+                          AND type='table' AND sql LIKE 'CREATE TABLE%'""").fetchone():
+        return 0
+    count=0
+    for name,payload in src.execute("SELECT name,criteria FROM smart_folders ORDER BY name"):
+        ctx.check_cancel()
+        criteria=json.loads(payload)
+        if not isinstance(criteria,dict) or not isinstance(name,str) or not name.strip():
+            raise ValueError("Invalid smart folder")
+        for rule in criteria.get("adv") or []:
+            if rule.get("field") in ("thread","duplicate_of"):
+                source=src.execute("SELECT raw_sha256 FROM emails WHERE id=?",(rule.get("value"),)).fetchone()
+                target=source and c.execute("SELECT id FROM emails WHERE raw_sha256=%s",(source[0],)).fetchone()
+                # Never point at an unrelated message when the reference was deleted.
+                rule["value"]=str(target["id"]) if target else "0"
+        payload=json.dumps(criteria,ensure_ascii=False)
+        suffix=1
+        candidate=name
+        while True:
+            inserted=c.execute("""INSERT INTO smart_folders(name,criteria) VALUES(%s,%s)
+                                ON CONFLICT DO NOTHING RETURNING name""",(candidate,payload)).fetchone()
+            if inserted:
+                count+=1
+                break
+            existing=c.execute("SELECT criteria FROM smart_folders WHERE name=%s",(candidate,)).fetchone()
+            if existing and json.loads(existing["criteria"])==criteria:
+                break
+            suffix+=1
+            candidate=f"{name} ({suffix})"
+    return count
+
+
 def migrate(ctx):
     path=Path(ctx.params["path"])
     ticket=Path(settings.data_dir)/ctx.params["ticket"]
@@ -329,9 +363,10 @@ def migrate(ctx):
                    timestamp(dict(f).get("last_matched_at")),timestamp(dict(f).get("created_at")),f["name"]))
                 if row:=cur.fetchone():
                     activated+=int(row["enabled"])
+            smart=restore_smart(src,c,ctx)
             pending=restore_pending(src,c,ctx,ids) if ctx.params.get("restore_pending",True) else 0
         return {"new":added,"duplicates":done-added,"accounts":len(ids),"missing":missing,
-                "active_filters":activated,"pending_jobs":pending},(
+                "active_filters":activated,"pending_jobs":pending,"smart_folders":smart},(
             f"{done} messaggi, {added} nuovi. Filtri attivi ripristinati: {activated}. Attività sospese: {pending}. Account senza credenziali: {missing}")
     finally:
         src.close()

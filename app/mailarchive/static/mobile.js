@@ -42,15 +42,16 @@ function criteria(){
     regex:line.dataset.field==="text"&&$("#body-regex").checked
   })).filter(a=>a.value);
   const from=$("#since").value,to=$("#until").value,files=$("#has-files").checked;
-  const count=adv.length+Number(!!from)+Number(!!to)+Number(files)+Number($("#any-regex").checked);
+  const count=adv.length+Number(!!from)+Number(!!to)+Number(files)+Number($("#same-part").checked)+Number($("#any-regex").checked);
   $("#criteria").textContent=count?" · "+count+" "+(document.documentElement.lang==="en"?"active options":"opzioni attive"):"";
-  return {adv,date_from:from||null,date_to:to||null,has_attachments:files,q_regex:$("#any-regex").checked,
+  return {adv,date_from:from||null,date_to:to||null,same_attachment:$("#same-part").checked,has_attachments:files,q_regex:$("#any-regex").checked,
           q:$("#q").value,vfolder:$("#folders").value};
 }
 function applySaved(c){
   $("#q").value=c.q||"";
   $("#since").value=c.date_from||"";
   $("#until").value=c.date_to||"";
+  $("#same-part").checked=!!c.same_attachment;
   $("#has-files").checked=!!c.has_attachments;
   $("#any-regex").checked=!!c.q_regex;
   $("#body-regex").checked=false;

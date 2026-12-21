@@ -78,6 +78,28 @@ try:
             path.write_bytes(msg.as_bytes())
             done(submit(path))
         assert matches("thread",str(largest[0]["email_id"]))==expected+2
+        split=EmailMessage()
+        split["From"]="source@example.test"
+        split["Message-ID"]="<separate-parts@example.test>"
+        split.set_content("Test")
+        split.add_attachment(b"a"*100,maintype="application",subtype="pdf",filename="tiny.PDF")
+        split.add_attachment(b"b"*16384,maintype="image",subtype="jpeg",filename="photo.jpg")
+        path=folder/"split.eml"
+        path.write_bytes(split.as_bytes())
+        done(submit(path))
+        def query(adv,group=True):
+            rules=[dict(field=f,value=v,op=op,**{"not":neg}) for f,v,op,neg in adv]
+            return api("search",dict(adv=rules,same_attachment=group))["total"]
+        size=("part_min","10","AND",False)
+        pdf=("extension","pdf","AND",False)
+        assert query([pdf,size],False)==1
+        assert query([pdf,size])==0
+        assert query([pdf,("mime","image/jpeg","AND",False)])==0
+        assert query([pdf,("part_min","10","OR",False)])==1
+        assert query([pdf,("part_min","10","AND",True)])==1
+        assert query([size,("attachments","photo.jpg","AND",False)])==1
+        assert query([size,("attachments","tiny.PDF","AND",False)])==0
+        assert query([size,("part_max","1","AND",False)])==0
         print("Overview, duplicates and attachment queries OK")
 finally:
     load.disable()

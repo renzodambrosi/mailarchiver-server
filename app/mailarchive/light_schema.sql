@@ -145,6 +145,7 @@ CREATE INDEX IF NOT EXISTS locations_vfolder_idx ON email_locations (vfolder, em
 CREATE INDEX IF NOT EXISTS locations_email_idx ON email_locations (email_id);
 CREATE INDEX IF NOT EXISTS locations_remote_idx ON email_locations (account_id, folder, uid);
 
+CREATE TABLE IF NOT EXISTS smart_folders (name TEXT PRIMARY KEY, criteria TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS folders (path TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS imap_folders (name TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS folder_moves (src TEXT PRIMARY KEY, dst TEXT NOT NULL, created_at INTEGER NOT NULL);

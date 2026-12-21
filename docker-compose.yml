@@ -27,7 +27,7 @@ services:
     mem_limit: 2g
     security_opt: ["no-new-privileges:true"]
   renderer:
-    image: mailarchiver-renderer:1.14.0
+    image: mailarchiver-renderer:1.14.1
     build: ./app
     command: ["python","-m","uvicorn","mailarchive.preview:app","--uds","/renderer/render.sock","--no-access-log"]
     environment:
@@ -45,7 +45,7 @@ services:
     volumes:
       - render-socket:/renderer
   server:
-    image: mailarchiver-server:1.14.0
+    image: mailarchiver-server:1.14.1
     build: ./app
     restart: unless-stopped
     stop_grace_period: 45s

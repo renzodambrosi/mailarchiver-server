@@ -373,17 +373,63 @@ def attachment_blocks(cur,eid,path,chunks,cte):
         yield ms.decode_body(pending,cte)
 
 
+def blob_stream(cur,sha,params):
+    """Rebuild base64 across chunk boundaries, even with non-standard wrapping."""
+    import base64
+    step=3*256*1024
+    encoded=params.get("enc")=="b64"
+    width=int(params["ll"]) if encoded else 0
+    eol=params["eol"].encode() if encoded else b""
+    column=0
+    offset=1
+    while True:
+        row=cur.execute("SELECT substring(data FROM %s FOR %s) AS block FROM blobs WHERE sha256=%s",
+                        (offset,step,sha)).fetchone()
+        if not row:
+            raise ValueError("Missing blob")
+        block=bytes(row["block"])
+        if not block:
+            break
+        offset+=len(block)
+        if not encoded:
+            yield block
+        else:
+            data=base64.b64encode(block)
+            if width<=0:
+                raise ValueError("Invalid base64 width")
+            first=min(width-column,len(data))
+            out=bytearray(data[:first])
+            for start in range(first,len(data),width):
+                out.extend(eol)
+                out.extend(data[start:start+width])
+            column=(column+len(data)-1)%width+1
+            yield bytes(out)
+        if len(block)<step:
+            break
+    if encoded:
+        yield params.get("suffix","").encode("latin-1")
+
+
+def inline_blocks(cur,part_id,length):
+    step=1024**2
+    for start in range(0,length,step):
+        yield bytes(cur.execute("SELECT substring(body_raw FROM %s FOR %s) AS block FROM mime_parts WHERE id=%s",
+                                (start+1,step,part_id)).fetchone()["block"])
+
+
 def load_tree(cur, email_id: int, mode="full") -> ms.Node | None:
     cur.execute(
-        """SELECT path, parent_path, kind, header_raw, sep, lead, preamble, tail, body_raw, blob_sha256, enc_params,
+        """SELECT id,path, parent_path, kind, header_raw, sep, lead, preamble, tail,
+                  CASE WHEN %s AND octet_length(body_raw)>1048576 THEN NULL ELSE body_raw END AS body_raw,
+                  octet_length(body_raw) AS body_size,blob_sha256, enc_params,
                   content_type, charset, filename, disposition, content_id, cte
            FROM mime_parts WHERE email_id=%s ORDER BY id""",
-        (email_id,),
+        (mode=="bounded",email_id),
     )
     rows = cur.fetchall()
     if not rows:
         return None
-    blobs = _fetch_blobs(cur, [r["blob_sha256"] for r in rows])
+    blobs = {} if mode=="bounded" else _fetch_blobs(cur, [r["blob_sha256"] for r in rows])
     nodes: dict[str, ms.Node] = {}
     root = None
     for r in rows:
@@ -398,7 +444,11 @@ def load_tree(cur, email_id: int, mode="full") -> ms.Node | None:
             chunks=(r["enc_params"] or {}).get("chunks")
             if chunks and mode!="view":
                 blocks=body_chunks(cur,email_id,r["path"],chunks)
-                n.body=blocks if mode=="stream" else b"".join(blocks)
+                n.body=blocks if mode in ("stream","bounded") else b"".join(blocks)
+            elif mode=="bounded" and r["blob_sha256"]:
+                n.body=blob_stream(cur,r["blob_sha256"],r["enc_params"])
+            elif mode=="bounded" and r["body_size"] and r["body_raw"] is None:
+                n.body=inline_blocks(cur,r["id"],r["body_size"])
             else:
                 n.body = leaf_body(r, blobs)
         nodes[n.path] = n
@@ -417,7 +467,7 @@ def load_raw(cur, email_id: int) -> bytes:
     return b"".join(iter_raw(cur,email_id))
 
 
-def iter_raw(cur,email_id):
+def iter_raw(cur,email_id,bounded=False):
     cur.execute("SELECT raw_fallback, purged_at FROM emails WHERE id=%s", (email_id,))
     row = cur.fetchone()
     if row is None:
@@ -425,9 +475,12 @@ def iter_raw(cur,email_id):
     if row["purged_at"]:
         raise PurgedError(f"email {email_id}: contenuto eliminato (cestino locale)")
     if row["raw_fallback"]:
-        yield _fetch_blobs(cur, [row["raw_fallback"]])[row["raw_fallback"]]
+        if bounded:
+            yield from blob_stream(cur,row["raw_fallback"],{"enc":"id"})
+        else:
+            yield _fetch_blobs(cur, [row["raw_fallback"]])[row["raw_fallback"]]
         return
-    root=load_tree(cur,email_id,"stream")
+    root=load_tree(cur,email_id,"bounded" if bounded else "stream")
     if root:
         for part in root._render_iter():
             if isinstance(part,bytes):

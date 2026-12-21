@@ -58,6 +58,7 @@ class SearchReq(BaseModel):
     adv: list[dict] | None = None
     date_from: str | None = None
     date_to: str | None = None
+    same_attachment: bool = False
     has_attachments: bool | None = None
     vfolder: str | None = None
     trash: bool | None = None

@@ -393,3 +393,13 @@ Il backup remoto copia i backup nativi completi, anche programmati, separandoli 
 GPG · D4FE FC84 A0C6 428B 9466 CBE3 C4AC BDC0 E367 5DF2
 
 Esegui python3 tools/update.py per controllare le release. Pianifica lo stesso comando con --apply tramite cron o Utilità di pianificazione per installare automaticamente. Servono Python 3.12+, GnuPG e accesso a GitHub. Gli aggiornamenti verificano la firma del manifesto con la chiave prevista. Prima esegui un backup. Usa solo su installazioni Compose standard con .env. La procedura ricostruisce e riavvia lo stack e conserva la precedente app e il file Compose. Riapplica le personalizzazioni separatamente.
+
+### 1.14.1
+
+Ripristino IMAP fedele, esportazione SQLite a blocchi, cartelle dinamiche e ricerca sullo stesso allegato.
+
+### Ricerca sullo stesso allegato
+
+In ricerca avanzata attiva Condizioni sullo stesso allegato per combinare estensione, tipo MIME, dimensione e nome o testo indicizzato. I criteri sugli allegati formano un gruppo nella posizione del primo criterio di questo tipo. AND, OR e NOT interni al gruppo si applicano a ciascun allegato. Almeno un allegato deve soddisfare il gruppo. Cercando PDF e dimensione minima 10240 KiB, una mail con un piccolo PDF e un JPEG grande viene esclusa. Lascia disattivata l’opzione per mantenere le corrispondenze indipendenti. Filtri e cartelle dinamiche conservano la scelta.
+
+Il ripristino IMAP invia i byte originali, comprese le terminazioni di riga, dopo aver verificato SHA-256. Il provider remoto può comunque modificare la copia salvata. Per messaggi oltre 32 MiB l’esportazione SQLite usa un file temporaneo compresso e scrive nel database a blocchi. Riserva spazio temporaneo per il messaggio compresso più grande. Restano i limiti di SQLite sulla singola riga. Le cartelle dinamiche vengono trasferite da e verso Light. I conflitti di nome ricevono un suffisso numerico. I riferimenti a conversazioni e duplicati provenienti da Light vengono riallineati tramite l’impronta dell’email originale.

@@ -66,7 +66,7 @@ function searchParams() {
   const adv = ADV_FIELDS.map(([k]) => ({ field: k, regex:k==="text" && $("#text-regex").checked, value: $(`[data-field="${k}"]`).value, op: $(`[data-op="${k}"]`).value, not: $(`[data-not="${k}"]`).checked })).filter((c) => c.value.trim());
   return {
     q: $("#q").value, q_regex:$("#q-regex").checked, adv, date_from: $("#date_from").value || null, date_to: $("#date_to").value || null,
-    has_attachments: $("#has_att").checked || null, vfolder: state.trash ? null : ($("#vfolder").value || null),
+    same_attachment: $("#same-part").checked, has_attachments: $("#has_att").checked || null, vfolder: state.trash ? null : ($("#vfolder").value || null),
     trash: state.trash || null,
   };
 }
@@ -588,7 +588,7 @@ function applyCriteria(c) {
     const inp = $(`[data-field="${a.field}"]`); if (!inp) continue;
     if(a.field==="text")$("#text-regex").checked=!!a.regex; inp.value = a.value; $(`[data-op="${a.field}"]`).value = String(a.op || "AND").toUpperCase(); $(`[data-not="${a.field}"]`).checked = !!a.not;
   }
-  $("#date_from").value = c.date_from || ""; $("#date_to").value = c.date_to || ""; $("#has_att").checked = !!c.has_attachments;
+  $("#date_from").value = c.date_from || ""; $("#date_to").value = c.date_to || ""; $("#same-part").checked = !!c.same_attachment; $("#has_att").checked = !!c.has_attachments;
   if ((c.adv || []).length || c.date_from || c.date_to || c.has_attachments) $("#adv").classList.remove("hidden");
   showTab("search");
   countKey = null;

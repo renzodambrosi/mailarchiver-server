@@ -56,6 +56,9 @@ try:
     for _ in range(50):
         if api("search",dict(q="Watermelon"))["total"]:break
         time.sleep(1)
+    smart=dict(name="Reports",criteria=dict(same_attachment=True,adv=[
+        dict(field="extension",value="txt"),dict(field="part_min",value="1")]))
+    api("smart",smart)
     job=done(api("export",{"format":"sqlite"})["job_id"])
     file=s.get(base+"/api/exports/"+job["result"]["file"]).content
     secret=os.urandom(32)
@@ -100,6 +103,7 @@ try:
                 assert r.ok and r.json()["total"]==1,(term,r.text[:120])
             eid=r.json()["items"][0]["id"]
             assert requests.get(url+f"emails/{eid}/eml").content==raw
+            assert requests.get(url+"smart").json()==[smart]
             acc=requests.get(url+"accounts").json()[0]
             assert not acc["enabled"] and acc["has_password"] and acc["sync_range"]=="7d"
             assert acc["takeout_cursor_at"].startswith("2025-12-08"),acc.keys()
@@ -143,6 +147,7 @@ try:
     for _ in range(2):
         done(api("light",dict(path=path,key=encoded,certs={"mail.p12":base64.b64encode(cert).decode()}))["job_id"])
     assert api("accounts")[0]["takeout_cursor_at"].startswith("2025-12-08")
+    assert smart in api("smart")
     assert api("accounts")[0]["has_password"]
     assert api("accounts")[0]["sync_minutes"]==40
     assert api("search",dict(q="Watermelon"))["total"]==1
@@ -152,6 +157,8 @@ try:
         db=root/"archive.sqlite"
         db.write_bytes(s.get(base+"/api/exports/"+job["result"]["file"]).content)
         with sqlite3.connect(db) as c:
+            import json
+            assert json.loads(c.execute("SELECT criteria FROM smart_folders WHERE name='Reports'").fetchone()[0])==smart["criteria"]
             assert c.execute("SELECT count(*) FROM jobs WHERE message='history-marker'").fetchone()[0]==1
             assert not c.execute("SELECT 1 FROM jobs WHERE message='never-run'").fetchone()
             assert c.execute("SELECT 1 FROM imap_folders WHERE name='TEST/deposit'").fetchone()

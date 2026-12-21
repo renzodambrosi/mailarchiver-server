@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.14.1
+
+- Ripristino IMAP fedele, esportazione SQLite a blocchi, cartelle dinamiche e ricerca sullo stesso allegato.
+- Exact IMAP literals, streaming SQLite export, smart folders and same-attachment search.
+
 ## 1.14.0
 
 - Allegati, conversazioni, cartelle dinamiche, ripristino IMAP, backup remoto, quote, TOTP e aggiornamenti.

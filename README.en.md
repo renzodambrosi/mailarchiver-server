@@ -353,3 +353,13 @@ Remote backup copies completed native backups, including scheduled backups, keep
 GPG · D4FE FC84 A0C6 428B 9466 CBE3 C4AC BDC0 E367 5DF2
 
 Run python3 tools/update.py to check for a release. Schedule it with --apply using cron or Task Scheduler to install automatically. Requires Python 3.12+, GnuPG and GitHub access. Updates verify the signed manifest with the pinned key. Back up first. Use only on standard Compose installations with .env. The updater rebuilds and restarts the stack and keeps the previous app and Compose file. Reapply custom overrides separately.
+
+### 1.14.1
+
+Exact IMAP literals, streaming SQLite export, smart folders and same-attachment search.
+
+### Matching a single attachment
+
+Enable Match conditions on the same attachment in advanced search to combine extension, MIME type, size and attachment name or indexed content. The attachment rules form one group at the position of the first such rule. AND, OR and NOT within this group apply to each attachment. At least one attachment must match the group. Searching for PDF and a minimum size of 10240 KiB excludes mail with only a small PDF and a large JPEG. Leave the option off for independent matches. Filters and smart folders retain this setting.
+
+IMAP restore sends the original message bytes, including line endings, after SHA-256 verification. The remote provider can still rewrite the stored copy. SQLite exports of messages over 32 MiB spool compressed data to temporary disk and write it into SQLite incrementally. Allow temporary space for the largest compressed message. SQLite row limits still apply. Smart folders travel in both directions with Light. Conflicting names receive a numeric suffix. Conversation and duplicate references from Light are remapped by the original message hash.
