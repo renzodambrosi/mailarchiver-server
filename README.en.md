@@ -377,3 +377,19 @@ Save a search as Group/Name to create a smart subfolder. Expand Count and edit t
 Restore to IMAP accepts one destination or a prefix followed by /* to recreate the visible archive tree. Use /* alone for the root. Messages in several folders can be copied to each. Original reception time falls back to the message date and finally server time. Only byte-identical copies with matching IMAP size are skipped. Providers that rewrite messages can cause duplicates. Resume IMAP in Jobs continues the saved plan after cancellation or failure. Clearing the job discards its checkpoint.
 
 In Overview, Auto-select suggests which copies to remove in a duplicate group by size, attachment count or date. Review before confirming because copies can differ. Remove attachment permanently rewrites the local EML, preserving its body and retaining shared data. Signatures can break. Export originals first. Busy parts and root messages cannot be stripped. Database space is reused internally until compaction.
+
+### 1.16.0
+
+Disk-backed conversations, IMAP restore and bulk management.
+
+### Storage, IMAP and updates
+
+Conversations uses a private temporary index on disk for message links. Only groups on the requested page are returned with their member IDs. Allow temporary space and time to scan matching headers on each page. Drag a saved search onto a group or another search to nest it. Drop it on Save search to return to the root. Counts refresh on load and every five minutes while visible.
+
+IMAP restore with /* offers the local tree or source IMAP folders, including hidden source locations. New syncs remember source paths and label names. For older messages the stored mailbox may lack the original delimiter or labels. Without IMAP data the archive path is used. Optional tolerant comparison checks Message-ID candidates and ignores line endings and changes to Received, Return-Path, Delivered-To and X-Original-To. This can skip messages differing only in those fields. Choose exact comparison for forensic copies. Neither comparison is used to authorize remote deletion.
+
+In Dashboard choose All groups to rank duplicates by size, attachment count or date, review the proposed IDs and uncheck exceptions before local deletion. Copies may differ. The viewer can remove individual attachments. The selection and results menus preview all eligible attachments of matching messages, including those unrelated to the search term. Uncheck files to keep. Each message is committed separately. Keep the tab open. Cancellation or an error does not undo prior changes. Original EMLs and signatures are affected permanently. Back up first. Original message hashes now survive migration in both directions so the same originals are recognized on reimport.
+
+Dashboard offers release files and checksums from GitHub. Request signed upgrade records only the selected version. Configure the external updater on the host if desired. It checks the latest version, signature and checksum before installation. If the latest version changes, confirm again. Back up before upgrading.
+
+Administrators only. Run on the Docker host with the correct STORAGE directory, for example python3 tools/update.py --requested ./storage/update.request

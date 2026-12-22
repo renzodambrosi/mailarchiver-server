@@ -72,7 +72,17 @@ def install(folder,artifact,v):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply",action="store_true")
+    parser.add_argument("--requested",type=Path,help="Apply only the release approved in the dashboard (request file)")
     args=parser.parse_args()
+    request=args.requested
+    if request:
+        if not request.exists():
+            return
+        if request.name!="update.request" or request.is_symlink() or request.stat().st_size>64:
+            raise ValueError("Invalid request file")
+        requested=request.read_text().strip()
+        version(requested)
+        args.apply=True
     current=(root/("app/mailarchive/VERSION" if server else "VERSION")).read_text().strip()
     url="https://api.github.com/repos/renzodambrosi/"+project+"/releases/latest"
     with urllib.request.urlopen(url,timeout=30) as r:
@@ -80,6 +90,8 @@ def main():
     v=tag.removeprefix("v")
     newer=version(v)>version(current)
     print(project,current,"latest",v)
+    if request and requested!=v:
+        raise ValueError("Latest version changed. Confirm again in dashboard.")
     if not newer or not args.apply:
         return
     if server:
@@ -99,6 +111,8 @@ def main():
         subprocess.run(["gpg","--batch","--no-options","--homedir",tmp,"--import",str(key)],check=True)
         verify(folder,folder/name)
         install(folder,folder/name,v)
+        if request and request.read_text().strip()==v:
+            request.unlink()
 
 
 if __name__=="__main__":

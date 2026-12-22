@@ -98,6 +98,8 @@ def export_job(ctx: JobCtx):
                                           cc_addrs, bcc_addrs, reply_to, in_reply_to, references_hdr, attachments,
                                           attachment_count, lang
                                    FROM emails WHERE id=%s""", (eid,)).fetchone()
+                            e["originals"]=[r["original_sha"] for r in cur.execute(
+                                "SELECT original_sha FROM stripped_messages WHERE email_id=%s",(eid,))]
                             locs = cur.execute(
                                 """SELECT vfolder, source_type, source_path, account_id, folder, uidvalidity, uid,
                                           internal_date, remote_deleted_at, hidden FROM email_locations WHERE email_id=%s""",
@@ -125,7 +127,7 @@ def export_job(ctx: JobCtx):
                                      AND extract_status IN ('done','skipped','error')""",
                                 (eid,)).fetchall()
                         meta = {
-                            "sha256": e["raw_sha256"], "seen": e["seen"], "flagged": e["flagged"],
+                            "sha256": e["raw_sha256"], "originals": e["originals"], "seen": e["seen"], "flagged": e["flagged"],
                             "imported_at": e["imported_at"], "locations": locs,
                             "parts": {p["path"]: {"text": p["text_content"], "lang": p["text_lang"], "ocr": p["ocr"],
                                                   "method": p["extract_method"], "status": p["extract_status"]}
@@ -325,6 +327,8 @@ def import_archive_job(ctx: JobCtx):
                                 cur, data, locs, extracted=(meta or {}).get("parts"),
                                 by_hash=True, flags={"seen": (meta or {}).get("seen"), "flagged": (meta or {}).get("flagged")},
                             )
+                            from .store import restore_originals
+                            restore_originals(cur,eid_new,(meta or {}).get("originals",[]))
                             if is_new:  # già filtrata nell'archivio di origine
                                 cur.execute("UPDATE emails SET filters_applied = true WHERE id=%s", (eid_new,))
                     del data
@@ -369,5 +373,7 @@ def _import_purged(cur, m: dict, accmap: dict) -> bool:
         if not l["account_id"]:
             l["folder"] = l["uid"] = l["uidvalidity"] = None
         locs.append(l)
+    from .store import restore_originals
+    restore_originals(cur,eid,m.get("originals",[]))
     add_locations(cur, eid, locs)
     return True

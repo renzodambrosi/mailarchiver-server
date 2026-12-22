@@ -529,3 +529,12 @@ def verify_email(cur, email_id: int) -> bool:
 
 def now_utc():
     return datetime.now(timezone.utc)
+
+
+def restore_originals(cur,mid,hashes):
+    """Preserve prior wire hashes only for the corresponding archived message."""
+    for digest in hashes:
+        if not isinstance(digest,str) or len(digest)!=64 or set(digest)-set("0123456789abcdef"):
+            raise ValueError("Invalid original SHA-256")
+        cur.execute("""INSERT INTO stripped_messages(email_id,original_sha)
+            VALUES(%s,%s) ON CONFLICT(original_sha) DO NOTHING""",(mid,digest))

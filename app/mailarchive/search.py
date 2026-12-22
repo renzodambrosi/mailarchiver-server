@@ -190,27 +190,39 @@ def count(params: dict) -> int:
         return c.execute(f"SELECT count(*) AS n FROM emails e WHERE {where}", args).fetchone()["n"]
 
 
-def conversations(rows):
-    import re
-    links,parent={},{}
-    def find(k):
-        while parent[k]!=k:
-            parent[k]=parent[parent[k]]
-            k=parent[k]
-        return k
-    for row in rows:
-        mid=row["id"]
-        parent[mid]=mid
-        refs=(row["references_hdr"] or "")+" "+(row["in_reply_to"] or "")
-        for key in [row["msgid_norm"],*re.findall(r"<([^<>]+)>",refs)]:
-            if key:
-                a=find(mid)
-                b=find(links.setdefault(key.strip().lower(),mid))
-                parent[a]=b
-    groups={}
-    for mid in parent:
-        groups.setdefault(find(mid),[]).append(mid)
-    return list(groups.values())
+def conversations(rows,offset,size):
+    import re,sqlite3
+    from contextlib import closing
+    # The temporary file is private to this search and removed on close.
+    with closing(sqlite3.connect("")) as cache:
+        cache.executescript("""
+            PRAGMA temp_store=FILE;
+            PRAGMA cache_size=-4096;
+            PRAGMA journal_mode=OFF;
+            CREATE TABLE links(token TEXT PRIMARY KEY,g INTEGER) WITHOUT ROWID;
+            CREATE INDEX lg ON links(g);
+            CREATE TABLE msgs(id INTEGER,g INTEGER);
+            CREATE INDEX mg ON msgs(g);
+            BEGIN;
+        """)
+        for group,row in enumerate(rows,1):
+            refs=(row["references_hdr"] or "")+" "+(row["in_reply_to"] or "")
+            for key in [row["msgid_norm"],*re.findall(r"<([^<>]+)>",refs)]:
+                if not key:
+                    continue
+                token=key.strip().lower()
+                other=cache.execute("SELECT g FROM links WHERE token=?",(token,)).fetchone()
+                if not other:
+                    cache.execute("INSERT INTO links VALUES(?,?)",(token,group))
+                elif other[0]!=group:
+                    group,last=sorted((group,other[0]))
+                    cache.execute("UPDATE links SET g=? WHERE g=?",(group,last))
+                    cache.execute("UPDATE msgs SET g=? WHERE g=?",(group,last))
+            cache.execute("INSERT INTO msgs VALUES(?,?)",(row["id"],group))
+        total=cache.execute("SELECT count(DISTINCT g) FROM msgs").fetchone()[0]
+        heads=cache.execute("SELECT g,id FROM msgs WHERE rowid=g ORDER BY rowid LIMIT ? OFFSET ?",(size,offset))
+        return total,{mid:[r[0] for r in cache.execute("SELECT id FROM msgs WHERE g=? ORDER BY rowid",(g,))]
+                      for g,mid in heads}
 
 
 def search(params: dict, with_count: bool = True) -> dict:
@@ -228,9 +240,8 @@ def search(params: dict, with_count: bool = True) -> dict:
             with c.cursor(name="conversation_ids") as cursor:
                 cursor.execute(f"""SELECT e.id,e.msgid_norm,e.references_hdr,e.in_reply_to FROM emails e
                   WHERE {where} ORDER BY {sort} {direction} NULLS LAST,e.id {direction}""",args)
-                groups=conversations(cursor)
-            total=len(groups)
-            members={g[0]:g for g in groups[args["off"]:args["off"]+size]}
+                cursor.itersize=256
+                total,members=conversations(cursor,args["off"],size)
             args.update(heads=list(members),off=0)
             where="e.id=ANY(%(heads)s)"
         elif isinstance(params.get("subset"),list):
@@ -245,6 +256,14 @@ def search(params: dict, with_count: bool = True) -> dict:
                 LIMIT %(lim)s OFFSET %(off)s""",
             args,
         ).fetchall()
+        if params.get("attachment_preview"):
+            index={row["id"]:row for row in rows}
+            for row in rows:
+                row["parts"]=[]
+            for part in c.execute("""SELECT p.email_id,p.path,p.filename,p.size,e.raw_sha256 FROM mime_parts p
+                    JOIN emails e ON e.id=p.email_id WHERE e.id=ANY(%s) AND p.is_attachment AND p.path<>''
+                    AND p.kind='leaf' AND e.raw_fallback IS NULL""",(list(index),)):
+                index[part["email_id"]]["parts"].append(part)
     if members:
         for row in rows:
             row["members"]=members[row["id"]]

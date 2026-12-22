@@ -25,6 +25,11 @@ try:
     assert requests.get(base+"/api/overview").status_code==401
     assert requests.get(base+"/mobile",allow_redirects=False).status_code==303
     load.s=load.fresh()
+    from load_profile import admin
+    req=base+"/manage/update-request"
+    assert load.s.post(req,json=dict(version="1.16.0")).status_code==403
+    assert admin.post(req,json=dict(version="../invalid")).status_code==400
+    assert admin.post(req,json=dict(version="1.16.0")).ok
     assert prefix+"/mobile.webmanifest" in load.s.get(base+"/mobile").text
     expected=3 if os.getenv("DEDUP_MODE")=="hash" else 2
     with tempfile.TemporaryDirectory() as tmp:
@@ -109,8 +114,23 @@ try:
         ids=max((g["members"] for g in groups),key=len)
         assert len(ids)==expected+2
         assert len(api("search?count=0",dict(subset=ids[1:]))["items"])==expected+1
+        duplicates=api("duplicate-plan",{"mode":1})
+        assert len(duplicates)==expected-2
+        assert all(r["keeper"]!=r["id"] for r in duplicates)
+        preview=api("search?count=0",dict(attachment_preview=True,size=250))
+        multi=next(r for r in preview["items"] if len(r["parts"])==2)
+        assert len({p["path"] for p in multi["parts"]})==2
+        for _ in range(120):
+            parts=api("emails/"+str(largest[0]["email_id"]))["parts"]
+            if not any(p.get("extract_status") in ("running","pending") for p in parts):
+                break
+            time.sleep(.25)
         api("remove-attachment",largest[0])
         assert matches("extension","txt")==expected-1
+        assert api("overview")["messages"]==expected+3
+        api("remove-attachment",dict(email_id=multi["id"],paths=[p["path"] for p in multi["parts"]],
+                                     raw_sha256=multi["parts"][0]["raw_sha256"]))
+        assert not matches("extension","pdf") and not matches("extension","jpg")
         assert api("overview")["messages"]==expected+3
         print("Overview, duplicates and attachment queries OK")
 finally:

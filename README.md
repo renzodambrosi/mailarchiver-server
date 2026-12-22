@@ -417,3 +417,19 @@ Salva la ricerca come Gruppo/Nome per creare una sottocartella dinamica. Apri Co
 Ripristina su IMAP accetta una destinazione unica o un prefisso seguito da /* per ricreare la struttura visibile in archivio. Usa /* da solo per partire dalla radice. Una mail in più cartelle può essere copiata in ciascuna. In assenza della data di ricezione viene usata la data del messaggio e infine quella del server. Si saltano solo copie di pari dimensione IMAP e identiche byte per byte. I provider che riscrivono i messaggi possono generare duplicati. Riprendi IMAP in Attività continua il piano salvato dopo annullamento o errore. Pulire l’attività elimina il punto di ripresa.
 
 In Panoramica, Scegli automaticamente propone le copie da eliminare in un gruppo di duplicati secondo dimensione, numero di allegati o data. Controlla prima di confermare perché le copie possono differire. Rimuovi allegato modifica definitivamente l’EML locale conservando testo e dati condivisi. Le firme possono perdere validità. Esporta prima gli originali. Sono escluse le parti in elaborazione e quelle che costituiscono l’intero messaggio. Lo spazio è riutilizzabile internamente fino alla compattazione.
+
+### 1.16.0
+
+Conversazioni su disco, ripristino IMAP e gestione massiva.
+
+### Spazio, IMAP e aggiornamenti
+
+Conversazioni usa un indice temporaneo privato su disco per collegare i messaggi. Solo i gruppi della pagina richiesta vengono restituiti con gli ID dei membri. Ogni pagina richiede spazio temporaneo e una scansione delle intestazioni corrispondenti. Trascina una ricerca salvata sopra un gruppo o una ricerca per annidarla. Trascinala su Salva ricerca per tornare alla radice. I conteggi si aggiornano all’apertura e ogni cinque minuti con la pagina visibile.
+
+Nel ripristino IMAP con /* puoi usare l’albero locale o le cartelle di origine IMAP, anche se nascoste. Le nuove sincronizzazioni ricordano percorsi ed etichette. Per le vecchie email la cartella registrata può non conservare il separatore originale o le etichette. Senza dati IMAP si usa il percorso in archivio. Il confronto facoltativo per Message-ID ignora differenze di fine riga e nelle intestazioni Received, Return-Path, Delivered-To e X-Original-To. Può quindi saltare messaggi distinti solo per questi dati. Scegli il confronto esatto per copie fedeli. Questi confronti non autorizzano cancellazioni remote.
+
+Nella Dashboard scegli Tutti i gruppi per classificare i duplicati per dimensione, numero di allegati o data. Controlla gli ID proposti e deseleziona le eccezioni prima della cancellazione locale. Le copie possono differire. Il lettore permette di rimuovere un allegato. I menu di selezione e risultati mostrano in anteprima tutti gli allegati idonei dei messaggi corrispondenti, anche quelli estranei al termine cercato. Deseleziona i file da conservare. Ogni email viene salvata separatamente. Tieni aperta la pagina. Annullamenti ed errori non annullano le modifiche già applicate. L’EML cambia definitivamente e le firme possono perdere validità. Fai prima un backup. Gli hash delle email originali ora sopravvivono alle migrazioni in entrambe le direzioni per riconoscerle quando vengono reimportate.
+
+La Dashboard offre file e checksum della release GitHub. Richiedi aggiornamento firmato registra solo la versione scelta. Se desideri installarla configura il programma di aggiornamento esterno sul computer. Prima di installare verifica versione più recente, firma e checksum. Se cambia la versione disponibile occorre confermare di nuovo. Fai prima un backup.
+
+Solo amministratori. Esegui sul computer che ospita Docker indicando la cartella STORAGE effettiva, ad esempio python3 tools/update.py --requested ./storage/update.request

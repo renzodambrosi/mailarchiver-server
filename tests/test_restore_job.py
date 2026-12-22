@@ -124,3 +124,10 @@ def test_tree_checkpoint_and_date(monkeypatch):
     assert created==['"'+destination+'"'] and [r["done"] for r in plan]==[1,0]
     assert imap.restore_job(ctx)[0]==dict(restored=0,skipped=2)
     assert not plan and received==list(messages.values())
+
+
+def test_transport():
+    msg=b"Message-ID: <a>\nFrom: a@test\n\nbody"
+    changed=b"Received: by mx\r\n\tmore\r\n"+msg.replace(b"\n",b"\r\n")+b"\r\n"
+    assert imap.transport_normalized(msg)==imap.transport_normalized(changed)
+    assert imap.transport_normalized(msg)!=imap.transport_normalized(changed+b"other")

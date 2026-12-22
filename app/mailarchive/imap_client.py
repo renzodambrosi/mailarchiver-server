@@ -408,7 +408,7 @@ def sync_job(ctx: JobCtx):
                         else:
                             vfs = [f"{acc['name']}/{f['name'].replace(f['delim'], '/')}"]
                         locs = [{"vfolder": v, "source_type": "imap", "account_id": acc["id"], "folder": f["raw"],
-                                 "uidvalidity": uv, "uid": it["uid"], "internal_date": it["internal_date"]}
+                                 "source_path":"imap-path:"+v[len(acc["name"])+1:], "uidvalidity": uv, "uid": it["uid"], "internal_date": it["internal_date"]}
                                 for v in vfs]
                         if exchange.microsoft(acc) and not exchange.recover(r,it):
                             err+=1
@@ -821,6 +821,21 @@ def append_original(client,mailbox,flags,raw,stamp=None):
         client.literal=None
 
 
+def transport_normalized(raw):
+    """Optional comparison for APPEND only; never authorizes deletion."""
+    headers,sep,body=raw.replace(b"\r\n",b"\n").partition(b"\n\n")
+    if not sep:
+        return raw
+    keep=[]
+    skip=False
+    for line in headers.split(b"\n"):
+        if not line.startswith((b" ",b"\t")):
+            skip=line.partition(b":")[0].lower() in (b"received",b"return-path",b"delivered-to",b"x-original-to")
+        if not skip:
+            keep.append(line)
+    return b"\n".join(keep)+sep+body+(b"" if body.endswith(b"\n") else b"\n")
+
+
 def restore_job(ctx):
     import json
     from .archive import resolve_target_ids
@@ -836,14 +851,21 @@ def restore_job(ctx):
         with db.conn() as c:
             if not c.execute("SELECT 1 FROM restore_plan WHERE job_id=%s",(ctx.id,)).fetchone():
                 for mid in resolve_target_ids(ctx.params):
-                    locations=c.execute("""SELECT e.raw_sha256,l.vfolder FROM emails e LEFT JOIN email_locations l
-                        ON l.email_id=e.id AND NOT l.hidden WHERE e.id=%s AND e.purged_at IS NULL""",(mid,)).fetchall()
+                    locations=c.execute("""SELECT e.raw_sha256,l.vfolder,l.source_type,l.folder,l.source_path,l.hidden
+                        FROM emails e LEFT JOIN email_locations l ON l.email_id=e.id
+                        WHERE e.id=%s AND e.purged_at IS NULL""",(mid,)).fetchall()
+                    original=[l for l in locations if ctx.params.get("original") and l["source_type"]=="imap" and l["folder"]]
+                    locations=original or [l for l in locations if not l.get("hidden")] or locations[:1]
                     if not locations:
                         raise ValueError("Missing message")
                     for loc in locations:
                         path=ctx.params.get("folder","")
                         if ctx.params.get("tree"):
-                            path+=(delim if path else "")+(loc["vfolder"] or "INBOX").replace("/",delim)
+                            source=loc["vfolder"]
+                            if original:
+                                saved=loc["source_path"] or ""
+                                source=saved[10:] if saved.startswith("imap-path:") else imap_utf7_decode(loc["folder"])
+                            path+=(delim if path else "")+(source or "INBOX").replace("/",delim)
                         if not path or any(ord(x)<32 for x in path):
                             raise ValueError("Invalid mailbox")
                         c.execute("""INSERT INTO restore_plan(job_id,mid,sha,destination,identity_key)
@@ -861,7 +883,7 @@ def restore_job(ctx):
             if item["done"]:
                 continue
             with db.conn() as c,c.cursor() as cur:
-                row=cur.execute("""SELECT seen,flagged,coalesce((SELECT min(internal_date) FROM email_locations
+                row=cur.execute("""SELECT seen,flagged,msgid_norm,coalesce((SELECT min(internal_date) FROM email_locations
                     WHERE email_id=e.id),date) AS stamp FROM emails e WHERE id=%s AND purged_at IS NULL""",(mid,)).fetchone()
                 raw=load_raw(cur,mid)
             if not row or sha256(raw)!=item["sha"]:
@@ -873,11 +895,17 @@ def restore_job(ctx):
             if box!=selected:
                 r.select(box)
                 selected=box
-            for uid in r.uid_search(None,"LARGER",str(max(0,len(raw)-1)),"SMALLER",str(len(raw)+1)):
+            query=f"LARGER {max(0,len(raw)-1)} SMALLER {len(raw)+1}"
+            normalized=None
+            msgid=row.get("msgid_norm") or ""
+            if ctx.params.get("tolerant") and re.fullmatch(r"[!-~]{1,511}",msgid):
+                query=f"OR ({query}) HEADER Message-ID {imap_quote(msgid)}"
+                normalized=transport_normalized(raw)
+            for uid in r.uid_search(None,query):
                 hits=r.fetch([uid],"(UID BODY.PEEK[])")
                 if len(hits)!=1 or not hits[0].get("body"):
                     raise ValueError("Cannot verify IMAP copy")
-                if hits[0]["body"]==raw:
+                if hits[0]["body"]==raw or (normalized and transport_normalized(hits[0]["body"])==normalized):
                     break
             else:
                 flags=" ".join(x for x,key in [(r"\Seen","seen"),(r"\Flagged","flagged")] if row[key])

@@ -136,6 +136,7 @@ try:
         with sqlite3.connect(db) as c:
             c.execute("INSERT INTO accounts(name,host,username,auth_type,cert_path,enabled,created_at) VALUES('ZZclient','test.invalid','user','external','C:\\test\\mail.p12',0,1234567890)")
             c.execute("INSERT INTO imap_folders VALUES('TEST/deposit')")
+            c.execute("INSERT INTO stripped_messages SELECT min(id),? FROM emails",("a"*64,))
             c.execute("INSERT INTO jobs(type,status,message,created_at) VALUES('import_path','done','history-marker',1234567890)")
             c.execute("INSERT INTO jobs(type,status,message,created_at) VALUES('import_path','running','never-run',1234567890)")
             c.execute("INSERT INTO filters(name,matched_total,last_matched_at,created_at) VALUES('stats',9,1600000000,1500000000)")
@@ -159,6 +160,7 @@ try:
         with sqlite3.connect(db) as c:
             import json
             assert json.loads(c.execute("SELECT criteria FROM smart_folders WHERE name='Reports'").fetchone()[0])==smart["criteria"]
+            assert c.execute("SELECT count(*) FROM stripped_messages WHERE original_sha=?",("a"*64,)).fetchone()[0]==1
             assert c.execute("SELECT count(*) FROM jobs WHERE message='history-marker'").fetchone()[0]==1
             assert not c.execute("SELECT 1 FROM jobs WHERE message='never-run'").fetchone()
             assert c.execute("SELECT 1 FROM imap_folders WHERE name='TEST/deposit'").fetchone()

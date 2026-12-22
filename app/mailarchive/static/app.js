@@ -489,6 +489,17 @@ async function openEmail(id) {
   $("#v-frame").src = `__APP__/api/emails/${id}/html`;
   $("#v-atts").innerHTML = e.parts.filter((p) => p.is_attachment).map((p) =>
     `<a class="att" data-file="${esc(p.filename)}" data-mime="${esc(p.content_type)}" href="__APP__/api/emails/${id}/parts/${encodeURIComponent(p.path||"root")}" title="${esc(p.content_type)}">${/^image\/(jpeg|png|gif|webp|bmp|avif|x-icon)$/i.test(p.content_type)?`<img loading="lazy" alt="" style="max-width:160px;max-height:105px;display:block" src="__APP__/api/emails/${id}/parts/${encodeURIComponent(p.path||"root")}?inline=1">`:""}📎 ${esc(p.filename || "senza nome")} <small>${fmtBytes(p.size)}${p.ocr ? " · OCR" : ""}</small></a>`).join("");
+  const files=e.parts.filter(p=>p.is_attachment);
+  $$("#v-atts a.att").forEach((a,i)=>{
+    const part=files[i];
+    if(!part?.path)return;
+    const strip=control(a.parentNode,dual("Rimuovi…","Remove…"),async()=>{
+      if(!confirm((part.filename||part.path)+" · "+fmtBytes(part.size)+"\n"+stripWarning()))return;
+      await api("__APP__/api/remove-attachment",{method:"POST",body:{email_id:id,path:part.path,raw_sha256:e.raw_sha256}});
+      countKey=null;await openEmail(id);doSearch();
+    });
+    a.after(strip);
+  });
   $("#v-headers").innerHTML = `<table>${e.headers.map((h) => `<tr><td>${esc(h.name)}</td><td>${esc(h.value)}</td></tr>`).join("")}</table>`;
   $("#v-parts").innerHTML = e.parts.map((p) => `
     <div class="part">
@@ -694,6 +705,7 @@ function actionSelection(scope) {
 async function runAction(act, scope) {
   const { sel, desc } = actionSelection(scope);
   try {
+    if(act==="strip")await bulkAttachments(sel);
     if (act === "restore") await restoreMessages(sel);
     if (act === "adel") await openArchiveDelete(sel);
     if (act === "del") await openDelete(sel, desc);
@@ -1532,6 +1544,89 @@ const groupToggle=control($("#search-form"),dual("Conversazioni","Conversations"
   groupToggle.setAttribute("aria-pressed",String(state.grouped));
   return doSearch();
 });
+function stripWarning(){
+  return dual("L’EML locale cambia per sempre. Le firme possono perdere validità. Il testo resta. Continuare?","The local EML changes permanently. Signatures can break. The body remains. Continue?");
+}
+function reviewPlan(rows,title,summary,run){
+  if(!rows.length)return toast(dual("Nessuna corrispondenza","No matches"));
+  const dlg=document.createElement("dialog");
+  dlg.style.cssText="max-width:min(850px,93vw);max-height:85vh;color:CanvasText;background:Canvas;border:1px solid;border-radius:10px;padding:20px;overflow:auto";
+  document.body.append(dlg);dlg.onclose=()=>dlg.remove();
+  const heading=document.createElement("h3"),body=document.createElement("div"),status=document.createElement("p");
+  heading.textContent=title;dlg.append(heading,status,body);
+  const picked=new Set(rows);
+  let page=0,stopped=false,busy=false;
+  const refresh=()=>{status.textContent=summary(picked)+" · "+(page+1)+" / "+Math.ceil(rows.length/30)};
+  const render=()=>{
+    body.replaceChildren();refresh();
+    for(const row of rows.slice(page*30,page*30+30)){
+      const line=document.createElement("label"),cb=document.createElement("input");
+      line.style.cssText="display:block;overflow-wrap:anywhere;padding:4px";
+      cb.type="checkbox";cb.checked=picked.has(row);
+      cb.onchange=()=>{cb.checked?picked.add(row):picked.delete(row);refresh()};
+      line.append(cb," "+row.text);body.append(line);
+    }
+  };
+  control(dlg,"←",()=>{if(page>0)page--;render()});
+  control(dlg,"→",()=>{if((page+1)*30<rows.length)page++;render()});
+  control(dlg,dual("Tutti","All"),()=>{rows.forEach(x=>picked.add(x));render()});
+  control(dlg,dual("Nessuno","None"),()=>{picked.clear();render()});
+  control(dlg,dual("Procedi…","Proceed…"),async()=>{
+    if(!picked.size)return;
+    busy=true;
+    for(const b of dlg.querySelectorAll("input,button"))b.disabled=true;
+    stop.disabled=false;
+    try{
+      await run([...picked],msg=>{status.textContent=msg;return stopped});
+    }finally{busy=false;dlg.close()}
+  });
+  const stop=control(dlg,dual("Annulla","Cancel"),()=>{stopped=true;if(!busy)dlg.close()});
+  dlg.oncancel=e=>{if(busy){e.preventDefault();stopped=true}};
+  render();dlg.showModal();
+}
+async function bulkAttachments(sel){
+  const files=[];
+  const selected=sel.email_ids;
+  const base=sel.search||{};
+  setBusy(true);
+  try{
+    for(let i=0;;i+=250){
+      const params=selected?{subset:selected.slice(i,i+250)}:{...base,page:1+i/250};
+      const r=await api("__APP__/api/search?count=0",{method:"POST",body:{...params,sort:"date",size:250,attachment_preview:true}});
+      for(const row of r.items)for(const p of row.parts||[]){
+        files.push({...p,email_id:row.id,text:"#"+row.id+" · "+row.subject+" · "+(p.filename||p.path)+" · "+fmtBytes(p.size)});
+      }
+      if(selected?i+250>=selected.length:r.items.length<250)break;
+    }
+  }finally{setBusy(false)}
+  reviewPlan(files,dual("Allegati da rimuovere","Attachments to remove"),
+    set=>set.size+" / "+files.length+" · "+fmtBytes([...set].reduce((n,x)=>n+Number(x.size),0)),
+    async(picked,progress)=>{
+      const groups=new Map();
+      for(const p of picked){
+        if(!groups.has(p.email_id))groups.set(p.email_id,{email_id:p.email_id,raw_sha256:p.raw_sha256,paths:new Set()});
+        groups.get(p.email_id).paths.add(p.path);
+      }
+      if(!confirm(picked.length+dual(" allegati in "," attachments in ")+groups.size+" email\n"+stripWarning()))return;
+      let done=0;
+      try{
+        for(const row of groups.values()){
+          if(progress(done+" / "+groups.size))break;
+          await api("__APP__/api/remove-attachment",{method:"POST",body:{...row,paths:[...row.paths]}});
+          done++;
+        }
+      }finally{countKey=null;doSearch();toast(dual("Email modificate ","Changed messages ")+done+" / "+groups.size)}
+    });
+}
+async function globalDuplicates(){
+  const mode=Number(prompt(dual("Conserva in ogni gruppo\n1 · Più grande\n2 · Più allegati\n3 · Più recente\n4 · Più vecchia","Keep in each group\n1 · Largest\n2 · Most attachments\n3 · Newest\n4 · Oldest"),"1"));
+  if(![1,2,3,4].includes(mode))return;
+  const rows=await api("__APP__/api/duplicate-plan",{method:"POST",body:{mode}});
+  for(const row of rows)row.text=dual("Conserva #","Keep #")+row.keeper+dual(" · Elimina #"," · Delete #")+row.id+" · "+fmtBytes(row.raw_size)+" · "+row.subject;
+  reviewPlan(rows,dual("Duplicati locali · le copie possono differire","Local duplicates · copies may differ"),
+    set=>set.size+dual(" copie in "," copies in ")+new Set([...set].map(r=>r.keeper)).size+dual(" gruppi"," groups"),
+    picked=>openArchiveDelete({email_ids:picked.map(r=>r.id)}));
+}
 async function chooseCopies(row){
   const mode=prompt(dual("Conserva una copia nel gruppo\n1 · Più grande\n2 · Più allegati\n3 · Più recente\n4 · Più vecchia","Keep one copy in group\n1 · Largest\n2 · Most attachments\n3 · Newest\n4 · Oldest"),"1");
   if(!["1","2","3","4"].includes(mode))return;
@@ -1584,11 +1679,26 @@ async function smartFolders(){
     await api("__APP__/api/smart",{method:"POST",body:{replace:next,previous}});
     await smartFolders();
   }
+  const counts=[];
+  function dropZone(el,target){
+    el.ondragover=e=>{if(e.dataTransfer.types.includes("application/x-smart")){e.preventDefault();e.stopPropagation()}};
+    el.ondrop=async e=>{
+      const from=e.dataTransfer.getData("application/x-smart");if(!from)return;
+      e.preventDefault();e.stopPropagation();
+      if(target===from||target.startsWith(from+"/"))return;
+      const to=(target?target+"/":"")+from.split("/").pop();
+      if(to===from||!confirm(from+" → "+to+"?"))return;
+      try{await save(rows.map(x=>x.name===from||x.name.startsWith(from+"/")?{...x,name:to+x.name.slice(from.length)}:x))}
+      catch(err){toast(err.message)}
+    };
+  }
+  dropZone(box.firstElementChild,"");
   const parents=new Map([["",box]]);
   function parent(path){
     if(!parents.has(path)){
       const d=document.createElement("details");d.open=true;
       const title=document.createElement("summary");title.textContent=path.split("/").pop();
+      dropZone(title,path);
       d.append(title);d.style.marginLeft="8px";
       parent(path.split("/").slice(0,-1).join("/")).append(d);parents.set(path,d);
     }
@@ -1598,7 +1708,14 @@ async function smartFolders(){
     const line=document.createElement("div");
     const parts=row.name.split("/"),name=parts.pop();
     parent(parts.join("/")).append(line);
-    control(line,"★ "+name,()=>{state.selected.clear();applyCriteria(row.criteria)});
+    const entry=control(line,"★ "+name,()=>{state.selected.clear();applyCriteria(row.criteria)});
+    entry.draggable=true;entry.title=dual("Trascina su una cartella o su Salva ricerca per tornare alla radice","Drop onto a folder or Save search to move to root");
+    entry.ondragstart=e=>{e.stopPropagation();e.dataTransfer.setData("application/x-smart",row.name)};
+    dropZone(entry,row.name);
+    counts.push(async()=>{
+      if(!entry.isConnected)return;
+      try{const r=await api("__APP__/api/search/count",{method:"POST",body:row.criteria});entry.textContent="★ "+name+" ("+r.total+")"}catch{entry.textContent="★ "+name+" (?)"}
+    });
     const tools=document.createElement("details");
     const label=document.createElement("summary");label.textContent=dual("Conteggio e modifica","Count and edit");tools.append(label);line.append(tools);
     tools.ontoggle=async()=>{
@@ -1620,6 +1737,15 @@ async function smartFolders(){
     });
     control(tools,"×",()=>{if(confirm(dual("Rimuovere ","Remove ")+row.name+"?"))return save(rows.filter(x=>x!==row))});
   }
+  let pending=false;
+  async function refreshCounts(){
+    if(pending||!box.isConnected||document.hidden)return;
+    pending=true;
+    try{for(const fn of counts)await fn()}finally{pending=false}
+  }
+  clearInterval(smartFolders.timer);
+  smartFolders.timer=setInterval(refreshCounts,300000);
+  refreshCounts();
 }
 async function restoreMessages(sel){
   const accounts=await api("__APP__/api/accounts");
@@ -1632,11 +1758,14 @@ async function restoreMessages(sel){
   const folder=prompt(dual("Cartella IMAP da creare o usare. Aggiungi /* per ricreare le cartelle dell’archivio al suo interno.","IMAP mailbox to use or create. Append /* to recreate archive folders inside it."),"INBOX")?.trim();
   if(!folder)return;
   const tree=folder.endsWith("/*");
-  if(!confirm(dual("Copiare su IMAP con la data originale? Salterò le copie identiche. Il provider potrebbe riscrivere i messaggi.","Copy to IMAP with original date? Identical copies are skipped. Providers may rewrite messages.")+"\n"+count+" → "+account.name+" ("+account.username+") / "+folder))return;
-  await api("__APP__/api/restore-imap",{method:"POST",body:{...sel,account_id:account.id,tree,folder:tree?folder.slice(0,-2):folder}});
+  const original=tree&&confirm(dual("Usare i percorsi IMAP di origine? Annulla per usare le cartelle locali.","Use source IMAP paths? Cancel to use local folders."));
+  const tolerant=confirm(dual("Riconoscere anche copie con lo stesso Message-ID e sole differenze di trasporto o fine riga? Annulla per il confronto esatto.","Also recognize copies with the same Message-ID and only transport or line-ending changes? Cancel for exact comparison."));
+  if(!confirm(dual("Copiare su IMAP con la data originale? Il provider potrebbe riscrivere i messaggi.","Copy to IMAP with original date? Providers may rewrite messages.")+"\n"+count+" → "+account.name+" ("+account.username+") / "+folder))return;
+  await api("__APP__/api/restore-imap",{method:"POST",body:{...sel,account_id:account.id,tree,original,tolerant,folder:tree?folder.slice(0,-2):folder}});
   showTab("jobs");
 }
 for(const menu of [$("#act-sel"),$("#act-all")]){
+  if(menu)menu.add(new Option(dual("Rimuovi allegati…","Remove attachments…"),"strip"));
   if(menu)menu.add(new Option(dual("Ripristina su IMAP…","Restore to IMAP…"),"restore"));
 }
 smartFolders().catch(e=>$("#smart").textContent=e.message);
@@ -1665,6 +1794,7 @@ smartFolders().catch(e=>$("#smart").textContent=e.message);
       const list=document.createElement("div");
       box.append(list);
       if(!data.length)list.textContent=t("Nessun gruppo trovato.","No groups found.");
+      if(data.length)control(box,dual("Tutti i gruppi…","All groups…"),globalDuplicates);
       for(const row of data.slice(0,25)){
         const line=document.createElement("div");
         line.className="overview-line";
@@ -1729,6 +1859,19 @@ smartFolders().catch(e=>$("#smart").textContent=e.message);
       link.rel="noreferrer";link.target="_blank";
       link.textContent=(idx>=0 && latest[idx]>current[idx]?dual("Aggiornamento disponibile ","Update available "):dual("Ultima release ","Latest release "))+tag;
       note.replaceChildren(link);
+      const release="https://github.com/renzodambrosi/"+project+"/releases/download/"+tag+"/";
+      const names=project.endsWith("server")?[project+"-"+tag.slice(1)+".tar.gz"]:["MailArchiver-Light-"+tag.slice(1)+"-windows-x86_64.zip","MailArchiver-Light-"+tag.slice(1)+"-linux-x86_64.tar.gz","mailarchiver-light_"+tag.slice(1)+"-1_amd64.deb","mailarchiver-light-"+tag.slice(1)+"-1.x86_64.rpm"];
+      for(const name of [...names,"SHA256SUMS","SHA256SUMS.asc"]){
+        const a=document.createElement("a");a.href=release+name;a.textContent=name;a.rel="noreferrer";a.target="_blank";
+        note.append(document.createElement("br"),a);
+      }
+      if(idx>=0&&latest[idx]>current[idx]&&!$("#admin-link")?.hidden){
+        control(note,dual("Richiedi aggiornamento firmato","Request signed upgrade"),async()=>{
+          if(!confirm(tag+"\n"+dual("Richiede il programma di aggiornamento configurato sul computer. Procedere?","Requires the host updater to be configured. Proceed?")))return;
+          const result=await api("__APP__/manage/update-request",{method:"POST",body:{version:tag.slice(1)}});
+          note.append(document.createElement("br"),dual("Richiesta salvata in ","Request saved in ")+result.path);
+        });
+      }
       localStorage.setItem(key+".last",Date.now());
       if(idx>=0 && latest[idx]>current[idx])toast(link.textContent,8000);
     }catch(e){note.textContent=dual("Verifica non riuscita","Check failed")}

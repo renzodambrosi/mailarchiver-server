@@ -58,6 +58,7 @@ class SearchReq(BaseModel):
     adv: list[dict] | None = None
     date_from: str | None = None
     date_to: str | None = None
+    attachment_preview: bool = False
     group_threads: bool = False
     subset: list[int] | None = None
     same_attachment: bool = False
@@ -1411,23 +1412,25 @@ def restore_imap(data:dict):
 @app.post("/api/remove-attachment")
 def remove_attachment(data:dict):
     from . import archive,store
-    mid,path=int(data["email_id"]),data["path"]
+    mid=int(data["email_id"])
+    paths=data.get("paths",[data.get("path")])
     with db.conn() as c,c.cursor() as cur:
         row=cur.execute("""SELECT * FROM emails WHERE id=%s AND purged_at IS NULL
             AND raw_fallback IS NULL FOR UPDATE""",(mid,)).fetchone()
-        if not path or not row or row["raw_sha256"]!=data["raw_sha256"] or not store.verify_email(cur,mid):
+        if not isinstance(paths,list) or not paths or not all(paths) or not row or row["raw_sha256"]!=data["raw_sha256"] or not store.verify_email(cur,mid):
             raise HTTPException(409,"Message changed or unavailable")
         refs=archive._blob_refs(cur,[mid])
-        part=cur.execute("""DELETE FROM mime_parts WHERE email_id=%s AND path=%s AND is_attachment
-            AND kind='leaf' AND extract_status!='running' RETURNING parent_path,lead""",(mid,path)).fetchone()
-        if not part:
-            raise HTTPException(409,"Invalid or busy part")
-        cur.execute("""INSERT INTO mime_parts(email_id,path,parent_path,kind,header_raw,sep,lead,body_raw,content_type,size,extract_status)
-            VALUES(%s,%s,%s,'leaf',%s,%s,%s,%s,'application/x-removed',0,'skipped')""",
-            (mid,path,part["parent_path"],b"Content-Type: application/x-removed",b"\r\n\r\n",part["lead"],b""))
+        for path in paths:
+            part=cur.execute("""DELETE FROM mime_parts WHERE email_id=%s AND path=%s AND is_attachment
+                AND kind='leaf' AND extract_status!='running' RETURNING parent_path,lead""",(mid,path)).fetchone()
+            if not part:
+                raise HTTPException(409,"Invalid or busy part")
+            cur.execute("""INSERT INTO mime_parts(email_id,path,parent_path,kind,header_raw,sep,lead,body_raw,content_type,size,extract_status)
+                VALUES(%s,%s,%s,'leaf',%s,%s,%s,%s,'application/x-removed',0,'skipped')""",
+                (mid,path,part["parent_path"],b"Content-Type: application/x-removed",b"\r\n\r\n",part["lead"],b""))
         raw=store.load_raw(cur,mid)
         atts=[n for n in ms.parse(raw).walk() if n.is_attachment]
-        if len(atts)!=row["attachment_count"]-1:
+        if len(atts)!=row["attachment_count"]-len(paths):
             raise HTTPException(409,"Unexpected attachment count")
         names=", ".join(n.filename or f"senza-nome.{n.content_type.split('/')[-1]}" for n in atts)
         cur.execute("INSERT INTO stripped_messages VALUES(%s,%s)",(mid,row["raw_sha256"]))
@@ -1437,3 +1440,17 @@ def remove_attachment(data:dict):
             (store.sha256(raw),len(raw),names,len(atts),names,mid))
         archive.gc_blobs(cur,refs)
     return {"ok":True}
+
+
+@app.post("/api/duplicate-plan")
+def duplicate_plan(data:dict):
+    orders=['raw_size DESC', 'attachment_count DESC,raw_size DESC', 'date DESC NULLS LAST', 'date ASC NULLS LAST']
+    mode=int(data["mode"])
+    if mode not in range(1,5):
+        raise HTTPException(400,"Invalid mode")
+    with db.conn() as c:
+        return c.execute("""WITH ranked AS (
+ SELECT id,subject,raw_size,
+ first_value(id) OVER (PARTITION BY msgid_norm,coalesce(from_addr,'') ORDER BY SORT_KEY,id DESC) AS keeper
+ FROM emails WHERE purged_at IS NULL AND msgid_norm IS NOT NULL AND msgid_norm<>''
+) SELECT * FROM ranked WHERE id<>keeper ORDER BY keeper,id""".replace("SORT_KEY",orders[mode-1])).fetchall()

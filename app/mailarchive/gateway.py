@@ -25,7 +25,7 @@ import uvicorn
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse, JSONResponse
 from psycopg import sql
 from psycopg.rows import dict_row
 from starlette.background import BackgroundTask
@@ -467,6 +467,18 @@ def deposit_change(req:Request,data:dict):
     with registry() as c:
         c.execute("UPDATE members SET deposit_hash=%s WHERE id=%s",(digest(pw) if pw else None,req.state.user["id"]))
     return {"password":pw}
+
+
+@app.post("/manage/update-request")
+def update_request(data:dict):
+    version=str(data.get("version",""))
+    if not re.fullmatch(r"[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}",version):
+        return JSONResponse({"detail":"Invalid version"},400)
+    temp=ROOT/("update-"+secrets.token_hex(12))
+    with temp.open("x") as f:
+        f.write(version+"\n")
+    temp.replace(ROOT/"update.request")
+    return {"path":"STORAGE/update.request"}
 
 
 @app.get("/manage/users")

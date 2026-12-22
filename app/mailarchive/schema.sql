@@ -309,3 +309,5 @@ CREATE TABLE IF NOT EXISTS restore_plan(
  done integer NOT NULL DEFAULT 0, PRIMARY KEY(job_id,destination,mid));
 CREATE TABLE IF NOT EXISTS stripped_messages (
  email_id bigint REFERENCES emails(id) ON DELETE CASCADE, original_sha text PRIMARY KEY);
+
+CREATE INDEX IF NOT EXISTS stripped_email ON stripped_messages(email_id);

@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.16.0
+
+- Conversazioni su disco, ripristino IMAP e gestione massiva.
+- Disk-backed conversations, IMAP restore and bulk management.
+
 ## 1.15.0
 
 - Ripristino IMAP, cartelle dinamiche, conversazioni, duplicati e allegati.

@@ -322,8 +322,16 @@ def migrate(ctx):
         with db.conn() as c,c.cursor() as cur:
             ids,missing=setup(src,c,box,certs,info.get("password"))
             history(src,c,ctx)
+            has_originals=src.execute("""SELECT 1 FROM sqlite_schema WHERE name='stripped_messages'
+                AND type='table' AND sql LIKE 'CREATE TABLE%'""").fetchone()
             for row in src.execute("SELECT * FROM emails ORDER BY id"):
                 added+=int(message(src,cur,dict(row),ids,ctx.check_cancel))
+                if has_originals:
+                    hashes=[x[0] for x in src.execute("SELECT original_sha FROM stripped_messages WHERE email_id=?",(row["id"],))]
+                    if hashes:
+                        target=cur.execute("SELECT id FROM emails WHERE raw_sha256=%s",(row["raw_sha256"],)).fetchone()
+                        if target:
+                            store.restore_originals(cur,target["id"],hashes)
                 done+=1
                 ctx.messages=done
                 ctx.bytes+=row["raw_size"]

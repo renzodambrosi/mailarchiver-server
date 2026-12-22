@@ -200,3 +200,7 @@ INSERT INTO meta VALUES('schema_version','1'),('boolean_filters','1');
 
 ALTER TABLE accounts ADD COLUMN takeout_at INTEGER;
 ALTER TABLE accounts ADD COLUMN certificate_enc TEXT;
+
+CREATE TABLE IF NOT EXISTS stripped_messages (
+ email_id bigint REFERENCES emails(id) ON DELETE CASCADE, original_sha text PRIMARY KEY);
+CREATE INDEX IF NOT EXISTS stripped_email ON stripped_messages(email_id);

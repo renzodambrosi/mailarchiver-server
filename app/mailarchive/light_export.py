@@ -173,6 +173,8 @@ def copy_archive(c,out,ctx):
                 out.execute("INSERT INTO email_blobs(email_id,sha256) VALUES(?,?)",(eid,sha))
             header=" ".join(e[k] for k in ("subject","from_addr","to_addrs","cc_addrs","bcc_addrs","attachments"))
             out.execute("INSERT INTO body_fts(rowid,hdr,body) VALUES(?,?,?)",(eid,header,e["body_text"]))
+            for link in cur.execute("SELECT original_sha FROM stripped_messages WHERE email_id=%s",(eid,)):
+                out.execute("INSERT INTO stripped_messages(email_id,original_sha) VALUES(?,?)",(eid,link["original_sha"]))
             for row in cur.execute("SELECT * FROM email_locations WHERE email_id=%s",(eid,)):
                 loc(row)
             for row in cur.execute("""SELECT id,email_id,path,content_type,charset,filename,disposition,content_id,size,
