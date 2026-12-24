@@ -1,6 +1,6 @@
 # Mail Archiver Server
 
-## Non ancora rilasciato / Unreleased
+## 1.16.1
 
 - Vista mobile: il pulsante per tornare all’elenco si chiama Indietro e anche il tasto indietro del telefono chiude l’email aperta. Il corpo dell’email non aggiunge più passi alla cronologia del browser, anche sul desktop.
 - Mobile view: the button that returns to the list is now Back, and the phone’s back button also closes the open message. The message body no longer adds browser history entries, on the desktop too.
