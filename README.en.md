@@ -1,14 +1,28 @@
 # Mail Archiver Server
 
-[Italiano](README.md) · [English manual](Manual.en.rtf) · [Releases](CHANGELOG.md)
+[Italiano](README.md) · [English manual](Manual.en.rtf) · [Changes](CHANGELOG.md)
 
-Original Mail Archiver Server code is licensed under [AGPL-3.0-only](LICENSE). Third-party components retain their own licenses.
+A multi-user mail archive for small groups and families. Each user has a PostgreSQL database and role, a Linux process with its own UID and private storage. A Python gateway serves desktop, mobile (PWA) and admin interfaces on a single port. Background jobs keep running while the browser is closed. Changes in each version are listed in CHANGELOG.md.
 
-A multi-user mail archive for trusted groups. Each profile has a PostgreSQL database and role, a Linux process with its own UID and private storage. Background jobs run while the browser is closed. Users share the host, containers and Tika. There are no disk quotas. Host administrators have access to the data.
+Mail Archiver Server is the multi-user sibling of [Mail Archiver Light](https://github.com/renzodambrosi/mailarchiver-light): archives move in both directions through SQLite.
 
-## Start and update
+Original code is licensed under [AGPL-3.0-only](LICENSE). Third-party components retain their own licenses.
 
-Install Docker Engine, Compose v2 and OpenSSL. Run from a clone or unpacked release directory.
+## Features
+
+- Import EML, EMLX, MSG, mbox, Google Takeout, PST/OST, ZIP, TAR and Thunderbird folders, recursively, with chunked browser uploads of up to 150 GiB per file.
+- Sync IMAP accounts (Gmail, Microsoft 365 with OAuth2, any server) with schedules, automatic filters and verified server cleanup.
+- Keep every message identical to the original with SHA-256 verification and deduplicated attachments.
+- Boolean and RE2 search including attachments, with OCR of images and scanned PDFs (Tika, Tesseract, Poppler, Ghostscript, LibreOffice and readpst included).
+- Conversations, smart folders, a sender and recipient directory, dashboard, duplicates and attachment removal.
+- IMAP deposit to copy mail from a client, restore to IMAP, exports, verified native and remote backups.
+- Local login with TOTP or Keycloak (OIDC), per-user quotas, Italian and English interface.
+
+Language and theme follow the browser unless overridden in the menu. Application diagnostics and job history follow the selected language. Docker log labels and IMAP deposit protocol replies use English; external tools and providers may return messages in their own language.
+
+## Installation and startup
+
+Install Docker Engine, Docker Compose v2 and OpenSSL on the machine that prepares the configuration. Run from a clone or an unpacked release directory.
 
 ```sh
 git clone https://github.com/renzodambrosi/mailarchiver-server.git
@@ -18,24 +32,20 @@ docker compose up -d --build
 docker compose logs -f server
 ```
 
-Open http://localhost:8080 with admin and the password printed by setup. Click the username to change it. Initial credentials apply only when the registry is created. Password changes revoke sessions. The default bind address is loopback. Update a clone with git pull --ff-only and repeat the Compose command. Stop with docker compose down. Adding -v removes databases. Keep the same Compose project name and storage paths when upgrading a release.
+Open http://localhost:8080 with user `admin` and the password printed by setup. The first start may take a few seconds after signing in. Click the username to change the password. Initial credentials in `.env` apply only when the registry is created, and the script never overwrites an existing file. The default bind address is loopback.
 
-The root page chooses a layout by device. Use /desktop for full management, /mobile for folders, search and reading, /admin to manage users, roles and identity links. Disabling users closes sessions and stops their processes while retaining data. Language and theme follow the browser unless overridden in the menu. Application diagnostics and job history follow the selected language. Docker log labels and IMAP deposit protocol replies use English. External tools and providers may return messages in their own language.
+- `/` chooses a layout by device. `/desktop` offers full management, `/mobile` search, folders, reading and attachments, `/admin` user management.
+- Local sessions last up to 12 hours. Cookies are HttpOnly and become Secure with an HTTPS PUBLIC_URL. Password changes revoke the user’s sessions.
+- Each user has `import`, `export`, `work` and `data` under `storage/<id>/`. To copy files from the host, use the ID shown in Users and give the files UID and GID 20000 plus the ID (20001 for the first admin on Linux Docker without remapping). Never publish these directories.
+- Stop with `docker compose down`. Adding `-v` would remove the databases.
 
-## Resume Gmail sync after Google Takeout
+## Remote access
 
-1. Create a **Gmail** account. Leave scheduled sync off for the first import.
-2. Under **Import**, select the account in **Google Takeout** and confirm only if the export covers the entire mailbox. Put all volumes in one dedicated folder and import the folder in a single job. For partial exports, leave the account unlinked.
-3. If known, enter the export start time in the browser’s local time zone. Avoid using the download date. Otherwise the app uses the most recent Google delivery timestamp on messages with X-Gmail-Labels and goes back 48 hours. The sender’s Date header is ignored. The checkpoint stays unchanged if no usable date is available, no messages were imported or recognized as duplicates, or the importer reported errors.
-4. Check the job log. Use the suggested sync date or select **Since last sync** for scheduled checks. An extra hour is included for overlap. Explicit scheduled ranges take precedence.
+Always set `PUBLIC_URL` to the exact public URL including any port and path, without a trailing slash. Writes from other origins are rejected. Choose one of the following setups.
 
-Linking applies to this import only. It cannot certify completeness or infer IMAP UIDs. Incremental sync can miss older gaps or backdated additions. Choose **All** to check the entire mailbox, especially before enabling remote cleanup.
+### Certificates managed by the application
 
-By default SQLite exports include only closed jobs. Their messages and logs may be sensitive even when credentials are excluded. Active queues stay on the server. On import from Light, running parts return to pending. Failed and skipped parts retain their status.
-
-## HTTPS and reverse proxy
-
-Set PUBLIC_URL to the exact public URL including any port and path, without a trailing slash. The default rejects writes from other origins. For direct TLS put the certificate chain and private key in certs/fullchain.pem and certs/privkey.pem. Restrict key permissions and set the following values in .env before recreating the server. Restart after certificate renewal.
+Put the PEM chain in `certs/fullchain.pem` and the PEM key in `certs/privkey.pem`, with restrictive permissions on the key. Example for `.env`:
 
 ```ini
 BIND_ADDR=0.0.0.0
@@ -45,9 +55,11 @@ TLS_ENABLED=true
 CERT_DIR=./certs
 ```
 
+After changes run `docker compose up -d --force-recreate server`. Restart after certificate renewal and configure the firewall before exposing the service.
+
 ### Nginx at the domain root
 
-Use one of these examples with Nginx on the Docker host and an existing HTTPS virtual host. Put the first block in .env and the second inside the Nginx server block. Replace the example hostname and include the public port if needed. The 10 MiB limit applies per request. Large files are uploaded in 8 MiB chunks.
+These examples assume Nginx on the Docker host and an existing HTTPS virtual host. Use one example only: put the first block in `.env` and the second inside the Nginx server block, adapting hostname and public port. The 10 MiB limit applies per request; large files are uploaded in 8 MiB chunks.
 
 For https://mail.example.org/ use the domain root.
 
@@ -73,7 +85,7 @@ location ^~ / {
 
 ### Nginx under a subpath
 
-For https://mail.example.org/mailarchiver/ keep the trailing slash on proxy_pass so Nginx strips the prefix. The application uses PUBLIC_URL for links, cookie paths and redirects. X-Forwarded-Prefix is unnecessary. The exact location adds a trailing slash and preserves query parameters.
+For https://mail.example.org/mailarchiver/ use these values. The trailing slash on proxy_pass makes Nginx strip /mailarchiver/ before forwarding. The application derives the prefix from PUBLIC_URL for links, cookie paths and redirects, so X-Forwarded-Prefix is unnecessary. The exact location adds a trailing slash and preserves query parameters.
 
 ```ini
 BIND_ADDR=127.0.0.1
@@ -100,9 +112,9 @@ location ^~ /mailarchiver/ {
 }
 ```
 
-Use /mailarchiver/desktop, /mailarchiver/mobile or /mailarchiver/admin. The /mailarchiver/ landing page selects the layout by device. Only host trusted applications on the same domain. Subpaths share a browser origin. Sign in again after changing paths.
+Use /mailarchiver/desktop, /mailarchiver/mobile or /mailarchiver/admin; /mailarchiver/ selects the layout by device. Subpaths share a browser origin, so only host trusted applications on the same domain. Sign in again after changing paths.
 
-Register https://mail.example.org/mailarchiver/auth/callback for Keycloak. For your own Entra client with an automatic callback register https://mail.example.org/mailarchiver/api/oauth/ms/callback and set MS_REDIRECT_URI to that value. Omit /mailarchiver at the domain root. The Thunderbird profile keeps https://localhost for manual completion.
+Register https://mail.example.org/mailarchiver/auth/callback for Keycloak. For your own Entra client with automatic return register https://mail.example.org/mailarchiver/api/oauth/ms/callback and set MS_REDIRECT_URI to that value. Omit /mailarchiver at the domain root. The Thunderbird profile keeps https://localhost for manual completion.
 
 ### Apply and verify
 
@@ -111,285 +123,254 @@ docker compose up -d --build --force-recreate server
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-Visit /health or /mailarchiver/health on the HTTPS host. Check the JSON response for ok and the version. For Nginx in a container on the same Docker network use http://server:8080/ as the upstream and reload Nginx after recreating the server. If origin checks fail, compare the public scheme, hostname and port with PUBLIC_URL. Configure login rate limits, firewall and monitoring.
+Visit /health or /mailarchiver/health on the HTTPS host and check that the JSON reports ok and the version. For Nginx in a container on the same Docker network use http://server:8080/ as the upstream and reload Nginx after recreating the server. If origin checks fail, compare the public scheme, hostname and port with PUBLIC_URL.
 
-## Optional Keycloak
+### Security and capacity
 
-For a subpath use the callback shown above. The following example uses the domain root. Create a confidential OpenID Connect client using Standard Flow, RS256 and S256 PKCE. Register https://mail.example.org/auth/callback exactly. Set OIDC_ISSUER to the realm URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET to the client settings. Recreate the server. Keep OIDC_AUTO_CREATE=false to link users manually in /admin. Setting it to true lets each admitted identity create a regular user archive. Restrict client access first. Local logout leaves the SSO session active.
+The model targets known users: they share the host, containers and Tika, and host administrators can access the data. Rate-limit logins at the proxy, configure the firewall and monitor disk, memory and access. Processes and connections grow with enabled users: check `DB_POOL_SIZE` and `EXTRACT_WORKERS` before adding many users and set per-user quotas (see below).
 
-## Import and migration
+## Users and sign-in
 
-Upload in 8 MiB blocks, up to 150 GiB by default (UPLOAD_MAX_GB). Select the unchanged file again to resume. Uploaded files remain under storage/<id>/import. After verification, choose Delete file and confirm to permanently remove a source file while keeping archived messages. Files in active or paused imports are protected. On standard Linux Docker the owner UID and GID are 20000 plus the profile ID. Allow space for indexes, exports and temporary files. TGZ mail streams are read sequentially. ZIP and PST extraction may need more space.
+### Administration
 
-Import EML, EMLX, MSG, mbox, Takeout, PST/OST, ZIP, TAR, Thunderbird profiles with extensionless mailboxes and .sbd trees or Maildir cur/new. MSF indexes alone cannot restore mail. Deleted messages are skipped.
+`/admin` creates users, changes passwords and roles, links Keycloak identities, sets quotas and disables users. Disabling a user closes their sessions and stops their process within seconds; data stays on the server.
 
-Export a consistent SQLite backup from Light. In an empty profile choose the SQLite file in Import. For Linux or macOS sb1 credentials select the original 32-byte credentials.key first over HTTPS. For unconverted Windows DPAPI, backups without secrets or a missing key, enter credentials again. See section 1.10.0 for message size limits. Committed batches survive interruptions. The importer verifies hashes and restores messages, folders, flags, extracted text and supported settings. Completed job history is included. Configure paths and external files separately.
+**Quotas** — Edit a user in Admin to set a quota in MiB (0 = unlimited). The limit counts PostgreSQL and the user’s files, blocks uploads and deposit, and checks jobs and indexing periodically. Active writes can temporarily exceed it. After deletions the database may need compaction before physical usage drops.
 
-## Synchronization and migration in 1.1.0
+**TOTP** — Local users open their profile, enter the current password, choose Enable TOTP and add the key to an authenticator (SHA1, six digits, 30 seconds). Confirm a code within five minutes and wait for the next code before signing in. Other sessions are revoked. Another administrator can reset TOTP: keep a second local administrator for recovery.
 
-Discovery checks known providers, domain HTTPS Autoconfig, Thunderbird ISPDB and DNS SRV/MX. It can verify IMAPS on 993 and STARTTLS on 143 for public hosts. An explicit hostname limits the check to that host. Lookups use the domain without sending email addresses or passwords. Configure private hosts manually and use Test.
+### Optional Keycloak
 
-One sync at a time is allowed per account. Incremental sync starts one hour before the previous successful run began. The original job runs the entire batch of filters. Automatic runs freeze the rules before waiting for indexing. Manual runs use a confirmed preview. Failures stop the batch without rolling back earlier actions.
+The example uses the domain root; for a subpath use PUBLIC_URL and the callback from the previous section. Create a confidential OpenID Connect client using Standard Flow, RS256 signatures and S256 PKCE, and register the exact redirect URI `https://mail.example.org/auth/callback`. The issuer is the realm URL. The provider certificate must also be trusted inside the container.
 
-Light migration and portable backups preserve schedules, retention settings, automatic filter preferences and folder UID state. New accounts remain disabled. See section 1.10.0 for Light filter settings. Review permanent deletion settings and provide any external Light client certificates before enabling accounts.
+```ini
+PUBLIC_URL=https://mail.example.org
+OIDC_ISSUER=https://sso.example.org/realms/family
+OIDC_CLIENT_ID=mailarchiver
+OIDC_CLIENT_SECRET=replace-with-the-client-secret
+OIDC_AUTO_CREATE=false
+```
 
-## Updating to 1.2.0
+Recreate the server. **Sign in with Keycloak** appears next to the local login. In Users, link the exact `sub` value of the ID token to a profile: linking uses issuer and subject, a matching email is not enough. Keep a local password or choose **Keycloak only**. Keep a local emergency administrator. Keycloak handles its own second factor.
 
-Back up first, update the sources and run `docker compose up -d --build` with your usual overrides. Check the version at the top left. Preview saved regex filters before resuming destructive automation. RE2 accepts expressions of up to 2048 bytes, defaults to case-insensitive matching and does not support lookaround or backreferences. Scanning attachments may take time.
+With `OIDC_AUTO_CREATE=true` every identity admitted by the client creates a regular user archive on first sign-in: restrict client access in Keycloak first. Signing out ends the local session but not the realm’s SSO session. To revoke access at once, disable the profile in Users.
 
-Choose SQLite in Export for Light. With Light closed, place the file in `dati/archivio.sqlite` in an empty portable profile. Keep existing data separately. Accounts are disabled. You can preserve filter state. Credentials are excluded by default. Without them, enter passwords again or repeat OAuth. Reversible Base64 bodies of at least 2048 bytes are deduplicated by SHA-256.
+## Mail accounts and IMAP sync
 
-**Credentials for Light on Linux and macOS**. Connect over HTTPS. Select Include encrypted credentials, generate a fresh key in the browser, then select the downloaded key file before starting the export. The server encrypts passwords and tokens using that key. The key is not stored in SQLite. Protect it separately. Install it as `dati/credentials.key` with mode `0600` in the new Light profile. Never overwrite an existing key. Mail and attachments remain readable. Client certificates are excluded. For Light on Windows, export without credentials and authorize accounts again. Use the native backup to restore Server.
+### Detection and connection
 
-To migrate credentials from Windows, use only a trusted offline Light backup containing your credentials. In the original Windows profile install recent Python with Tk and SQLite 3.43 or later. Run `py -m pip install pywin32 pynacl` then `py tools/windows_migration.py` from the project root. Choose the backup and separate folders for the encrypted copy and key. In Import over HTTPS select `credentials.key` first, then upload `migration.sqlite`. Protect the key separately and remove temporary copies after verification.
+In IMAP accounts, discovery checks known providers, domain HTTPS Autoconfig, Thunderbird ISPDB and DNS SRV/MX, and suggests authentication methods from Autoconfig or the server over TLS. For public hosts it can verify IMAPS on 993 and STARTTLS on 143; an explicit hostname limits the check to that host. Lookups use the domain without sending email addresses or passwords. Configure private hosts manually. Check hostname, method and username before saving and use Test.
 
-Use Advanced search on mobile to combine fields, dates and exclusions. Select PDF, Office, RTF or OpenDocument attachments in either interface to download the original or preview individual pages. The renderer runs without network or archive volumes. Download files above the preview limit, protected documents or unsupported formats instead.
+Choose TLS on 993 or STARTTLS on 143 and keep `ALLOW_INSECURE_IMAP=false` to require TLS. SCRAM-SHA-256 and EXTERNAL with a PKCS#12 client certificate are available.
 
-## IMAP checks and activity
+### Microsoft 365 and Outlook.com
 
-Discovery suggests authentication methods from Autoconfig or IMAP over TLS. Check the hostname, method and username before saving. The first automatic check waits for the configured interval. Accounts with missing credentials are skipped. The account list shows the interval. Automatic checks with no changes, errors or cleanup disappear from history. Cleanup reports moves, permanent deletions and skipped messages separately. TAR imports display the current file path.
+Microsoft uses OAuth2, separate from Keycloak sign-in. The default MS_CLIENT_ID and MS_REDIRECT_URI follow Light’s Thunderbird profile: if the browser stops at https://localhost, paste the entire URL into the authorization dialog. For organizational use, register a permitted Entra client with delegated IMAP.AccessAsUser.All and its own redirect. MS_TENANT accepts organizations, consumers, common or a tenant ID. Organizations can restrict which clients are allowed.
 
-Older Light filters marked as predating Boolean search retain their handling of parentheses and operators. SQLite and PostgreSQL may tokenize differently. Check results before enabling destructive actions.
+Known Microsoft 365 calendar roots and their subfolders are skipped before sync. Exclude a custom root with `Company calendar/*` in Excluded folders; `+Calendar` turns detection off for that account. Exchange placeholder messages “Retrieval using the IMAP4 protocol failed” are not archived.
 
-## Mail and automation
+### Gmail and Google Takeout
 
-Check the detected DNS or provider settings before connecting. Use TLS on 993 or STARTTLS on 143. Keep ALLOW_INSECURE_IMAP=false. SCRAM-SHA-256 and EXTERNAL with a PKCS#12 client certificate are available. For Gmail generate an app password at https://myaccount.google.com/apppasswords. Microsoft OAuth is separate from Keycloak. The default client ID and redirect follow the Thunderbird profile. If redirected to https://localhost paste the entire URL in the authorization dialog. For an organizational app register a permitted Entra client with delegated IMAP.AccessAsUser.All and configure MS_CLIENT_ID and MS_REDIRECT_URI. MS_TENANT accepts organizations, consumers, common or a tenant ID. Known Microsoft calendar trees are skipped. Exclude custom trees with a pattern like Agenda/*.
+For Gmail use an [app password](https://myaccount.google.com/apppasswords).
 
-Choose a schedule in Automation. Zero minutes disables polling. Select since last sync (one hour overlap), 1, 7 or 30 days or all mail. Retention uses server receipt time and can include older messages outside that window. Choose manual runs, scheduled runs or both. Zero days disables deletion. Trash needs MOVE, permanent removal needs UIDPLUS. Gmail retention verifies the message again in Trash. Back up first. Permanent deletion can be irreversible.
+To resume Gmail sync after Google Takeout:
 
-When new messages arrive and filters have actions, preview matches in Jobs and confirm or finish without applying. The first matching rule wins. Actions run in order and earlier actions cannot be rolled back. Scheduled runs can opt into automatic batch processing including deletions. Pause and cancel take effect at checkpoints. Long pauses may time out an IMAP session. Rates and remaining time are estimates.
+1. Create a **Gmail** account and leave scheduled sync off for the first import.
+2. Under **Import**, select the account in **Google Takeout** and confirm only if the export covers the entire mailbox. Put all volumes in one dedicated folder and import it in a single job. For partial exports, leave the account unlinked.
+3. If known, enter the export start time in the browser’s time zone, not the download date. Otherwise the app uses the most recent Google delivery timestamp on messages with X-Gmail-Labels and goes back 48 hours, ignoring the sender’s Date header. The checkpoint stays unchanged if no usable date is available, no messages were imported or recognized as duplicates, or the importer reported errors.
+4. Check the job log and sync from the suggested date or select **Since last sync** for scheduled checks. An extra hour is included for overlap; explicit scheduled ranges take precedence.
 
-Search with invoice & (paid | settled) or RE2 regex. Addresses and domains count distinct messages and support CSV. Maintenance lists errors, empty text and OCR by MIME type. Reindex Office files to include embedded images. Tools include Tika, LibreOffice, Poppler, Ghostscript, Tesseract and readpst.
+Takeout checks numbered volume sequences, read errors and skipped files before advancing the checkpoint, but without a manifest it cannot detect a missing final volume: always confirm completeness. Linking does not infer IMAP UIDs, and incremental sync can miss older gaps or backdated additions. Choose **All** to check the entire mailbox, especially before enabling server cleanup. A successful open-ended manual Gmail sync advances the checkpoint even with a custom start.
 
-## Export and recovery
+**Takeout already imported** — In IMAP accounts, next to Gmail, choose **Link existing Takeout archive**, select a folder including subfolders and preview. Imported files with X-Gmail-Labels are counted once, excluding local trash. Headers cannot prove ownership: check the account and completeness. The suggested date is the latest Google receipt minus 48 hours, editable in local time; confirm within one hour. No IMAP UIDs are created and no messages are downloaded or deleted. Use separate folders for different accounts and wait for any active sync to finish.
 
-Select mbox, mbox.gz, EML TGZ or folder ZIP with EML or mbox for searches, selections, filters or all mail. Multiple folders can repeat messages. These formats omit indexing and OCR. To migrate a profile choose the portable backup. Without credentials you must re-enter them. To include credentials provide a separate password of at least 12 characters and supply it when importing. Only credentials are encrypted. Protect the entire backup.
+**Reconcile Gmail** — Checks All Mail via Message-ID and X-GM-MSGID and links UIDs only after byte-exact SHA-256 and local verification, without deleting or changing the sync date. UID + shows verified links versus candidates. Even minor differences between Takeout and Gmail leave a message unlinked.
 
-For server recovery keep .env including SERVER_SECRET, storage and the complete PostgreSQL volume together. Stop Compose before a cold copy and test restores offline. Check DB_POOL_SIZE and EXTRACT_WORKERS as the user count grows.
+### Schedules
+
+Enable scheduling on the account and set the minutes under **Automation** (zero disables it). The scheduler checks every 30 seconds and skips accounts with a queued or running sync; the first check waits for the interval and accounts with missing credentials are skipped. One sync at a time is allowed per account. The default range restarts one hour before the previous successful run began; 1, 7 and 30 days and All are also available. A queued manual sync resets the timer. With only a start date, a successful sync makes the next one resume from the time that run started; an end date or an error leaves the checkpoint unchanged.
+
+Date fields without a time set From to 00:00:00 and Until to 23:59:59 in the browser time zone; bounds are inclusive to the second and an empty field leaves that side open. Automatic checks with no changes, errors or cleanup disappear from history; for the others see the automatic list cleanup under Filters and jobs.
+
+### IMAP server cleanup
+
+Cleanup stays off while the number of days is zero. It runs after a successful manual, scheduled or either sync, according to your choice, and can include messages outside the sync range, using server receipt time. Candidates are fetched in groups of up to 25 and each is verified by folder, UIDVALIDITY, UID, receipt date and remote and local hash. If rules change between queueing and execution, cleanup is skipped. Trash needs MOVE. Permanent removal needs UIDPLUS, and Gmail verifies identity and content again after moving to Trash. The summary separates moves, permanent deletions and skipped messages. **Permanent deletion can be irreversible.** Test with a disposable mailbox first and keep a separate backup. The data protection message limit stops oversized cleanups.
+
+## Import
+
+- Import EML, EMLX, MSG, mbox, Takeout, PST/OST, ZIP and TAR, recursively. Extensionless mbox files, Maildir `cur` and `new` folders and single message files are also read.
+- For Thunderbird import the root with mbox files and .sbd or Maildir directories. An .msf index alone does not contain messages; messages marked as deleted are skipped.
+- TGZ streams with mbox, mbox.gz, EML, EMLX and MSG are read sequentially and show the current file path. ZIP, PST and formats that need a path may use extra temporary space; ZIP extraction reports progress.
+- Pause and cancel take effect at the next checkpoint, even after a long read. Resume in the same instance; an IMAP session may time out during a pause. Rates and remaining time are estimates when the total is known.
+- After a restart, interrupted path imports and syncs resume, excluding destructive operations. Direct mbox files resume from the saved block; folders and compressed archives replay a verified prefix without storing it again. Keep the input unchanged.
+- **Fast recovery** (optional, for a single compressed archive): the first stage writes decompressed messages to the work directory, so allow space for all messages and metadata. After a crash during the second stage, processing resumes at the committed block; an interrupted first stage starts again.
+
+**Uploads** — Uploads use 8 MiB blocks, up to 150 GiB per file by default (`UPLOAD_MAX_GB`). After a pause or disconnection select the same unchanged file again and click Upload and import. Uploaded files stay in `import`: after checking the result use **Delete file** in your folder; confirming permanently removes the source file and keeps archived messages. Files in active or paused imports are protected. Allow space for files, database and indexes.
+
+**Additional folders** — Each user has `import` and up to eight folders `import2`…`import9`. Administrators can create them under `storage/<id>` or mount them read-only with a Compose override; the process must read the files as UID 20000 plus the ID. For example, for user 3 add the following line to the server service volumes and recreate the container. Uploads and file removal are limited to the first folder.
+
+```yaml
+- /mnt/nas/posta:/srv/archives/3/import2:ro
+```
+
+**Indexing and OCR** — The server includes Tika, Tesseract, Poppler, Ghostscript, LibreOffice and readpst, with OLE and ZIP container detection. OCR also reads images embedded in OOXML, OpenDocument, templates and converted documents, within `OCR_MIN_IMAGE_BYTES` and `OCR_MAX_OFFICE_IMAGES`. `OCR_IMAGE_TIMEOUT=30` gives Tesseract 30 seconds per image or page, including language retries. Image decoding runs in an isolated process with `IMAGE_DECODE_TIMEOUT=30`: if it hangs or finds corrupt data, the part is marked as failed and processing continues. Overall extraction uses `EXTRACT_TIMEOUT=600` and `MAX_EXTRACT_BYTES`. Indexing workers advance independently and logs identify the affected part and message. In Maintenance click the counts to review errors, parts without text and OCR by MIME type, retry a type or reindex Office files.
+
+**Previews** — Select a PDF, Office, RTF or OpenDocument attachment to download the original or browse a page preview. The renderer runs without network or archive volumes and produces one image per page; `MAX_PREVIEW_MB=200` sets the limit. For PDFs you can also choose **Open PDF in browser** for the built-in viewer’s search, selection and zoom. Download files above the limit, protected documents or unsupported formats instead. Quoted-printable and uuencoded attachments are also decoded in blocks during download.
 
 ## Optional IMAP deposit
 
-Supply PEM certificates even with an HTTPS proxy. Use this command for startup and updates.
+Supply PEM certificates even with an HTTPS proxy. Use this command for startup and updates:
 
 ```sh
 docker compose -f docker-compose.yml -f compose.deposit.yml up -d --build
 ```
 
-Enable deposit in Import and copy the dedicated password immediately. Connect to the certificate hostname using the indicated username, TLS on 1993 or STARTTLS on 1143. Configure DEPOSIT_TLS_PORT, DEPOSIT_STARTTLS_PORT and IMAP_MAX_APPEND_MB (default 100). Ports follow BIND_ADDR. Folders appear empty to avoid downloading archived messages. Copy a sample and check it on the web before moving any mail. Disable deposit to revoke the password.
+Enable the deposit in Import and copy the dedicated password immediately. Connect to the certificate hostname with the indicated username, using TLS on 1993 or STARTTLS on 1143. You can set `DEPOSIT_TLS_PORT`, `DEPOSIT_STARTTLS_PORT` and `IMAP_MAX_APPEND_MB` (default 100); ports follow BIND_ADDR. Folders appear empty to avoid downloading the archive to the client. Copy a sample message and check it on the web first. Disable the deposit in your profile to revoke the password.
 
-IMAP deposit settings allow automatic filters on new messages. Confirmation is the default. When enabled, even deletions run without preview for each new message. Disabling restores confirmation for deposits still waiting for indexing. It does not cancel actions already queued.
+The IMAP deposit section can enable automatic filters for new messages, which normally wait for confirmation. When enabled, even deletions run without preview. Turning it off returns messages still waiting for indexing to confirmation and does not cancel actions already queued.
 
-## Release process
+## Search and organization
 
-Run python3 tools/release.py patch (or minor or major). Update CHANGELOG.md, run python3 tools/manuals.py and test the image. Stage the sources. Run python3 tools/release.py without arguments to package the staged Compose sources and checksum in dist/vX.Y.Z. Stage the new directory, commit, tag vX.Y.Z and attach both files to the Gitea release. Previous versions remain in dist.
+- Search with `invoice & (paid | settled)` or enable RE2 Regex: up to 2048 bytes per expression, case-insensitive unless `(?-i)`, no lookaround or backreferences. Searching all attachments may take time. PostgreSQL may tokenize differently from SQLite: older Light filters predating Boolean search keep their original handling, but check matches before enabling destructive actions.
+- Advanced search, also on phones, combines fields, dates and exclusions. **Extension** accepts `pdf` or `.pdf`, **MIME type** an exact type such as `image/jpeg`. Size limits are inclusive, in KiB. By default each attachment condition needs at least one matching attachment, possibly a different one per condition; with **Match conditions on the same attachment**, extension, MIME type, size and attachment name or indexed content form a group evaluated per attachment. Searching for PDF with a 10240 KiB minimum excludes mail with only a small PDF and a large JPEG.
+- In the reader choose **Conversation**: search follows Message-ID, References and In-Reply-To. On the desktop **Conversations** groups the whole search before pagination using a private temporary index on disk; each page needs temporary space and a scan of matching headers. Expand a row to select individual messages.
+- **Save search** above the folder tree creates a smart folder that reruns the query when opened (the × removes only the saved search). Use `Group/Name` for subfolders or drag a search onto a group or another search to nest it, and onto Save search to return it to the root. **Count and edit** shows current counts and lets you reorder or rename; **Use current search** updates the criteria.
+- The **Addresses** tab indexes in the background and counts distinct messages per sender, recipient, address and domain; a domain shared by several recipients counts once per message. Imports update counts in batches and the screen refreshes every five seconds; deletions trigger a background rebuild. CSV export follows the selection. Load tests are described in [BENCHMARK.md](BENCHMARK.md).
 
-## Since 1.4.0
+## Filters and jobs
 
-Cleanup fetches up to 25 candidates together and verifies each before remote actions. Changed retention rules cancel cleanup for queued syncs. Manual sync requests reset the timer. ZIP extraction reports progress and supports pause and cancellation between blocks. Address counts refresh every five seconds while indexing.
+With active filters, file imports and syncs with new messages wait for confirmation. In Jobs choose **Apply filters** to preview counts and actions, then confirm or finish without filters. The first matching rule wins, even without actions. Wait for indexing if needed. Automatic runs freeze the rules before waiting for indexing; manual runs use a confirmed preview. Scheduled syncs can opt into automatic processing per account, deletions included. The job keeps its ID while filters run. A failure stops the batch without rolling back earlier actions.
 
-Admins can add up to eight folders named import2 to import9 under storage/<id> alongside import. Alternatively mount read-only sources under server volumes in a Compose override. For example, user 3 needs read access as UID 20003. Recreate the container. Only the first folder accepts uploads and file removal.
+After a crash during filtering, check the held batch and any remote actions already performed before confirming further actions. In-app alerts refresh every minute and list up to ten jobs; no external messages are sent.
 
-    - /mnt/nas/posta:/srv/archives/3/import2:ro
+**List cleanup** — **Clear completed** and **Clear failed** remove entries from the list without touching messages, exports or indexing; running and queued jobs stay. With **Automatically clear completed** choose after how many days (1, 7, 30 or 90) completed or cancelled jobs leave the list on their own, which helps with frequent automatic syncs. The check runs every ten minutes and the setting is per user. Failed jobs stay until you clear them.
 
-### 1.5.1
+## Dashboard, duplicates and storage
 
-Import Maildir folders or individual messages, check MSF stores and document OCR options. Successful open-ended Gmail sync advances the Takeout checkpoint even with a custom start.
+**Dashboard** shows the last 12 active months by message date, original EML size, database size and IMAP account totals (a message in several folders counts once per account). Estimated savings count repeated references to shared data, excluding compression.
 
-### 1.6.0
+**Duplicates** — Find duplicates groups active messages by nonempty Message-ID and sender; different SHA-256 values indicate different originals and copies merged during import cannot appear separately. **All groups** ranks duplicates by size, attachment count or date and **Auto-select** suggests copies to remove: review the IDs and uncheck exceptions before local deletion. Nothing is deleted without confirmation.
 
-Extended LibreOffice fallback and Office selection. OLE and ZIP detection and OCR for embedded media in templates and converted documents, subject to converter support.
+**Largest attachments** — Open the message or choose **Delete email**, which removes the whole message. **Remove attachment**, in the viewer or from the selection and results menus, permanently rewrites the local EML while keeping its body and shared data. The preview lists all eligible attachments of matching messages, including those unrelated to the search term: uncheck files to keep. Each message is committed separately, so keep the tab open; cancellation or an error does not undo prior changes. Signatures can break. Back up first. Shared data is reclaimable after its last copy is removed and database space may need compaction.
 
-### 1.7.0
+## Export, backup and restore
 
-Migrate closed jobs, deposit folders, filter dates and client certificates. For legacy profiles select the original uniquely named PKCS#12 files and credentials key before upload. See section 1.10.0 for migration limits.
+### Exports
 
-To restore client certificates in Light 1.2.27 on Linux/macOS, export SQLite with credentials over HTTPS. With Light closed, place the database and key in the final data directory and run `python3 tools/light_certificates.py dati/archivio.sqlite dati/credentials.key` with Python 3 and PyNaCl. Only use your own trusted offline backup. This creates private PKCS#12 files beside the database and sets their paths, leaving accounts disabled. Protect this directory and check server settings before enabling accounts. Without a key or with an older paths-only archive you need the original files.
+For the archive, a selection, results or filter actions you can create mbox, mbox.gz, EML TGZ and folder ZIPs with EML or mbox. Messages in several folders can repeat in per-folder formats. These formats omit indexes and OCR text. MBOX, ZIP and TAR.GZ exports process messages in blocks; TAR.GZ may need temporary space for one message at a time.
 
-### 1.8.0
+### Portable and native backups
 
-In IMAP accounts choose Reconcile Gmail. It checks All Mail via Message-ID and X-GM-MSGID and links UIDs only after byte-exact SHA-256 and local verification, without deleting or changing the sync date. UID + shows verified links versus candidates. Even minor Takeout differences prevent linking. Takeout checks numbered volume sequences, read errors and skipped files before advancing the checkpoint. Without a manifest it cannot detect a missing final volume. Always confirm completeness.
+To migrate a user, use the complete portable backup. Without credentials you must enter them again; to include them choose a separate password of at least 12 characters and supply it when restoring. **Only credentials are encrypted; mail content stays readable.** Protect the file. Restore from Import into an empty profile and review accounts and filters before enabling them.
 
-### 1.9.0
+Native TAR.GZ backups are read back to verify gzip, TAR, message counts and EML hashes. They include history of completed, failed and cancelled jobs and filter statistics; rules are restored only if the destination has no filters. Optionally they include pending jobs: restoring does not run them, so review messages and actions in Jobs before confirming. Portable parameters exclude absolute paths, credentials and deletion requests; still treat logs and backups as sensitive. Large EMLs are restored in 1 MiB chunks with a temporary file for each message above 8 MiB.
 
-Interrupted path imports and syncs resume after restart, excluding destructive operations. Direct mbox files resume from the saved block. Folders and compressed archives replay a verified prefix without storing it again. Keep input unchanged. Under Export, verify EML and blob integrity via SHA-256 and download a CSV. Avoid concurrent changes. SQLite credentials support a portable password of at least 12 characters across Light 1.4 and Server 1.9. Mail remains unencrypted. Protect the file and only use trusted copies. Enter the password in Server migration or open the offline database in Light and unlock credentials under Export. Review accounts before enabling them.
+Under Export choose **Verify archive integrity** to check EML and attachments with SHA-256 and download a CSV.
 
-### 1.9.1
+### Data protection and schedules
 
-In IMAP accounts choose “Link existing Takeout archive” for Gmail. Select a folder including subfolders and preview. Imported files with X-Gmail-Labels are counted once, excluding local trash. Check ownership and completeness as headers cannot prove ownership. The suggested date is the latest Google receipt minus 48 hours. Edit in local time and confirm within one hour to replace the sync cursor. Earlier messages will be excluded from incremental sync. No IMAP UIDs are created and no messages are downloaded or deleted. Use separate folders for different accounts. Wait for any active sync to finish. Fixed activity cleanup and PostgreSQL pool contention.
+Under **Export → Data protection and schedules**, with independent settings per user:
 
-### 1.9.2
+- **Backups and SHA-256 checks** of messages and attachments: intervals in hours, disabled (0) by default. One maintenance task is queued at a time; intervals count from the last scheduled start. Each backup is reopened to check structure and references, which does not replace the SHA-256 check. Automatic backups exclude credentials. Only registered automatic copies beyond the configured count (3 by default) are removed after a new copy passes verification.
+- **Free space reserve** (256 MiB by default): below it, operations may stop and indexing waits. The PostgreSQL container publishes only free space in KiB to a separate volume.
+- **Message limit** (100 by default) per IMAP cleanup and per automatic batch with deletion rules. If blocked, review the jobs before proceeding manually.
 
-OCR image decoding runs in an isolated process. IMAGE_DECODE_TIMEOUT sets the limit in seconds (default 30). If the decoder hangs or detects corrupt data, the part is marked as failed and processing continues. Indexing workers advance independently. Logs identify the affected part and message. Original attachments remain unchanged.
+An import with CRC or truncation errors may have committed some messages: repair the source and retry.
 
-### 1.9.3
+### Remote backup
 
-IMAP sync. Leaving a date field with no time sets From to 00:00:00 and Until to 23:59:59 in the browser time zone. Explicit times are preserved. Bounds are inclusive to the second. Leave both date and time empty on either side for an open bound.
+The optional service copies completed native backups, including scheduled ones, keeping user IDs separate, with independent retention. Schedule backups in Export first. For a NAS mount the share on the host and set `BACKUP_DEST=/nas/mailarchiver` and `NAS_DIR`; the rclone config file can be empty. For SFTP or S3 configure a dedicated rclone remote named `vault`, restrict access to its bucket or directory, verify the SFTP host key and set `BACKUP_DEST=vault:mailarchiver`. Keep `rclone.conf` private and outside Git. Start the service and check its logs; the first run also copies existing backups.
 
-## Publishing to Gitea and GitHub
+```sh
+docker compose -f docker-compose.yml -f compose.remote.yml up -d remote-backup
+```
 
-For maintainers, the `origin` remote points to Gitea over HTTPS and `github` points to the public GitHub repository. Use Python 3.10+, `requests` and an authenticated GitHub CLI. Provide the Gitea token at the prompt or via `GITEA_TOKEN`. Keep credentials out of URLs.
+### Restore to IMAP
 
-After building packages and tagging the current commit on `main`, check the files and publish with release notes stored outside the repository. The first command only checks local files. If an upload stops, repeat the second command with the same files and notes. The two hosts are updated separately.
+Configure a destination under IMAP accounts and create the remote mailbox first. From the selection or results actions choose **Restore to IMAP**, enter the account ID and mailbox and check the destination. Restore sends the original bytes, including line endings, after SHA-256 verification, with seen and flagged status. A destination followed by `/*` recreates the tree (`/*` alone starts at the root) from the local tree or the source IMAP folders, including hidden ones; older messages without IMAP data use the archive path. Messages in several folders can be copied to each. Reception time is the original one, otherwise the message date and finally server time.
+
+Byte-identical copies with matching IMAP size are skipped. Optional tolerant comparison uses Message-ID and ignores line endings and the Received, Return-Path, Delivered-To and X-Original-To headers; choose exact comparison for forensic copies. Neither comparison ever authorizes remote deletion. Providers that rewrite messages can cause duplicates. **Resume IMAP** in Jobs continues the saved plan; clearing the job discards its checkpoint.
+
+### Service backup
+
+Keep `.env` (including SERVER_SECRET), the STORAGE directory and the complete PostgreSQL volume together and private. Stop Compose before a cold copy of the volumes, or use a PostgreSQL backup that includes roles, the registry and all archive_N databases. Never regenerate SERVER_SECRET for an existing database: it derives profile keys and role passwords. Test restores on an isolated network without connections to IMAP servers.
+
+## Migration to and from Light
+
+### From Light to Server
+
+1. Export a consistent SQLite copy from Light, choosing whether to include credentials. Keep the original and never copy only the file of a database open in WAL mode.
+2. Sign in as the target user, preferably empty. Under **Import** choose the SQLite file, or copy it to `storage/<id>/import/` and enter the relative path in the Migration box.
+3. For Linux and macOS sb1 secrets choose the original 32-byte binary `credentials.key` **before** starting the upload, over HTTPS. The key is encrypted for the hand-off to the worker and removed once claimed. For client certificates of older archives also select the original uniquely named PKCS#12 files. Without a key, with backups lacking secrets or without Windows conversion, enter passwords again or repeat OAuth. For credentials protected by a portable password, enter the password during migration.
+4. Review both options: **Include unfinished jobs without running them** (default) and **Restore which filters were active in Light** (requires confirmation; otherwise filters stay disabled and existing filters with the same name are kept).
+5. Check Jobs. The worker processes batches of 100, verifies message sizes and SHA-256, rebuilds parts and PostgreSQL indexes and restores extracted text, folders, flags, local trash, accounts, rules, smart folders, deposit folders, filter dates, schedules, retention settings, folder UID state and completed job history. Running parts return to pending; failed and skipped parts keep their status. Committed batches survive interruptions: repeat the import into the same archive to deduplicate by hash.
+
+New accounts stay disabled. Review rules, permanent deletions, export modes and intervals before enabling them; some Light action formats may need the rule to be recreated. Configure paths and external files separately. Conflicting smart folder names get a numeric suffix, and conversation and duplicate references are remapped through the original message hash, which survives migration in both directions.
+
+Pending jobs received from Light are reviewed in Jobs: confirm the filters of recovered batches, restart a file import by selecting its path on the server again or a sync after enabling the account, or close them. Deletions and exports never restart automatically. To resume an mbox choose Restart and select the same uncompressed file in the import folder: with a saved checkpoint the server verifies size, message count and a digest of the processed prefix before continuing at the next byte. Folders, compressed streams and backups without a checkpoint start again from the beginning.
+
+**Large messages** — Each reconstructed EML is limited to 4096 MiB (`MAX_LIGHT_MESSAGE_MB`; if your `.env` still contains 900, raise it explicitly). Above 32 MiB reconstruction uses a temporary file: allow space in the work directory and the database. SQLite limits for individual values still apply.
+
+### From Server to Light
+
+Under **Export** choose SQLite for Light. You can include pending jobs and preserve active filters: both options are independent of credentials and off by default. By default only completed job history is included, and its messages and logs may be sensitive. Active queues stay on the server. Messages above 32 MiB are spooled to a compressed temporary file and written in blocks. Reconstructable Base64 attachments of at least 2048 bytes are deduplicated by SHA-256.
+
+In an empty portable Light profile, with Light closed, place the file at `dati/archivio.sqlite` and keep existing data separately. Accounts are disabled.
+
+**Credentials for Light on Linux and macOS** — Connect over HTTPS, select Include encrypted credentials, generate a fresh key in the browser and select the downloaded file before starting the export. The key is not in the SQLite file: keep it separately and install it in the new Light profile as `dati/credentials.key` with mode `0600`, never overwriting an existing key. To restore client certificates too, with Light closed and Python 3 and PyNaCl installed, run on your own backup:
+
+```sh
+python3 tools/light_certificates.py dati/archivio.sqlite dati/credentials.key
+```
+
+The command writes private PKCS#12 files beside the database and sets their paths, leaving accounts disabled. Protect the directory. For Light on Windows, export without credentials and authorize accounts again.
+
+**Credentials from Light on Windows to Server** — Use only your own offline Light backup exported with credentials. In the original Windows profile install recent Python with Tk and SQLite 3.43 or later and run from the project root:
+
+```sh
+py -m pip install pywin32 pynacl
+py tools/windows_migration.py
+```
+
+Choose the backup and separate folders for the encrypted copy and the key. In Import over HTTPS select `credentials.key` first, then upload `migration.sqlite`. Protect the key and remove temporary copies after verification.
+
+## Mobile version
+
+`/mobile` offers search (including advanced search), folders, smart folders, reading and attachments. With a message open, the **Back** button or the phone’s back button returns to the list.
+
+To install it as an app, open /mobile over HTTPS under the configured public path and sign in. Use **Install Mail Archiver** when available or the browser install menu; in Safari use Share and Add to Home Screen. A connection is required: the service worker stores no mail or attachments.
+
+## Updates
+
+Back up first. For a clone run `git pull --ff-only` and `docker compose up -d --build` with your usual overrides, keeping the same Compose project name and paths. Check the version at the top left and preview filters before resuming destructive automation.
+
+Signed updates use GPG key `D4FE FC84 A0C6 428B 9466 CBE3 C4AC BDC0 E367 5DF2` and need Python 3.12+, GnuPG and GitHub access. Use the updater only on standard Compose installations with `.env`: it rebuilds and restarts the stack and keeps the previous app and Compose file; reapply custom overrides separately.
+
+```sh
+python3 tools/update.py
+python3 tools/update.py --requested ./storage/update.request
+```
+
+The first command checks for a release; schedule it with `--apply` using cron to install automatically. Dashboard can check GitHub daily while open (off by default) and offers release files and checksums. **Request signed upgrade** records only the selected version: an administrator installs it with the second command on the Docker host, using the actual STORAGE directory. The latest version, signature and checksum are verified before installation; if the latest version changes, confirm again.
+
+## Tests
+
+Unit tests need pytest and the libraries in `app/requirements.txt`:
+
+```sh
+PYTHONPATH=app python3 -m pytest -q tests
+```
+
+On a test stack run `python3 tests/instance.py` with PUBLIC_URL, ADMIN_USER and ADMIN_PASSWORD in the environment and requests installed: it creates a profile, checks isolation, upload, TGZ and revocation and leaves the profile disabled. Run `tests/clean_jobs.py` and the other integration checks only against an empty, disposable database.
+
+## Releases and publishing
+
+Run `python3 tools/release.py patch` (or minor or major). Update CHANGELOG.md, run `python3 tools/manuals.py` to regenerate the RTF manuals from the READMEs and test the new image. Stage the changes and run `python3 tools/release.py` without arguments to package the staged Compose sources and checksum in `dist/vX.Y.Z`. Add the new directory to the commit, tag vX.Y.Z and publish. Previous versions remain in dist.
+
+For maintainers, the `origin` remote points to Gitea over HTTPS and `github` to the public repository. Use Python 3.10+, `requests` and an authenticated GitHub CLI. Provide the Gitea token at the prompt or via `GITEA_TOKEN`; keep credentials out of URLs. After building packages and tagging the current commit on `main`, check the files and publish with release notes stored outside the repository. The first command only checks local files; if an upload stops, repeat the second with the same files and notes. The two hosts are updated separately.
 
 ```sh
 python3 tools/publish.py
 python3 tools/publish.py --publish ../notes.md
 python3 tools/publish.py --verify
 ```
-
-### 1.10.0
-
-**IMAP sync.** When you specify only a start date and the sync succeeds, the next incremental sync resumes from the time that run started. An end date or a sync error leaves the previous checkpoint unchanged.
-
-**Migration from Light.** Choose the SQLite backup under Import and review both options.
-
-- Importing pending jobs without starting them is selected by default. In Jobs, preview matching messages in recovered batches before confirming the filters. To restart a file import, select its path on the server again. Enable the corresponding account before restarting a sync. Restarting creates a new job. Version 1.11.0 can resume compatible mbox files as described below. You can close other suspended jobs. Deletions and exports never restart automatically.
-- Restoring active Light filters requires confirmation. Leave the option unchecked to import disabled filters. Review deletion rules before enabling them. Existing filters with the same name are preserved. New accounts remain disabled.
-
-**Large messages.** Each reconstructed EML defaults to a 4096 MiB limit. If your `.env` still contains `MAX_LIGHT_MESSAGE_MB=900`, change it explicitly to raise the limit. Reconstruction above 32 MiB uses a temporary file. Reserve space in the user’s work directory and in the database. SQLite limits for individual values still apply. `MAX_EXTRACT_BYTES` separately limits indexing.
-
-**OCR.** `OCR_IMAGE_TIMEOUT=30` gives Tesseract 30 seconds per image or page, including language retries. Decoding uses `IMAGE_DECODE_TIMEOUT=30` and overall extraction uses `EXTRACT_TIMEOUT=600`. After updating, run `docker compose up -d --build`.
-
-### 1.10.1
-
-XLSB and PPS previews, configurable preview size, job history and filter statistics in native backups.
-
-Set `MAX_PREVIEW_MB=200` in .env to adjust the preview limit. TAR.GZ backups include completed job history and statistics. Review automatic deletions before reactivating filters.
-
-### 1.11.0
-
-Optional native PDF preview, two-way job and filter migration, verified mbox resume and streamed EML restore.
-
-**Attachments.** Choose Open PDF in browser for text search, selection and native zoom when the browser supports PDF viewing. The page preview remains available.
-
-**SQLite export for Light 1.6.0.** Under Export, choose whether to include pending jobs and preserve active filters. Both options are off by default and independent of credentials. Review automatic deletions first. Batches waiting for confirmation keep their message links. Other operations remain on hold. In-progress deletions are never replayed.
-
-**Resume from Light.** In Jobs choose Restart and select the original uncompressed mbox in the import directory. With a saved checkpoint the server verifies file size, message count and a digest of the processed prefix before continuing at the next byte. If verification fails, check the file or start a fresh import with deduplication. Folders, compressed streams and files without a checkpoint restart from the beginning. IMAP sync uses available folder checkpoints.
-
-**Native backup.** Large EMLs are restored in 1 MiB chunks using a temporary file for each message above 8 MiB. Reserve space in the work directory. History includes completed, failed and cancelled jobs. Filters are restored only if the destination has no existing rules.
-
-### Resuming imports and transferring batches
-
-Under Export you can include pending jobs in native TAR.GZ backups and in SQLite exports for Light. This is off by default. Restoring jobs does not run them. In Jobs, review the batch and actions before confirming. Check the account for a sync or select the original source again for a file import. Portable parameters exclude absolute paths, credentials and deletion requests. Treat backups and logs as sensitive.
-
-With Light 1.6.1 or later, a transferred MBOX checkpoint lets the application verify the preceding messages before continuing at the saved position. Select the same original file. Temporary compressed archive data stays on the original installation.
-
-Under Import, fast recovery is optional for a single compressed archive. The first stage writes decompressed messages to the working directory. Allow space for all messages and metadata. After a crash during the second stage, processing can resume at the committed block. Interrupted preparation must start again. Direct streaming remains the default.
-
-MBOX, ZIP and TAR.GZ exports process messages in blocks. TAR.GZ may need temporary space for one message at a time. Downloads also decode quoted-printable and uuencoded attachments in blocks.
-
-### 1.11.1
-
-Job recovery and transfer, optional pending batches in native backups, bounded exports and MIME attachment decoding.
-
-### 1.12.0
-
-Backup verification, schedules, safety limits and alerts.
-
-## Data protection and schedules
-
-In Export open Data protection and schedules. Set intervals in hours for backups and SHA-256 checks of messages and attachments. Both default to disabled (0). The scheduler queues one maintenance task at a time. Leave the program running. Intervals count from the last scheduled start.
-
-Each SQLite backup is reopened to check its structure and references. Schedule separate SHA-256 checks for message and attachment data. Automatic backups exclude credentials. Only registered automatic copies beyond the configured count (default 3) are removed after a new copy passes verification. Keep an independent copy on another device.
-
-Below the free space reserve (default 256 MiB) operations may stop with an error. Indexing waits until space is available. The threshold is checked periodically and does not allocate space. Allow additional temporary space for large transfers.
-
-The default limit of 100 messages applies per IMAP cleanup and per automatic batch with deletion rules. The preliminary count can include messages that would later be excluded. If blocked, review the jobs before proceeding manually. Manual operations remain under your control.
-
-After a crash during filtering, check the held batch and any remote actions already performed before confirming further actions. An import with CRC or truncation errors may have committed some messages. Repair the source and retry. In-app alerts refresh every minute and list up to ten jobs. No external messages are sent.
-
-Native TAR.GZ backups are read back to verify gzip, TAR, message counts and EML hashes. The PostgreSQL container publishes only free space in KiB to a separate volume. Each user has independent settings.
-
-### 1.12.1
-
-Address indexes, load testing and user isolation.
-
-Sorting by increasing message count now uses a dedicated index with alphabetical tie breaking. After upgrading, the first startup may need additional disk space and time to create this index. See BENCHMARK.md in the repository for the synthetic workload and measurement conditions. Exact address and domain lookups across both roles can now use the existing sender and recipient indexes.
-
-Imports update directory counts in batches. Multiple recipients sharing a domain count once per message. Deletion or purging triggers a background rebuild. Counts are also refreshed on the first migration. See [load tests](BENCHMARK.md).
-
-### 1.13.0
-
-Dashboard, duplicate review, attachment search and mobile PWA.
-
-### Dashboard and attachment search
-
-Open Dashboard for the last 12 active months by message date, original EML size, database size and IMAP account totals. A message in several folders counts once per account. Estimated savings count repeated references to shared data, excluding compression.
-
-Find duplicates groups active messages by nonempty Message-ID and sender. Review opens the group in Archive. Different SHA-256 values indicate different originals. Compare the messages and select individual copies before using local deletion. There is no automatic deletion. Copies merged during import cannot appear separately.
-
-In advanced search, enter pdf or .pdf under Extension, or an exact MIME type such as image/jpeg. Matching ignores case. Each condition applies to the message, so two conditions may match different attachments.
-
-To install on your phone, open /mobile over HTTPS under the configured public path and sign in. Use Install Mail Archiver when available or the browser install menu. In Safari use Share and Add to Home Screen. The app requires a connection. The service worker stores no mail or attachments.
-
-### 1.14.0
-
-Attachments, threads, smart folders, IMAP restore, remote backup, quotas, TOTP and updates.
-
-## 1.14.0 – Storage, conversations and restore
-
-In Dashboard open Largest attachments. Inspect the message or choose Delete email and confirm the deletion mode. This removes the whole message. Shared data is reclaimable only after its last copy is removed. Database space may be reused internally.
-
-In advanced search set inclusive size limits in KiB (1 KiB = 1024 bytes). Each attachment condition checks for at least one match. Different conditions may match different attachments.
-
-In the reader choose Conversation. Search follows Message-ID, References and In-Reply-To across indirect replies. Choose Save search above the folder tree to create a smart folder. Opening it reruns the query. The × removes only the saved search.
-
-Configure a destination under IMAP accounts and create the remote mailbox first. Choose Restore to IMAP for selected messages or all results, enter the account ID and mailbox name and check the destination. APPEND copies messages with seen and flagged status. The server receipt date may change. Interrupted transfers leave completed copies in place. Repeating may create duplicates.
-
-Dashboard can check GitHub daily while the application is open. This is off by default. See README for signed updates.
-
-Local users can open their profile, enter their current password, choose Enable TOTP and enter the key into an authenticator (SHA1, six digits, 30 seconds). Confirm a code within five minutes. Wait for the next code before logging in. Other sessions are revoked. Another administrator can reset TOTP. Keep a second local administrator for recovery. Keycloak uses its own MFA.
-
-Edit a user in Admin to set a quota in MiB (0 = unlimited). This application limit counts PostgreSQL and tenant files, blocks uploads and deposit, and checks jobs and indexing periodically. Active writes can temporarily exceed the limit. Deleting database rows may require vacuuming before physical usage drops.
-
-Remote backup copies completed native backups, including scheduled backups, keeping user IDs separate. Remote copies are retained independently. Schedule backups in Export first. For NAS mount the share on the host. For SFTP or S3 configure a dedicated rclone remote named vault, restrict access to its bucket or directory and verify the SFTP host key. Keep rclone.conf private outside Git. Set BACKUP_DEST=vault:mailarchiver or /nas/mailarchiver and set NAS_DIR for NAS. Use a valid config file, empty for NAS. Start the optional service with the following command and check its logs. It copies existing backups on first run.
-
-
-
-    docker compose -f docker-compose.yml -f compose.remote.yml up -d remote-backup
-
-
-
-GPG · D4FE FC84 A0C6 428B 9466 CBE3 C4AC BDC0 E367 5DF2
-
-Run python3 tools/update.py to check for a release. Schedule it with --apply using cron or Task Scheduler to install automatically. Requires Python 3.12+, GnuPG and GitHub access. Updates verify the signed manifest with the pinned key. Back up first. Use only on standard Compose installations with .env. The updater rebuilds and restarts the stack and keeps the previous app and Compose file. Reapply custom overrides separately.
-
-### 1.14.1
-
-Exact IMAP literals, streaming SQLite export, smart folders and same-attachment search.
-
-### Matching a single attachment
-
-Enable Match conditions on the same attachment in advanced search to combine extension, MIME type, size and attachment name or indexed content. The attachment rules form one group at the position of the first such rule. AND, OR and NOT within this group apply to each attachment. At least one attachment must match the group. Searching for PDF and a minimum size of 10240 KiB excludes mail with only a small PDF and a large JPEG. Leave the option off for independent matches. Filters and smart folders retain this setting.
-
-IMAP restore sends the original message bytes, including line endings, after SHA-256 verification. The remote provider can still rewrite the stored copy. SQLite exports of messages over 32 MiB spool compressed data to temporary disk and write it into SQLite incrementally. Allow temporary space for the largest compressed message. SQLite row limits still apply. Smart folders travel in both directions with Light. Conflicting names receive a numeric suffix. Conversation and duplicate references from Light are remapped by the original message hash.
-
-### 1.15.0
-
-IMAP restore, smart folders, conversations, duplicates and attachments.
-
-### Restore and organize mail
-
-On the desktop, Conversations groups the whole search before pagination using Message-ID, References and In-Reply-To. Expand a row to select individual messages. Actions on all results still apply to every matching message. Grouping very large searches needs additional memory.
-
-Save a search as Group/Name to create a smart subfolder. Expand Count and edit to see its current count, reorder or rename it. Open a saved search, change the criteria and choose Use current search to update it.
-
-Restore to IMAP accepts one destination or a prefix followed by /* to recreate the visible archive tree. Use /* alone for the root. Messages in several folders can be copied to each. Original reception time falls back to the message date and finally server time. Only byte-identical copies with matching IMAP size are skipped. Providers that rewrite messages can cause duplicates. Resume IMAP in Jobs continues the saved plan after cancellation or failure. Clearing the job discards its checkpoint.
-
-In Overview, Auto-select suggests which copies to remove in a duplicate group by size, attachment count or date. Review before confirming because copies can differ. Remove attachment permanently rewrites the local EML, preserving its body and retaining shared data. Signatures can break. Export originals first. Busy parts and root messages cannot be stripped. Database space is reused internally until compaction.
-
-### 1.16.0
-
-Disk-backed conversations, IMAP restore and bulk management.
-
-### Storage, IMAP and updates
-
-Conversations uses a private temporary index on disk for message links. Only groups on the requested page are returned with their member IDs. Allow temporary space and time to scan matching headers on each page. Drag a saved search onto a group or another search to nest it. Drop it on Save search to return to the root. Counts refresh on load and every five minutes while visible.
-
-IMAP restore with /* offers the local tree or source IMAP folders, including hidden source locations. New syncs remember source paths and label names. For older messages the stored mailbox may lack the original delimiter or labels. Without IMAP data the archive path is used. Optional tolerant comparison checks Message-ID candidates and ignores line endings and changes to Received, Return-Path, Delivered-To and X-Original-To. This can skip messages differing only in those fields. Choose exact comparison for forensic copies. Neither comparison is used to authorize remote deletion.
-
-In Dashboard choose All groups to rank duplicates by size, attachment count or date, review the proposed IDs and uncheck exceptions before local deletion. Copies may differ. The viewer can remove individual attachments. The selection and results menus preview all eligible attachments of matching messages, including those unrelated to the search term. Uncheck files to keep. Each message is committed separately. Keep the tab open. Cancellation or an error does not undo prior changes. Original EMLs and signatures are affected permanently. Back up first. Original message hashes now survive migration in both directions so the same originals are recognized on reimport.
-
-Dashboard offers release files and checksums from GitHub. Request signed upgrade records only the selected version. Configure the external updater on the host if desired. It checks the latest version, signature and checksum before installation. If the latest version changes, confirm again. Back up before upgrading.
-
-Administrators only. Run on the Docker host with the correct STORAGE directory, for example python3 tools/update.py --requested ./storage/update.request

@@ -1,5 +1,14 @@
 # Mail Archiver Server
 
+## Non ancora rilasciato / Unreleased
+
+- Vista mobile: il pulsante per tornare all’elenco si chiama Indietro e anche il tasto indietro del telefono chiude l’email aperta. Il corpo dell’email non aggiunge più passi alla cronologia del browser, anche sul desktop.
+- Mobile view: the button that returns to the list is now Back, and the phone’s back button also closes the open message. The message body no longer adds browser history entries, on the desktop too.
+- Attività: pulizia automatica, per utente, delle attività completate o annullate più vecchie di 1, 7, 30 o 90 giorni. Quelle in errore restano finché non le pulisci.
+- Jobs: per-user automatic cleanup of completed or cancelled jobs older than 1, 7, 30 or 90 days. Failed jobs stay until you clear them.
+- README riorganizzati per argomento, note di versione spostate in questo file e manuali RTF rigenerati. Corretta la vecchia indicazione «senza quote disco individuali».
+- READMEs reorganized by topic, version notes moved to this file and RTF manuals regenerated. Removed the outdated “no individual disk quotas” statement.
+
 ## 1.16.0
 
 - Conversazioni su disco, ripristino IMAP e gestione massiva.
