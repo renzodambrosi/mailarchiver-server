@@ -191,11 +191,16 @@ def extraction_loop():
 
 def scheduler_loop():
     from datetime import datetime, timezone, timedelta
+    last_cleanup = 0.0
     while True:
         try:
             with db.conn() as c:
                 from . import protection
                 protection.schedule(c)
+                if time.time() - last_cleanup >= 600:
+                    last_cleanup = time.time()
+                    if n := jobs.clean_old_history(c):
+                        log.info("Old jobs removed from the list: %s", n)
                 c.execute("UPDATE accounts SET last_check_at=now() WHERE enabled AND sync_minutes>0 AND last_check_at IS NULL")
                 due=c.execute("""SELECT id,sync_days,auto_filters FROM accounts a WHERE enabled AND sync_minutes>0
                     AND (CASE WHEN auth_type='oauth2_ms' THEN oauth_enc IS NOT NULL ELSE secret_enc IS NOT NULL END)

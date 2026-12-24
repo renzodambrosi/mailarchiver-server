@@ -147,3 +147,38 @@ def enqueue_sync(c, params, *, cleanup=True):
 
 def retention_snapshot(account):
     return {key:account[key] for key in ("host","port","username","enabled","retention_days","retention_scope","retention_mode")}
+
+
+def clean_history(c, statuses, older_than_days=None) -> int:
+    """Remove finished jobs from the list. Deleting an intake would SET NULL on every
+    imported email, so linked jobs keep a stripped 'cleared' row outside history and exports."""
+    age = "" if older_than_days is None else " AND finished_at < now() - make_interval(days => %s)"
+    args = (list(statuses),) + (() if older_than_days is None else (older_than_days,))
+    n = c.execute("""UPDATE jobs SET status='cleared', params='{}', metrics='{}',
+                      log='', message=NULL, result=NULL, resume_state=NULL
+                     WHERE status = ANY(%s)""" + age, args).rowcount
+    c.execute("""DELETE FROM batch_work b USING jobs j
+                 WHERE j.id=b.job_id AND j.status='cleared'""")
+    c.execute("""DELETE FROM jobs j WHERE j.status='cleared'
+                 AND j.light_history_key IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM emails e WHERE e.intake=j.id)""")
+    return n
+
+
+def history_days(c) -> int:
+    """Days after which completed and cancelled jobs leave the list automatically (0 = never)."""
+    row = c.execute("SELECT value FROM meta WHERE key='jobs_retention'").fetchone()
+    try:
+        return max(0, min(3650, int(row["value"]))) if row else 0
+    except ValueError:
+        return 0
+
+
+def set_history_days(c, days: int):
+    c.execute("""INSERT INTO meta(key,value) VALUES('jobs_retention',%s)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (str(days),))
+
+
+def clean_old_history(c) -> int:
+    days = history_days(c)
+    return clean_history(c, ("done", "cancelled"), days) if days else 0

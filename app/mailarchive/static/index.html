@@ -225,6 +225,8 @@
   <div class="jobs-actions">
     <button id="jobs-clean-done">Pulisci completate</button>
     <button id="jobs-clean-error">Pulisci quelle in errore</button>
+    <label title="Toglie dall'elenco le attività completate o annullate più vecchie del periodo scelto. Quelle in errore restano finché non le pulisci.">Pulizia automatica delle completate
+      <select id="jobs-retention"><option value="0">Mai</option><option value="1">Dopo 1 giorno</option><option value="7">Dopo 7 giorni</option><option value="30">Dopo 30 giorni</option><option value="90">Dopo 90 giorni</option></select></label>
     <span class="hint">Toglie solo le voci dall'elenco: email, file esportati e indicizzazione non vengono toccati.
       Le attività in corso o in coda restano.</span>
   </div>

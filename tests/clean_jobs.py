@@ -24,6 +24,22 @@ def check():
             assert e.status_code==404
         else:
             raise AssertionError("Cleared job visible")
+    with db.conn() as c:
+        # Automatic cleanup: only completed/cancelled jobs older than the chosen days.
+        for status,age in (("done",10),("cancelled",10),("done",1),("error",30)):
+            c.execute("INSERT INTO jobs(type,status,finished_at) VALUES ('imap_sync',%s,now()-make_interval(days => %s))",(status,age))
+    assert web.jobs_retention()=={"days":0}
+    with db.conn() as c:
+        assert web.jobs.clean_old_history(c)==0
+    assert web.save_jobs_retention(web.JobsRetention(days=7))=={"days":7,"deleted":2}
+    assert web.jobs_retention()=={"days":7}
+    assert sorted(j["status"] for j in web.list_jobs() if j["type"]=="imap_sync")==["done","error"]
+    try:
+        web.save_jobs_retention(web.JobsRetention(days=-1))
+    except web.HTTPException as e:
+        assert e.status_code==400
+    else:
+        raise AssertionError("Negative retention accepted")
     print("Cleanup and 10000 linked emails OK")
 
 

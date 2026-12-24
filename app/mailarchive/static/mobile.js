@@ -14,7 +14,15 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
   window.addEventListener("appinstalled",()=>{install.hidden=true;});
 }
 const $=q=>document.querySelector(q), list=$("#items"), reader=$("#read");
-let page=1,seq=0;
+let page=1,seq=0,pushed=false;
+// Carica il corpo nell'iframe senza aggiungere passi alla cronologia: così il tasto indietro del telefono
+// chiude l'email invece di navigare dentro l'iframe.
+function frameGo(frame,url){try{frame.contentWindow.location.replace(url)}catch(e){frame.src=url}}
+// Torna all'elenco: indietro nella cronologia se l'email è stata aperta da qui, altrimenti toglie #mail-N.
+function closeReader(){
+  if(pushed){pushed=false;history.back();return}
+  history.replaceState(history.state,"",location.pathname+location.search);read();
+}
 async function api(url,body){
   const r=await fetch("__APP__/api/"+url,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});
   if(r.status===401) location.replace("__APP__/login?view=mobile");
@@ -76,7 +84,7 @@ async function search(n=1){
     if(current!==seq)return;
     list.textContent=data.items.length?"":"Nessun messaggio";
     for(const item of data.items){
-      const b=el("button","");b.className="item";b.onclick=()=>location.hash="mail-"+item.id;
+      const b=el("button","");b.className="item";b.onclick=()=>{pushed=true;location.hash="mail-"+item.id};
       b.append(el("time",item.date),el("b",item.from_addr||"—"),el("span",item.subject||"(senza oggetto)"));
       if(item.attachments)b.append(el("small","📎 "+item.attachments));
       list.append(b);
@@ -88,7 +96,7 @@ async function search(n=1){
 async function read(){
   const id=location.hash.match(/^#mail-(\d+)$/)?.[1];
   reader.hidden=!id;
-  const frame=$("#read iframe");frame.src="about:blank";if(!id)return;
+  const frame=$("#read iframe");frameGo(frame,"about:blank");if(!id){pushed=false;return}
   reader.scrollTop=0;$("#read h2").textContent="Caricamento…";$("#read p").textContent="";$("#files").replaceChildren();
   try{
     const msg=await api("emails/"+id);
@@ -96,7 +104,7 @@ async function read(){
     $("#read h2").textContent=msg.subject||"(senza oggetto)";
     $("#read p").textContent=msg.from_addr+" → "+msg.to_addrs+" · "+(msg.date||"");
     const thread=el("button",document.documentElement.lang==="en"?"Conversation":"Conversazione");
-    thread.onclick=()=>{location.hash="";applySaved({adv:[{field:"thread",value:String(id)}]})};
+    thread.onclick=()=>{pushed=false;history.replaceState(history.state,"",location.pathname+location.search);read();applySaved({adv:[{field:"thread",value:String(id)}]})};
     $("#files").append(thread);
     for(const part of msg.parts.filter(x=>x.is_attachment)){
       const a=el("a","📎 "+(part.filename||part.content_type));
@@ -106,13 +114,13 @@ async function read(){
       }
       $("#files").append(a);
     }
-    frame.src="__APP__/api/emails/"+id+"/html";
+    frameGo(frame,"__APP__/api/emails/"+id+"/html");
   }catch(e){$("#read h2").textContent=e.message}
 }
 $("#search").onsubmit=e=>{e.preventDefault();$("#advanced").open=false;search()};
 $("#search").onreset=()=>setTimeout(()=>{$("#advanced").open=false;search()},0);
 $("#folders").onchange=()=>search();$("#prev").onclick=()=>search(page-1);$("#next").onclick=()=>search(page+1);
-$("#back").onclick=()=>{location.hash=""};onhashchange=read;
+$("#back").onclick=closeReader;onhashchange=read;
 async function init(){
   try{
     const data=await api("folders");

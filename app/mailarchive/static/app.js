@@ -1,4 +1,7 @@
 "use strict";
+// Cambia il contenuto dell'iframe senza aggiungere passi alla cronologia del browser (il tasto indietro
+// altrimenti navigherebbe dentro l'iframe invece di lasciare la pagina).
+function frameGo(frame, url) { try { frame.contentWindow.location.replace(url); } catch (e) { frame.src = url; } }
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -486,7 +489,7 @@ async function openEmail(id) {
   $("#v-remote").classList.toggle("hidden", !!e.purged);
   $("#v-eml").href = `__APP__/api/emails/${id}/eml`;
   $("#v-src").href = `__APP__/api/emails/${id}/source`;
-  $("#v-frame").src = `__APP__/api/emails/${id}/html`;
+  frameGo($("#v-frame"), `__APP__/api/emails/${id}/html`);
   $("#v-atts").innerHTML = e.parts.filter((p) => p.is_attachment).map((p) =>
     `<a class="att" data-file="${esc(p.filename)}" data-mime="${esc(p.content_type)}" href="__APP__/api/emails/${id}/parts/${encodeURIComponent(p.path||"root")}" title="${esc(p.content_type)}">${/^image\/(jpeg|png|gif|webp|bmp|avif|x-icon)$/i.test(p.content_type)?`<img loading="lazy" alt="" style="max-width:160px;max-height:105px;display:block" src="__APP__/api/emails/${id}/parts/${encodeURIComponent(p.path||"root")}?inline=1">`:""}📎 ${esc(p.filename || "senza nome")} <small>${fmtBytes(p.size)}${p.ocr ? " · OCR" : ""}</small></a>`).join("");
   const files=e.parts.filter(p=>p.is_attachment);
@@ -528,8 +531,8 @@ function setVTab(t) {
   $("#v-locs").classList.toggle("hidden", t !== "locs");
 }
 $$(".v-tabs button").forEach((b) => b.addEventListener("click", () => setVTab(b.dataset.vt)));
-$("#v-close").addEventListener("click", () => { $("#viewer").classList.add("hidden"); $("#v-frame").src = "about:blank"; });
-$("#v-remote").addEventListener("click", () => { if (current) $("#v-frame").src = `__APP__/api/emails/${current.id}/html?remote=1`; });
+$("#v-close").addEventListener("click", () => { $("#viewer").classList.add("hidden"); frameGo($("#v-frame"), "about:blank"); });
+$("#v-remote").addEventListener("click", () => { if (current) frameGo($("#v-frame"), `__APP__/api/emails/${current.id}/html?remote=1`); });
 $("#v-del").addEventListener("click", () => current && openDelete({ email_ids: [current.id] }, "1 email"));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $("#viewer").classList.add("hidden"); $("#deldlg").classList.add("hidden"); $("#adeldlg").classList.add("hidden"); $("#syncdlg").classList.add("hidden"); $("#assigndlg").classList.add("hidden"); $("#expdlg").classList.add("hidden"); $("#fadlg").classList.add("hidden"); } });
 
@@ -1194,6 +1197,24 @@ async function cleanJobs(what) {
 }
 $("#jobs-clean-done").addEventListener("click", () => cleanJobs("done"));
 $("#jobs-clean-error").addEventListener("click", () => cleanJobs("error"));
+// Automatic removal of old completed and cancelled jobs from the list (0 = never).
+async function loadRetention() {
+  try {
+    const r = await api("__APP__/api/jobs/retention", { cache: "no-store" });
+    const select = $("#jobs-retention");
+    if (![...select.options].some(o => o.value === String(r.days))) select.add(new Option(String(r.days), String(r.days)));
+    select.value = String(r.days);
+  } catch (e) { /* the list still works without this setting */ }
+}
+$("#jobs-retention").addEventListener("change", async (event) => {
+  try {
+    const r = await api("__APP__/api/jobs/retention", { method: "POST", body: { days: Number(event.target.value) } });
+    toast(r.days ? `Pulizia automatica attiva · ${r.deleted} attività tolte dall'elenco` : "Pulizia automatica disattivata");
+    await loadJobs();
+  } catch (e) { toast(e.message, 8000); loadRetention(); }
+});
+loadRetention();
+
 
 async function loadJobs() {
   const request = ++jobsRequest;

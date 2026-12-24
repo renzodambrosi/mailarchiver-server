@@ -345,7 +345,7 @@
   "Avanti": "Next",
   "Posta · Mail Archiver": "Mail · Mail Archiver",
   "Tutte le cartelle": "All folders",
-  "← Posta": "← Mail",
+  "← Indietro": "← Back",
   "Amministratore": "Administrator",
   "Amministrazione · Mail Archiver": "Administration · Mail Archiver",
   "Disattivando l’utente chiudi le sessioni e fermi le attività. L’archivio rimane sul server.": "Disabling this user ends sessions and stops jobs. The archive stays on the server.",
@@ -432,5 +432,12 @@
   "Se hai più parti, importale insieme in una cartella. Senza data si usa la ricezione Google più recente meno 48 ore. I messaggi precedenti non saranno controllati nella sincronizzazione incrementale. Usa Tutto per verificarli.": "Import all volumes together in one folder. Without a date we use the latest Google delivery time minus 48 hours. Incremental sync skips earlier messages. Use All to check them.",
   "Importa anche le attività in sospeso senza avviarle": "Include unfinished jobs without running them",
   "Ripristina lo stato attivo dei filtri di Light": "Restore which filters were active in Light",
-  "I filtri attivi potranno eliminare messaggi locali e remoti. Le attività importate richiedono una conferma in Attività.": "Active filters may delete local and remote messages. Confirm imported tasks in Jobs."
+  "I filtri attivi potranno eliminare messaggi locali e remoti. Le attività importate richiedono una conferma in Attività.": "Active filters may delete local and remote messages. Confirm imported tasks in Jobs.",
+  "Pulizia automatica delle completate": "Automatically clear completed",
+  "Mai": "Never",
+  "Dopo 1 giorno": "After 1 day",
+  "Dopo 7 giorni": "After 7 days",
+  "Dopo 30 giorni": "After 30 days",
+  "Dopo 90 giorni": "After 90 days",
+  "Toglie dall'elenco le attività completate o annullate più vecchie del periodo scelto. Quelle in errore restano finché non le pulisci.": "Removes completed or cancelled jobs older than the chosen period from this list. Failed jobs stay until you clear them."
 }

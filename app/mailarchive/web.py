@@ -1112,18 +1112,30 @@ def jobs_clean(req: JobsClean):
     if not statuses:
         raise HTTPException(400, "valore non valido")
     with db.conn() as c:
-        # Deleting an intake would SET NULL on every imported email. Keep a
-        # stripped reference for linked messages, outside history and exports.
-        n = c.execute("""UPDATE jobs SET status='cleared', params='{}', metrics='{}',
-                          log='', message=NULL, result=NULL, resume_state=NULL
-                         WHERE status = ANY(%s)""", (list(statuses),)).rowcount
-        c.execute("""DELETE FROM batch_work b USING jobs j
-                     WHERE j.id=b.job_id AND j.status='cleared'""")
-        c.execute("""DELETE FROM jobs j WHERE j.status='cleared'
-                     AND j.light_history_key IS NULL
-                     AND NOT EXISTS (SELECT 1 FROM emails e WHERE e.intake=j.id)""")
+        n = jobs.clean_history(c, statuses)
         c.commit()
     return {"deleted": n}
+
+
+class JobsRetention(BaseModel):
+    days: int
+
+
+@app.get("/api/jobs/retention")
+def jobs_retention():
+    with db.conn() as c:
+        return {"days": jobs.history_days(c)}
+
+
+@app.post("/api/jobs/retention")
+def save_jobs_retention(req: JobsRetention):
+    if not 0 <= req.days <= 3650:
+        raise HTTPException(400, "valore non valido")
+    with db.conn() as c:
+        jobs.set_history_days(c, req.days)
+        n = jobs.clean_old_history(c)
+        c.commit()
+    return {"days": req.days, "deleted": n}
 
 
 @app.get("/api/jobs/{jid}")

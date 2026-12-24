@@ -418,5 +418,7 @@
   "Chiudere questa attività senza eseguirla?": "Close this job without running it?",
   "Percorso relativo nella cartella di importazione del server": "Relative path under the server import folder",
   "Riavviare con deduplicazione e senza pulizia IMAP automatica?": "Restart with deduplication and no automatic IMAP cleanup?",
-  "Riattivare i filtri di Light? Le regole potrebbero eliminare automaticamente email anche dal server IMAP.": "Reactivate Light filters? Rules may automatically delete messages, including on the IMAP server."
+  "Riattivare i filtri di Light? Le regole potrebbero eliminare automaticamente email anche dal server IMAP.": "Reactivate Light filters? Rules may automatically delete messages, including on the IMAP server.",
+  "Pulizia automatica attiva · ": "Automatic cleanup on · ",
+  "Pulizia automatica disattivata": "Automatic cleanup off"
 }
