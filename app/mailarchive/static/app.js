@@ -1518,23 +1518,43 @@ $("#integrity").onclick=async()=>{
   form.style.cssText="display:flex;flex-wrap:wrap;gap:12px;align-items:end;padding:12px 0";
   const hint=document.createElement("p");
   hint.textContent=t("Intervalli in ore, 0 disattiva. Il primo controllo o backup parte entro un ciclo. I backup automatici escludono le credenziali. La rotazione elimina solo le vecchie copie automatiche dopo la verifica della nuova.","Intervals in hours, 0 disables. The first run starts on the next cycle. Automatic backups exclude credentials. Only older automatic copies are removed after the new copy passes verification.");
-  const fields={backup:t("Backup ogni (ore)","Backup interval (hours)"),keep:t("Copie da tenere","Copies to keep"),verify:t("Verifica SHA-256 ogni (ore)","SHA-256 interval (hours)"),reserve:t("Spazio minimo (MiB)","Free space reserve (MiB)"),limit:t("Soglia cancellazioni automatiche per lotto","Automatic deletion limit per batch")};
+  const fields={backup:t("Backup ogni (ore)","Backup interval (hours)"),keep:t("Copie da tenere","Copies to keep"),verify:t("Verifica SHA-256 ogni (ore)","SHA-256 interval (hours)"),reserve:t("Spazio minimo (MiB)","Free space reserve (MiB)")};
   for(const [name,text] of Object.entries(fields)){
     const label=document.createElement("label"),input=document.createElement("input");
     label.textContent=text+" ";
-    Object.assign(input,{type:"number",name,required:true,min:["keep","limit"].includes(name)?1:0,max:1000000});
+    Object.assign(input,{type:"number",name,required:true,min:name==="keep"?1:0,max:1000000});
     input.style.width="8em";label.append(input);form.append(label);
   }
   const save=document.createElement("button"),status=document.createElement("output");
   save.textContent=t("Salva","Save");save.disabled=true;
   form.append(save,status);panel.append(title,hint,form);
   document.querySelector("#tab-export").prepend(panel);
+  // The deletion limit belongs with the accounts: it guards server cleanup and automatic filters.
+  const limitForm=document.createElement("form"),limitLabel=document.createElement("label"),limitInput=document.createElement("input");
+  const limitSave=document.createElement("button"),limitStatus=document.createElement("output"),limitHint=document.createElement("p");
+  limitForm.id="deletion-limit";
+  limitForm.style.cssText="display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:12px 0";
+  limitLabel.textContent=t("Massimo email da cancellare per volta","Maximum messages deleted at a time")+" ";
+  Object.assign(limitInput,{type:"number",name:"limit",required:true,min:1,max:1000000});
+  limitInput.style.width="8em";limitLabel.append(limitInput);
+  limitSave.textContent=t("Salva","Save");limitSave.disabled=true;
+  limitHint.className="hint";limitHint.style.cssText="flex-basis:100%;margin:0";
+  limitHint.textContent=t("Protezione valida per tutti gli account. Se le email da togliere dal server sono di più, la pulizia si ferma. I filtri automatici che cancellano attendono la tua conferma.","Safety limit for all accounts. If more messages would be removed from the server, cleanup stops. Automatic filters that delete wait for your confirmation.");
+  limitForm.append(limitLabel,limitSave,limitStatus,limitHint);
+  document.querySelector("#acc-table").after(limitForm);
+  // Both forms save the same settings object: change only the submitted values.
+  async function store(changes){
+    const now=await api(path),body={limit:now.limit};
+    for(const key in fields)body[key]=now[key];
+    await api(path,{method:"POST",body:Object.assign(body,changes)});
+  }
   async function refresh(){
     try{
       const data=await api(path);
       if(save.disabled){
         for(const key in fields)form.elements.namedItem(key).value=data[key];
-        save.disabled=false;
+        limitInput.value=data.limit;
+        save.disabled=limitSave.disabled=false;
       }
       banner.hidden=!data.low&&!data.alerts.length;
       summary.textContent=(data.low?t("Spazio insufficiente. ","Low disk space. "):"")+t("Attività da verificare","Jobs to review")+" ("+data.alerts.length+")";
@@ -1544,9 +1564,14 @@ $("#integrity").onclick=async()=>{
   form.onsubmit=async e=>{
     e.preventDefault();
     try{
-      const body=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)]));
-      await api(path,{method:"POST",body});status.textContent=t("Salvato","Saved");refresh();
+      await store(Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)])));status.textContent=t("Salvato","Saved");refresh();
     }catch(e){status.textContent=e.message}
+  };
+  limitForm.onsubmit=async e=>{
+    e.preventDefault();
+    try{
+      await store({limit:Number(limitInput.value)});limitStatus.textContent=t("Salvato","Saved");
+    }catch(e){limitStatus.textContent=e.message}
   };
   refresh();setInterval(refresh,60000);
 })();

@@ -4,6 +4,8 @@
 
 - Quando la pulizia IMAP o un filtro automatico supera la soglia di cancellazioni, il messaggio indica quante email ha trovato, la soglia e dove cambiarla. Un’email con più etichette Gmail conta una volta sola.
 - When IMAP cleanup or an automatic filter exceeds the deletion limit, the message shows how many messages were found, the limit and where to change it. A message with several Gmail labels counts once.
+- La soglia di cancellazioni passa da Esporta ad Account IMAP, sotto l’elenco degli account, e si chiama «Massimo email da cancellare per volta». Il valore già impostato resta valido.
+- The deletion limit moves from Export to IMAP accounts, below the account list, and is now “Maximum messages deleted at a time”. Your current value is kept.
 
 ## 1.16.1
 

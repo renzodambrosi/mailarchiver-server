@@ -194,7 +194,9 @@ Date fields without a time set From to 00:00:00 and Until to 23:59:59 in the bro
 
 ### IMAP server cleanup
 
-Cleanup stays off while the number of days is zero. It runs after a successful manual, scheduled or either sync, according to your choice, and can include messages outside the sync range, using server receipt time. Candidates are fetched in groups of up to 25 and each is verified by folder, UIDVALIDITY, UID, receipt date and remote and local hash. If rules change between queueing and execution, cleanup is skipped. Trash needs MOVE. Permanent removal needs UIDPLUS, and Gmail verifies identity and content again after moving to Trash. The summary separates moves, permanent deletions and skipped messages. **Permanent deletion can be irreversible.** Test with a disposable mailbox first and keep a separate backup. The data protection message limit stops oversized cleanups.
+Cleanup stays off while the number of days is zero. It runs after a successful manual, scheduled or either sync, according to your choice, and can include messages outside the sync range, using server receipt time. Candidates are fetched in groups of up to 25 and each is verified by folder, UIDVALIDITY, UID, receipt date and remote and local hash. If rules change between queueing and execution, cleanup is skipped. Trash needs MOVE. Permanent removal needs UIDPLUS, and Gmail verifies identity and content again after moving to Trash. The summary separates moves, permanent deletions and skipped messages. **Permanent deletion can be irreversible.** Test with a disposable mailbox first and keep a separate backup.
+
+For safety cleanup stops if the messages to remove exceed **Maximum messages deleted at a time** (100 by default), in IMAP accounts below the account list. The job log shows how many there are: raise the value to proceed, then lower it again. The limit applies to all accounts and to automatic filters that delete. The preliminary count can include messages that would later be excluded.
 
 ## Import
 
@@ -273,7 +275,6 @@ Under **Export → Data protection and schedules**, with independent settings pe
 
 - **Backups and SHA-256 checks** of messages and attachments: intervals in hours, disabled (0) by default. One maintenance task is queued at a time; intervals count from the last scheduled start. Each backup is reopened to check structure and references, which does not replace the SHA-256 check. Automatic backups exclude credentials. Only registered automatic copies beyond the configured count (3 by default) are removed after a new copy passes verification.
 - **Free space reserve** (256 MiB by default): below it, operations may stop and indexing waits. The PostgreSQL container publishes only free space in KiB to a separate volume.
-- **Message limit** (100 by default) per IMAP cleanup and per automatic batch with deletion rules. If blocked, review the jobs before proceeding manually.
 
 An import with CRC or truncation errors may have committed some messages: repair the source and retry.
 

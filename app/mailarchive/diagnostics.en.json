@@ -263,8 +263,8 @@
   "Conferma il ripristino dei filtri attivi": "Confirm restoring active filters",
   "Abilita prima l’account IMAP": "Enable the IMAP account first",
   "{} messaggi, {} nuovi. Filtri attivi ripristinati: {}. Attività sospese: {}. Account senza credenziali: {}": "{} messages, {} new. Active filters restored: {}. Jobs on hold: {}. Accounts without credentials: {}",
-  "Pulizia IMAP interrotta: {} email più vecchie di {} giorni da togliere, soglia {}. Nessuna tolta. Per procedere alza «Soglia cancellazioni automatiche per lotto» in Esporta → Protezione dati e pianificazione": "IMAP cleanup stopped: {} messages older than {} days to remove, limit {}. None removed. To proceed raise “Automatic deletion limit per batch” in Export → Data protection and schedules",
-  "Pulizia IMAP interrotta: soglia {} raggiunta, email già tolte: {}. Per procedere alza «Soglia cancellazioni automatiche per lotto» in Esporta → Protezione dati e pianificazione": "IMAP cleanup stopped: limit {} reached, messages already removed: {}. To proceed raise “Automatic deletion limit per batch” in Export → Data protection and schedules",
+  "Pulizia IMAP interrotta: {} email più vecchie di {} giorni da togliere, soglia {}. Nessuna tolta. Per procedere alza «Massimo email da cancellare per volta» in Account IMAP": "IMAP cleanup stopped: {} messages older than {} days to remove, limit {}. None removed. To proceed raise “Maximum messages deleted at a time” in IMAP accounts",
+  "Pulizia IMAP interrotta: soglia {} raggiunta, email già tolte: {}. Per procedere alza «Massimo email da cancellare per volta» in Account IMAP": "IMAP cleanup stopped: limit {} reached, messages already removed: {}. To proceed raise “Maximum messages deleted at a time” in IMAP accounts",
   "Pulizia IMAP interrotta: {}": "IMAP cleanup interrupted: {}",
-  "STOP · {} email da cancellare con i filtri, soglia {}. Controlla con Applica filtri oppure alza la soglia in Esporta → Protezione dati e pianificazione": "STOP · {} messages to delete through filters, limit {}. Review with Apply filters or raise the limit in Export → Data protection and schedules"
+  "STOP · {} email da cancellare con i filtri, soglia {}. Controlla con Applica filtri oppure alza la soglia in Account IMAP": "STOP · {} messages to delete through filters, limit {}. Review with Apply filters or raise the limit in IMAP accounts"
 }

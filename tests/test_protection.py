@@ -51,8 +51,8 @@ def test_limit_messages_in_english():
     from mailarchive import diagnostics as d
     token=d._en.set(True)
     try:
-        for key in (k for k in d._catalog if "Protezione dati" in k):
+        for key in (k for k in d._catalog if "soglia {}" in k):
             text=d.tr(key.replace("{}","101"))
-            assert "101" in text and "Export → Data protection and schedules" in text and "soglia" not in text
+            assert "101" in text and "in IMAP accounts" in text and "soglia" not in text
     finally:
         d._en.reset(token)

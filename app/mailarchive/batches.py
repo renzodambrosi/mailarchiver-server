@@ -85,7 +85,7 @@ def decide(jid,mode,token=None):
                 maximum=options(c)["limit"]
                 if amount>maximum:
                     c.execute("UPDATE jobs SET status='waiting',message=%s WHERE id=%s",
-                              (f"STOP · {amount} email da cancellare con i filtri, soglia {maximum}. Controlla con Applica filtri oppure alza la soglia in Esporta → Protezione dati e pianificazione",jid))
+                              (f"STOP · {amount} email da cancellare con i filtri, soglia {maximum}. Controlla con Applica filtri oppure alza la soglia in Account IMAP",jid))
                     return {"ok":False}
             if mode=="preview":
                 names={a["id"]:a["name"] for a in c.execute("SELECT id,name FROM accounts")}

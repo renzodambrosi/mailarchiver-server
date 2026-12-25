@@ -736,7 +736,7 @@ def retain(ctx, r, acc, targets, trash):
             (acc["id"],limit,[f["raw"] for f in targets])).fetchone()["n"]
     if candidates>maximum:
         raise ValueError(f"{candidates} email più vecchie di {acc['retention_days']} giorni da togliere, soglia {maximum}. Nessuna tolta. "
-                         "Per procedere alza «Soglia cancellazioni automatiche per lotto» in Esporta → Protezione dati e pianificazione")
+                         "Per procedere alza «Massimo email da cancellare per volta» in Account IMAP")
     count = skipped = 0
     for folder in targets:
         name = folder["raw"]
@@ -758,7 +758,7 @@ def retain(ctx, r, acc, targets, trash):
                 break
             if count+len(rows)>maximum:
                 raise ValueError(f"soglia {maximum} raggiunta, email già tolte: {count}. "
-                                 "Per procedere alza «Soglia cancellazioni automatiche per lotto» in Esporta → Protezione dati e pianificazione")
+                                 "Per procedere alza «Massimo email da cancellare per volta» in Account IMAP")
             last = rows[-1]["uid"]
             fields="(UID INTERNALDATE BODY.PEEK[] X-GM-MSGID)" if r.is_gmail else "(UID INTERNALDATE BODY.PEEK[])"
             responses={}

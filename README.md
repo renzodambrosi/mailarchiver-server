@@ -194,7 +194,9 @@ Quando lasci un campo data senza ora, Da assume 00:00:00 e Fino a 23:59:59 nel f
 
 ### Pulizia del server IMAP
 
-La pulizia è disattivata finché il numero di giorni è zero. Agisce dopo una sincronizzazione riuscita, manuale, programmata o entrambe secondo la scelta, anche sulle email fuori dall’intervallo, usando la data di ricezione sul server. Confronta i candidati in gruppi di massimo 25 e verifica per ciascuno cartella, UIDVALIDITY, UID, data di ricezione e hash remoto e locale. Se le regole cambiano tra accodamento ed esecuzione la pulizia viene saltata. Per il cestino serve MOVE. L’eliminazione definitiva richiede UIDPLUS e su Gmail verifica di nuovo identità e contenuto dopo lo spostamento nel cestino. Il riepilogo distingue spostamenti, eliminazioni definitive e messaggi saltati. **Una cancellazione definitiva può essere irreversibile.** Prova prima con una casella di test e tieni un backup separato. La soglia di messaggi della protezione dati ferma le pulizie troppo grandi.
+La pulizia è disattivata finché il numero di giorni è zero. Agisce dopo una sincronizzazione riuscita, manuale, programmata o entrambe secondo la scelta, anche sulle email fuori dall’intervallo, usando la data di ricezione sul server. Confronta i candidati in gruppi di massimo 25 e verifica per ciascuno cartella, UIDVALIDITY, UID, data di ricezione e hash remoto e locale. Se le regole cambiano tra accodamento ed esecuzione la pulizia viene saltata. Per il cestino serve MOVE. L’eliminazione definitiva richiede UIDPLUS e su Gmail verifica di nuovo identità e contenuto dopo lo spostamento nel cestino. Il riepilogo distingue spostamenti, eliminazioni definitive e messaggi saltati. **Una cancellazione definitiva può essere irreversibile.** Prova prima con una casella di test e tieni un backup separato.
+
+Per sicurezza la pulizia si ferma se le email da togliere superano **Massimo email da cancellare per volta** (100 iniziali), in Account IMAP sotto l’elenco degli account. Il registro dell’attività indica quante sono: per procedere alza il valore e poi riportalo basso. Il limite vale per tutti gli account e per i filtri automatici che cancellano. Il conteggio preventivo può includere messaggi poi esclusi.
 
 ## Importazione
 
@@ -273,7 +275,6 @@ In **Esporta → Protezione dati e pianificazione**, con impostazioni indipenden
 
 - **Backup e verifica SHA-256** di messaggi e allegati: intervalli in ore, inizialmente disattivati (0). Il programma accoda una attività alla volta; gli intervalli decorrono dall’ultimo avvio programmato. Ogni backup viene riaperto per controllarne struttura e riferimenti, senza sostituire la verifica SHA-256. I backup automatici escludono le credenziali. Dopo la verifica di una nuova copia vengono rimosse solo le copie automatiche registrate in eccesso (3 da conservare inizialmente).
 - **Riserva di spazio** (256 MiB iniziali): sotto questa soglia le operazioni controllate possono fermarsi e l’indicizzazione attende. Il container PostgreSQL comunica solo lo spazio libero in KiB tramite un volume separato.
-- **Soglia di messaggi** (100 iniziali) per ogni pulizia IMAP e per i lotti con eliminazioni automatiche. Se la soglia è superata controlla le attività prima di procedere a mano.
 
 Un’importazione con errori CRC o troncamenti può aver già salvato alcuni messaggi: correggi la sorgente e riprova.
 
