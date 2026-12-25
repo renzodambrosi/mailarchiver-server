@@ -540,8 +540,46 @@ def takeout_canonical(raw: bytes) -> bytes:
     return b"\n".join(keep)+sep+re.sub(rb"(?m)^>+(?=From )",b"",body).rstrip(b"\n")
 
 
+def takeout_lossy(raw: bytes) -> bytes:
+    """What Takeout exports for bytes that are not valid UTF-8: U+FFFD, however many per sequence."""
+    return re.sub("\ufffd+","\ufffd",raw.decode("utf-8","replace")).encode()
+
+
+def refresh_text(cur, email_id: int, root: ms.Node):
+    """Recompute headers, body and search text after recovering characters Takeout had destroyed."""
+    hdr=root.hdr
+    plain,html=body_nodes(root)
+    text=ms.text_of(plain) if plain is not None else ""
+    if html is not None and not text.strip():
+        text=html_to_text(ms.text_of(html))
+    text=text.replace("\x00","")
+    nodes=list(root.walk())
+    names=", ".join(n.filename or f"senza-nome.{n.content_type.split('/')[-1]}" for n in nodes if n.is_attachment)
+    subject=ms.hdecode(hdr.get("Subject"))
+    people=[fmt_addrs(hdr.get_all(k) or []) for k in ("From","To","Cc","Bcc","Reply-To")]
+    cur.execute("""UPDATE emails SET subject=%s,from_addr=%s,to_addrs=%s,cc_addrs=%s,bcc_addrs=%s,reply_to=%s,
+        attachments=%s,body_text=%s,tsv=setweight(safe_tsv(%s),'A') || setweight(safe_tsv(%s),'B')
+        || setweight(safe_tsv(%s),'B') || setweight(safe_tsv(left(%s,%s)),'C'),body_tsv=safe_tsv(left(%s,%s)) WHERE id=%s""",
+        (subject,*people,names,text,subject," ".join(people),names,text,TSV_MAX,text,TSV_MAX,email_id))
+    for n in nodes:
+        cur.execute("UPDATE mime_parts SET filename=%s WHERE email_id=%s AND path=%s",(n.filename,email_id,n.path))
+        if n.kind!="leaf":
+            continue
+        if n is plain or n is html:
+            part=ms.text_of(n)
+            if n.content_type=="text/html":
+                part=html_to_text(part)
+            cur.execute("UPDATE mime_parts SET text_content=%s WHERE email_id=%s AND path=%s",
+                        (part.replace("\x00",""),email_id,n.path))
+        elif takeout_lossy(n.body)!=n.body:
+            cur.execute("UPDATE mime_parts SET extract_status='pending' WHERE email_id=%s AND path=%s AND extract_status='done'",
+                        (email_id,n.path))
+
+
 def adopt_original(cur, email_id: int, raw: bytes) -> bool:
     """Replace a Takeout copy with the server's exact bytes, only if nothing else differs.
+
+    Takeout also turns bytes that are not UTF-8 into U+FFFD: the original gets those characters back.
 
     Runs in the caller's transaction, which must be rolled back when it returns False.
     MIME rows are updated in place, so extracted text, OCR and folders are kept."""
@@ -550,7 +588,11 @@ def adopt_original(cur, email_id: int, raw: bytes) -> bool:
     if not row or cur.execute("SELECT 1 FROM emails WHERE raw_sha256=%s",(digest,)).fetchone():
         return False
     old=load_raw(cur,email_id)
-    if sha256(old)!=row["raw_sha256"] or takeout_canonical(old)!=takeout_canonical(raw):
+    if sha256(old)!=row["raw_sha256"]:
+        return False
+    ours,theirs=takeout_canonical(old),takeout_canonical(raw)
+    lossy=ours!=theirs
+    if lossy and (takeout_lossy(theirs)==theirs or takeout_lossy(ours)!=takeout_lossy(theirs)):
         return False
     root=ms.parse(raw)
     nodes={n.path:n for n in root.walk()}
@@ -574,6 +616,8 @@ def adopt_original(cur, email_id: int, raw: bytes) -> bool:
             (n.header_raw,n.sep,n.lead,n.preamble if n.kind=="multipart" else None,
              n.tail if n.kind=="multipart" else None,body,blob,enc,size,p["id"]))
     cur.execute("UPDATE emails SET raw_sha256=%s,raw_size=%s,raw_fallback=NULL WHERE id=%s",(digest,len(raw),email_id))
+    if lossy:
+        refresh_text(cur,email_id,root)
     from .archive import gc_blobs
     gc_blobs(cur,[p["blob_sha256"] for p in parts]+[fallback])
     return verify_email(cur,email_id)

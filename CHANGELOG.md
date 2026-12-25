@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.16.6
+
+- La pulizia IMAP recupera dal server le lettere accentate che Google Takeout ha sostituito con � nelle vecchie email: prima salva l’originale e aggiorna testo e ricerca, poi cancella. Finora queste email venivano saltate.
+- IMAP cleanup recovers from the server the accented letters Google Takeout replaced with � in old messages: it first stores the original and updates text and search, then deletes. Until now these messages were skipped.
+
 ## 1.16.5
 
 - Il registro spiega perché la pulizia IMAP salta un’email già mentre lavora, e i totali restano anche se annulli l’attività.
