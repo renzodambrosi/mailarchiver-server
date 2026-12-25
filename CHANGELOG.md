@@ -1,6 +1,6 @@
 # Mail Archiver Server
 
-## Non ancora rilasciato / Unreleased
+## 1.16.3
 
 - Attività mostra l’avanzamento reale quando pulisce o cancella email dal server IMAP: email controllate, email tolte e percentuale. Prima la barra restava ferma fino alla fine.
 - Jobs shows real progress while cleaning or deleting messages on the IMAP server: messages checked, messages removed and percentage. The bar used to stand still until the end.
