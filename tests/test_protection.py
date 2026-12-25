@@ -56,3 +56,17 @@ def test_limit_messages_in_english():
             assert "101" in text and "in IMAP accounts" in text and "soglia" not in text
     finally:
         d._en.reset(token)
+
+
+def test_deletion_progress_in_english():
+    from mailarchive import diagnostics as d
+    token=d._en.set(True)
+    try:
+        assert d.tr("Pulizia IMAP: 25/3200 email controllate, 24 tolte dal server")=="IMAP cleanup: 25/3200 messages checked, 24 removed from server"
+        assert d.tr("Pulizia IMAP: 3200 email più vecchie di 365 giorni da controllare")=="IMAP cleanup: 3200 messages older than 365 days to check"
+        assert d.tr("Cartella 1/2: 5/9 email confrontate con l’archivio")=="Folder 1/2: 5/9 messages compared with the archive"
+        assert d.tr("Cartella 1/2: 100/900 email tolte dal server")=="Folder 1/2: 100/900 messages removed from server"
+        assert d.tr("Cartella 1/1: 5/9 email eliminate dal cestino")=="Folder 1/1: 5/9 messages deleted from Trash"
+        assert d.tr("Cartella 1/2: ricerca delle email sul server")=="Folder 1/2: finding messages on the server"
+    finally:
+        d._en.reset(token)

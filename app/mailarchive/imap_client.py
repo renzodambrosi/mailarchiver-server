@@ -576,9 +576,9 @@ def delete_job(ctx: JobCtx):
         if not dry and mode == "trash" and not trash:
             raise RuntimeError("cartella Cestino non trovata sul server: usa la modalità 'definitiva'")
 
-        ctx.update(total=len(scan), progress=0, force=True)
         for fi, f in enumerate(scan):
-            ctx.check_cancel()
+            step=f"Cartella {fi+1}/{len(scan)}: "
+            ctx.update(total=len(scan),progress=fi,message=step+"ricerca delle email sul server",force=True)
             uv = r.select(f["raw"], readonly=True)
             cand: set[int] = set()
             if p.get("date_from") or p.get("date_to"):
@@ -610,14 +610,17 @@ def delete_job(ctx: JobCtx):
                 if k["folder"] == f["raw"] and k["uidvalidity"] == uv:
                     cand.add(k["uid"])
             if not cand:
-                ctx.update(progress=fi + 1)
                 continue
 
             matches = []  # (uid, email_id, gm_msgid)
             cand_l = sorted(cand)
             items = "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]" + (" X-GM-MSGID)" if r.is_gmail else ")")
+            seen=0
             for i in range(0, len(cand_l), 500):
                 for it in r.fetch(cand_l[i:i + 500], items):
+                    ctx.update(total=len(cand_l),progress=min(seen,len(cand_l)),
+                               message=step+f"{seen}/{len(cand_l)} email confrontate con l’archivio")
+                    seen+=1
                     hdr = (it["body"] or b"").decode("utf-8", "replace")
                     mm = re.search(r"(?is)message-id:\s*(.*?)\s*$", hdr)
                     mid = normalize_msgid(mm.group(1)) if mm else None
@@ -629,7 +632,6 @@ def delete_job(ctx: JobCtx):
                         if h in by_sha:
                             matches.append((it["uid"], by_sha[h], it["gm_msgid"]))
             if not matches:
-                ctx.update(progress=fi + 1)
                 continue
             result["folders"][f["name"]] = len(matches)
             result["matched"] += len(matches)
@@ -637,18 +639,11 @@ def delete_job(ctx: JobCtx):
             ctx.log(f"{f['name']}: {len(matches)} messaggi corrispondenti all'archivio")
 
             if not dry:
-                deleted = _do_delete(r, f, trash, matches, mode, ctx, uv)
+                deleted = _do_delete(r, f, trash, matches, mode, ctx, uv, step)
                 result["deleted"] += deleted
-                with db.conn() as c:
-                    c.execute(
-                        """UPDATE email_locations SET remote_deleted_at=now()
-                           WHERE account_id=%s AND folder=%s AND uid = ANY(%s)""",
-                        (acc["id"], f["raw"], [m[0] for m in matches]),
-                    )
-                    c.commit()
-            ctx.update(progress=fi + 1)
     finally:
         r.close()
+    ctx.update(total=len(scan),progress=len(scan),force=True)
     result["emails_found"] = len(matched_emails)
     result["emails_not_found"] = len(targets) - len(matched_emails)
     if delete_local and not dry and matched_emails:
@@ -672,7 +667,7 @@ def delete_job(ctx: JobCtx):
     return result, msg
 
 
-def _do_delete(r, f, trash, matches, mode, ctx, expected_uv):
+def _do_delete(r, f, trash, matches, mode, ctx, expected_uv, step=""):
     if not expected_uv or r.select(f["raw"], readonly=False)!=expected_uv:
         raise RuntimeError("UIDVALIDITY cambiata, cancellazione sospesa")
     if mode not in ("trash","permanent"):
@@ -694,7 +689,7 @@ def _do_delete(r, f, trash, matches, mode, ctx, expected_uv):
         command("EXPUNGE",ids)
 
     for i in range(0,len(matches),100):
-        ctx.check_cancel()
+        ctx.update(total=len(matches),progress=i,message=step+f"{i}/{len(matches)} email tolte dal server",force=True)
         batch=matches[i:i+100]
         uidset=",".join(str(item[0]) for item in batch)
         with db.conn() as c,c.cursor() as cur:
@@ -706,9 +701,15 @@ def _do_delete(r, f, trash, matches, mode, ctx, expected_uv):
                 command("MOVE",uidset,imap_quote(trash["raw"]))
             else:
                 remove(uidset)
+            # Record each batch at once, so cancelling keeps what was already removed.
+            cur.execute("""UPDATE email_locations SET remote_deleted_at=now()
+                           WHERE account_id=%s AND folder=%s AND uid=ANY(%s)""",
+                        (int(ctx.params["account_id"]),f["raw"],[m[0] for m in batch]))
+            c.commit()
     if mode=="permanent" and r.is_gmail:
         r.select(trash["raw"],readonly=False)
-        for _,_,gmail_id in matches:
+        for n,(_,_,gmail_id) in enumerate(matches):
+            ctx.update(total=len(matches),progress=n,message=step+f"{n}/{len(matches)} email eliminate dal cestino")
             found=r.uid_search(None,"X-GM-MSGID",str(gmail_id))
             if len(found)!=1:
                 raise RuntimeError("Messaggio Gmail non identificabile nel cestino")
@@ -737,7 +738,19 @@ def retain(ctx, r, acc, targets, trash):
     if candidates>maximum:
         raise ValueError(f"{candidates} email più vecchie di {acc['retention_days']} giorni da togliere, soglia {maximum}. Nessuna tolta. "
                          "Per procedere alza «Massimo email da cancellare per volta» in Account IMAP")
-    count = skipped = 0
+    count = skipped = done = 0
+
+    def report(force=False):
+        ctx.messages=done
+        ctx.update(total=candidates,progress=min(done,candidates),force=force,
+                   message=f"Pulizia IMAP: {done}/{candidates} email controllate, {count} tolte dal server")
+
+    if candidates:
+        # New phase: rates and remaining time must not include the sync.
+        ctx.started=time.monotonic()
+        ctx.bytes=0
+        ctx.log(f"Pulizia IMAP: {candidates} email più vecchie di {acc['retention_days']} giorni da controllare")
+        report(True)
     for folder in targets:
         name = folder["raw"]
         if (trash and name == trash["raw"]) or {"\\drafts","\\trash"} & {flag.lower() for flag in folder.get("flags",())}:
@@ -764,8 +777,10 @@ def retain(ctx, r, acc, targets, trash):
             responses={}
             for item in r.fetch([row["uid"] for row in rows],fields):
                 responses.setdefault(item["uid"],[]).append(item)
+                ctx.bytes+=len(item["body"] or b"")
             for row in rows:
-                ctx.check_cancel()
+                report()
+                done+=1
                 skipped+=1
                 uid = row["uid"]
                 got = responses.get(uid,[])
@@ -812,6 +827,9 @@ def retain(ctx, r, acc, targets, trash):
                     count+=1
                     skipped-=1
                     ctx.retained=(count,skipped)
+    if candidates:
+        report(True)
+        ctx.update(progress=candidates,force=True)
     return count, skipped
 
 
