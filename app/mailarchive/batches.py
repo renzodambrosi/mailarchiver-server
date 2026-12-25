@@ -82,8 +82,10 @@ def decide(jid,mode,token=None):
             if mode=="automatic":
                 from .protection import options
                 amount=sum(len(g["ids"]) for g in groups if any(a["type"] in ("adel","del") for a in g["rule"]["actions"]))
-                if amount>options(c)["limit"]:
-                    c.execute("UPDATE jobs SET status='waiting',message='STOP · Automatic deletion limit' WHERE id=%s",(jid,))
+                maximum=options(c)["limit"]
+                if amount>maximum:
+                    c.execute("UPDATE jobs SET status='waiting',message=%s WHERE id=%s",
+                              (f"STOP · {amount} email da cancellare con i filtri, soglia {maximum}. Controlla con Applica filtri oppure alza la soglia in Esporta → Protezione dati e pianificazione",jid))
                     return {"ok":False}
             if mode=="preview":
                 names={a["id"]:a["name"] for a in c.execute("SELECT id,name FROM accounts")}

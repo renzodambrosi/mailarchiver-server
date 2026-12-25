@@ -41,7 +41,18 @@ def test_guard(monkeypatch):
     monkeypatch.setattr(im.db,"conn",lambda:db)
     db.__enter__.return_value.execute.return_value.fetchone.side_effect=[None,dict(n=101)]
     remote=Mock(is_gmail=False,caps={"MOVE"})
-    with pytest.raises(ValueError,match="deletion limit"):
+    with pytest.raises(ValueError,match="^101 email più vecchie di 10 giorni da togliere, soglia 100[.] Nessuna tolta"):
         im.retain(Mock(),remote,dict(id=1,retention_mode="trash",retention_days=10),
                   [dict(raw="Inbox")],dict(raw="Trash"))
     remote.select.assert_not_called()
+
+
+def test_limit_messages_in_english():
+    from mailarchive import diagnostics as d
+    token=d._en.set(True)
+    try:
+        for key in (k for k in d._catalog if "Protezione dati" in k):
+            text=d.tr(key.replace("{}","101"))
+            assert "101" in text and "Export → Data protection and schedules" in text and "soglia" not in text
+    finally:
+        d._en.reset(token)

@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## Non ancora rilasciato / Unreleased
+
+- Quando la pulizia IMAP o un filtro automatico supera la soglia di cancellazioni, il messaggio indica quante email ha trovato, la soglia e dove cambiarla. Un’email con più etichette Gmail conta una volta sola.
+- When IMAP cleanup or an automatic filter exceeds the deletion limit, the message shows how many messages were found, the limit and where to change it. A message with several Gmail labels counts once.
+
 ## 1.16.1
 
 - Vista mobile: il pulsante per tornare all’elenco si chiama Indietro e anche il tasto indietro del telefono chiude l’email aperta. Il corpo dell’email non aggiunge più passi alla cronologia del browser, anche sul desktop.

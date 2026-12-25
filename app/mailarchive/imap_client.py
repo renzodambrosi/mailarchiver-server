@@ -336,7 +336,7 @@ def sync_job(ctx: JobCtx):
     new = dup = err = 0
     processed = 0
     cleaned = skipped = failed_exchange = 0
-    warning=""
+    warning=detail=""
     ctx.on_resume=r.resume
     try:
         if ctx.params.get("reconcile"):
@@ -454,17 +454,18 @@ def sync_job(ctx: JobCtx):
                 cleaned,skipped=getattr(ctx,"retained",(0,0))
                 skipped+=1
                 warning="Pulizia IMAP interrotta"
-                ctx.log(f"{warning}: {exc}")
+                detail=f"{warning}: {exc}"
+                ctx.log(detail)
         with db.conn() as c:
             if not err and not dt_to:
                 c.execute("UPDATE accounts SET sync_cursor=%s,last_sync_at=now(),last_error=NULL WHERE id=%s",(sync_start,acc["id"]))
             if failed_exchange:
-                warning=f"Exchange: {failed_exchange} messaggi da ritentare"
+                warning=detail=f"Exchange: {failed_exchange} messaggi da ritentare"
                 ctx.log(warning)
                 if failed_exchange>20:
                     ctx.log(f"Exchange: altri {failed_exchange-20} avvisi omessi")
             if warning:
-                c.execute("UPDATE accounts SET last_error=%s WHERE id=%s",(warning,acc["id"]))
+                c.execute("UPDATE accounts SET last_error=%s WHERE id=%s",((detail or warning)[:1000],acc["id"]))
             c.commit()
     except Exception as e:
         with db.conn() as c:
@@ -730,11 +731,12 @@ def retain(ctx, r, acc, targets, trash):
     from .protection import options
     with db.conn() as c:
         maximum=options(c)["limit"]
-        candidates=c.execute("""SELECT count(*) n FROM email_locations l JOIN emails e ON e.id=l.email_id
+        candidates=c.execute("""SELECT count(DISTINCT (l.folder,l.uidvalidity,l.uid)) n FROM email_locations l JOIN emails e ON e.id=l.email_id
             WHERE l.account_id=%s AND l.internal_date<%s AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL AND l.folder=ANY(%s)""",
             (acc["id"],limit,[f["raw"] for f in targets])).fetchone()["n"]
     if candidates>maximum:
-        raise ValueError("Automatic deletion limit")
+        raise ValueError(f"{candidates} email più vecchie di {acc['retention_days']} giorni da togliere, soglia {maximum}. Nessuna tolta. "
+                         "Per procedere alza «Soglia cancellazioni automatiche per lotto» in Esporta → Protezione dati e pianificazione")
     count = skipped = 0
     for folder in targets:
         name = folder["raw"]
@@ -755,7 +757,8 @@ def retain(ctx, r, acc, targets, trash):
             if not rows:
                 break
             if count+len(rows)>maximum:
-                raise ValueError("Automatic deletion limit")
+                raise ValueError(f"soglia {maximum} raggiunta, email già tolte: {count}. "
+                                 "Per procedere alza «Soglia cancellazioni automatiche per lotto» in Esporta → Protezione dati e pianificazione")
             last = rows[-1]["uid"]
             fields="(UID INTERNALDATE BODY.PEEK[] X-GM-MSGID)" if r.is_gmail else "(UID INTERNALDATE BODY.PEEK[])"
             responses={}
