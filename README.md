@@ -196,6 +196,8 @@ Quando lasci un campo data senza ora, Da assume 00:00:00 e Fino a 23:59:59 nel f
 
 La pulizia è disattivata finché il numero di giorni è zero. Agisce dopo una sincronizzazione riuscita, manuale, programmata o entrambe secondo la scelta, anche sulle email fuori dall’intervallo, usando la data di ricezione sul server. Confronta i candidati in gruppi di massimo 25 e verifica per ciascuno cartella, UIDVALIDITY, UID, data di ricezione e hash remoto e locale. Se le regole cambiano tra accodamento ed esecuzione la pulizia viene saltata. Per il cestino serve MOVE. L’eliminazione definitiva richiede UIDPLUS e su Gmail verifica di nuovo identità e contenuto dopo lo spostamento nel cestino. Il riepilogo distingue spostamenti, eliminazioni definitive e messaggi saltati. **Una cancellazione definitiva può essere irreversibile.** Prova prima con una casella di test e tieni un backup separato.
 
+Se la copia in archivio arriva da Google Takeout e differisce da quella sul server solo per fine riga, intestazioni X-GM-THRID e X-Gmail-Labels e marcatura mbox, prima della cancellazione viene sostituita con l’originale esatto del server; testi estratti, OCR e cartelle restano. Con qualsiasi altra differenza l’email resta sul server.
+
 Per sicurezza la pulizia si ferma se le email da togliere superano **Massimo email da cancellare per volta** (100 iniziali), in Account IMAP sotto l’elenco degli account. Il registro dell’attività indica quante sono: per procedere alza il valore e poi riportalo basso. Il limite vale per tutti gli account e per i filtri automatici che cancellano. Il conteggio preventivo può includere messaggi poi esclusi.
 
 ## Importazione

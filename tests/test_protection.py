@@ -39,12 +39,17 @@ def test_guard(monkeypatch):
     from mailarchive import imap_client as im
     db=MagicMock()
     monkeypatch.setattr(im.db,"conn",lambda:db)
-    db.__enter__.return_value.execute.return_value.fetchone.side_effect=[None,dict(n=101)]
+    db.__enter__.return_value.execute.return_value.fetchone.side_effect=[None]
+    db.__enter__.return_value.execute.return_value.fetchall.return_value=[dict(uid=i) for i in range(1,111)]
     remote=Mock(is_gmail=False,caps={"MOVE"})
+    remote.select.return_value=7
+    remote.uid_search.return_value=range(10,500)  # UIDs 1-9 are gone from the server
     with pytest.raises(ValueError,match="^101 email più vecchie di 10 giorni da togliere, soglia 100[.] Nessuna tolta"):
         im.retain(Mock(),remote,dict(id=1,retention_mode="trash",retention_days=10),
                   [dict(raw="Inbox")],dict(raw="Trash"))
-    remote.select.assert_not_called()
+    remote.select.assert_called_once_with("Inbox",readonly=True)
+    remote.fetch.assert_not_called()
+    remote.M.uid.assert_not_called()
 
 
 def test_limit_messages_in_english():
@@ -62,7 +67,9 @@ def test_deletion_progress_in_english():
     from mailarchive import diagnostics as d
     token=d._en.set(True)
     try:
-        assert d.tr("Pulizia IMAP: 25/3200 email controllate, 24 tolte dal server")=="IMAP cleanup: 25/3200 messages checked, 24 removed from server"
+        assert d.tr("Pulizia IMAP: 25/3200 email controllate, 24 tolte dal server, 1 saltate")=="IMAP cleanup: 25/3200 messages checked, 24 removed from server, 1 skipped"
+        assert d.tr("Pulizia IMAP: 9 email archiviate non visibili sul server, ignorate")=="IMAP cleanup: 9 archived messages not visible on the server, ignored"
+        assert d.tr("Pulizia IMAP: 2 saltate, contenuto diverso dalla copia in archivio. ID archivio: 4, 7")=="IMAP cleanup: 2 skipped, content differs from the archived copy. Archive IDs: 4, 7"
         assert d.tr("Pulizia IMAP: 3200 email più vecchie di 365 giorni da controllare")=="IMAP cleanup: 3200 messages older than 365 days to check"
         assert d.tr("Cartella 1/2: 5/9 email confrontate con l’archivio")=="Folder 1/2: 5/9 messages compared with the archive"
         assert d.tr("Cartella 1/2: 100/900 email tolte dal server")=="Folder 1/2: 100/900 messages removed from server"

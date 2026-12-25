@@ -80,12 +80,12 @@ def test_gmail_retention(monkeypatch,changed):
     db=MagicMock()
     monkeypatch.setattr(im.db,"conn",lambda:db)
     monkeypatch.setattr(im,"verify_email",lambda *a:True)
-    db.__enter__.return_value.execute.return_value.fetchone.side_effect=[None,dict(n=1)]
+    db.__enter__.return_value.execute.return_value.fetchone.side_effect=[None]
     db.__enter__.return_value.execute.return_value.fetchall.side_effect=[
-        [dict(uid=12,id=3,raw_sha256=hashlib.sha256(b"mail").hexdigest())],[]]
+        [dict(uid=12)],[dict(uid=12,id=3,raw_sha256=hashlib.sha256(b"mail").hexdigest())]]
     remote=MagicMock(is_gmail=True,caps={"MOVE","UIDPLUS"})
     remote.select.return_value=7
-    remote.uid_search.return_value=[41]
+    remote.uid_search.side_effect=lambda _,key,*a:[12] if key=="BEFORE" else [41]
     remote.M.uid.return_value=("OK",[])
     remote.fetch.side_effect=[[dict(uid=uid,body=b"x" if changed==name else b"mail",
         gm_msgid=123,internal_date=datetime(2001,1,1,tzinfo=timezone.utc))]

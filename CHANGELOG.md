@@ -1,5 +1,14 @@
 # Mail Archiver Server
 
+## 1.16.4
+
+- La pulizia IMAP funziona anche per le email importate prima da Google Takeout: se differiscono solo per le modifiche di Takeout, l’archivio salva l’originale esatto del server e poi lo cancella.
+- IMAP cleanup also works for messages first imported from Google Takeout: if they differ only by what Takeout alters, the archive stores the exact server original and then deletes it.
+- La pulizia IMAP chiede prima al server quali email ha ancora: quelle non più visibili non vengono controllate né contate nella soglia.
+- IMAP cleanup first asks the server which messages it still has: those no longer visible are neither checked nor counted towards the limit.
+- L’avanzamento indica quante email vengono saltate e il registro spiega il motivo, con alcuni ID di esempio.
+- Progress shows how many messages are skipped and the job log explains why, with a few sample IDs.
+
 ## 1.16.3
 
 - Attività mostra l’avanzamento reale quando pulisce o cancella email dal server IMAP: email controllate, email tolte e percentuale. Prima la barra restava ferma fino alla fine.

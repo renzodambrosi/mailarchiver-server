@@ -527,6 +527,58 @@ def verify_email(cur, email_id: int) -> bool:
         return False
 
 
+def takeout_canonical(raw: bytes) -> bytes:
+    """Message without what Google Takeout alters: line endings, its two headers and mbox quoting."""
+    head,sep,body=raw.replace(b"\r\n",b"\n").partition(b"\n\n")
+    keep=[]
+    skip=False
+    for line in head.split(b"\n"):
+        if not line.startswith((b" ",b"\t")):
+            skip=line.partition(b":")[0].strip().lower() in (b"x-gm-thrid",b"x-gmail-labels")
+        if not skip:
+            keep.append(line)
+    return b"\n".join(keep)+sep+re.sub(rb"(?m)^>+(?=From )",b"",body).rstrip(b"\n")
+
+
+def adopt_original(cur, email_id: int, raw: bytes) -> bool:
+    """Replace a Takeout copy with the server's exact bytes, only if nothing else differs.
+
+    Runs in the caller's transaction, which must be rolled back when it returns False.
+    MIME rows are updated in place, so extracted text, OCR and folders are kept."""
+    digest=sha256(raw)
+    row=cur.execute("SELECT raw_sha256 FROM emails WHERE id=%s AND purged_at IS NULL FOR UPDATE",(email_id,)).fetchone()
+    if not row or cur.execute("SELECT 1 FROM emails WHERE raw_sha256=%s",(digest,)).fetchone():
+        return False
+    old=load_raw(cur,email_id)
+    if sha256(old)!=row["raw_sha256"] or takeout_canonical(old)!=takeout_canonical(raw):
+        return False
+    root=ms.parse(raw)
+    nodes={n.path:n for n in root.walk()}
+    parts=cur.execute("SELECT id,path,kind,blob_sha256 FROM mime_parts WHERE email_id=%s",(email_id,)).fetchall()
+    if root.render()!=raw or {(p["path"],p["kind"]) for p in parts}!={(n.path,n.kind) for n in nodes.values()}:
+        return False
+    fallback=cur.execute("SELECT raw_fallback FROM emails WHERE id=%s",(email_id,)).fetchone()["raw_fallback"]
+    cur.execute("DELETE FROM mime_body_chunks WHERE email_id=%s",(email_id,))
+    for p in parts:
+        n=nodes[p["path"]]
+        blob=enc=body=size=None
+        if n.kind=="leaf":
+            size=len(n.decoded())
+            comp=ms.compact_leaf(n.body,n.cte) if len(n.body)>=INLINE_MAX else None
+            if comp:
+                blob,enc=_put_blob(cur,comp[0]),Jsonb(comp[1])
+            else:
+                body=n.body
+        cur.execute("""UPDATE mime_parts SET header_raw=%s,sep=%s,lead=%s,preamble=%s,tail=%s,body_raw=%s,
+            blob_sha256=%s,enc_params=%s,size=%s WHERE id=%s""",
+            (n.header_raw,n.sep,n.lead,n.preamble if n.kind=="multipart" else None,
+             n.tail if n.kind=="multipart" else None,body,blob,enc,size,p["id"]))
+    cur.execute("UPDATE emails SET raw_sha256=%s,raw_size=%s,raw_fallback=NULL WHERE id=%s",(digest,len(raw),email_id))
+    from .archive import gc_blobs
+    gc_blobs(cur,[p["blob_sha256"] for p in parts]+[fallback])
+    return verify_email(cur,email_id)
+
+
 def now_utc():
     return datetime.now(timezone.utc)
 

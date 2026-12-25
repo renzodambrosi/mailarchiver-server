@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from . import db, oauth, exchange
 from .jobs import JobCtx, Cancelled, retention_snapshot
-from .store import normalize_msgid, store_message, verify_email
+from .store import adopt_original, normalize_msgid, store_message, verify_email
 from .util import decrypt, encrypt, imap_quote, imap_utf7_decode
 
 log = logging.getLogger(__name__)
@@ -718,6 +718,19 @@ def _do_delete(r, f, trash, matches, mode, ctx, expected_uv, step=""):
 
 
 def retain(ctx, r, acc, targets, trash):
+    """Clean up and always log why messages were left on the server, even if interrupted."""
+    reasons={}
+    adopted=[]
+    try:
+        return _retain(ctx,r,acc,targets,trash,lambda why,mid:reasons.setdefault(why,[]).append(mid),adopted)
+    finally:
+        if adopted:
+            ctx.log(f"Pulizia IMAP: {len(adopted)} copie Takeout sostituite in archivio con l’originale del server")
+        for why,ids in reasons.items():
+            ctx.log(f"Pulizia IMAP: {len(ids)} saltate, {why}. ID archivio: {', '.join(map(str,ids[:5]))}")
+
+
+def _retain(ctx, r, acc, targets, trash, skip, adopted):
     """Only act on a matching UID, server age and two identical verified message bodies."""
     move = acc["retention_mode"] == "trash"
     if (move or r.is_gmail) and (not trash or "MOVE" not in r.caps):
@@ -732,9 +745,29 @@ def retain(ctx, r, acc, targets, trash):
     from .protection import options
     with db.conn() as c:
         maximum=options(c)["limit"]
-        candidates=c.execute("""SELECT count(DISTINCT (l.folder,l.uidvalidity,l.uid)) n FROM email_locations l JOIN emails e ON e.id=l.email_id
-            WHERE l.account_id=%s AND l.internal_date<%s AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL AND l.folder=ANY(%s)""",
-            (acc["id"],limit,[f["raw"] for f in targets])).fetchone()["n"]
+    # Archived positions can be stale: ask the server which messages it still has.
+    pending=[]
+    gone=0
+    for folder in targets:
+        ctx.check_cancel()
+        uv=r.select(folder["raw"],readonly=True)
+        if not uv:
+            continue
+        with db.conn() as c:
+            known=[row["uid"] for row in c.execute("""SELECT DISTINCT l.uid FROM email_locations l JOIN emails e ON e.id=l.email_id
+                WHERE l.account_id=%s AND l.folder=%s AND l.uidvalidity=%s AND l.internal_date<%s AND l.uid IS NOT NULL
+                AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL ORDER BY l.uid""",
+                (acc["id"],folder["raw"],uv,limit)).fetchall()]
+        if not known:
+            continue
+        # Two days of margin: SEARCH compares whole days in the server time zone.
+        live=set(r.uid_search(None,"BEFORE",_imap_date((limit+timedelta(days=2)).date())))
+        uids=[uid for uid in known if uid in live]
+        gone+=len(known)-len(uids)
+        pending.append((folder["raw"],uv,uids))
+    candidates=sum(len(uids) for _,_,uids in pending)
+    if gone:
+        ctx.log(f"Pulizia IMAP: {gone} email archiviate non visibili sul server, ignorate")
     if candidates>maximum:
         raise ValueError(f"{candidates} email più vecchie di {acc['retention_days']} giorni da togliere, soglia {maximum}. Nessuna tolta. "
                          "Per procedere alza «Massimo email da cancellare per volta» in Account IMAP")
@@ -743,7 +776,7 @@ def retain(ctx, r, acc, targets, trash):
     def report(force=False):
         ctx.messages=done
         ctx.update(total=candidates,progress=min(done,candidates),force=force,
-                   message=f"Pulizia IMAP: {done}/{candidates} email controllate, {count} tolte dal server")
+                   message=f"Pulizia IMAP: {done}/{candidates} email controllate, {count} tolte dal server, {skipped} saltate")
 
     if candidates:
         # New phase: rates and remaining time must not include the sync.
@@ -751,28 +784,24 @@ def retain(ctx, r, acc, targets, trash):
         ctx.bytes=0
         ctx.log(f"Pulizia IMAP: {candidates} email più vecchie di {acc['retention_days']} giorni da controllare")
         report(True)
-    for folder in targets:
-        name = folder["raw"]
-        if (trash and name == trash["raw"]) or {"\\drafts","\\trash"} & {flag.lower() for flag in folder.get("flags",())}:
+    for name,uv,uids in pending:
+        if not uids:
             continue
-        uv = r.select(name, readonly=False)
-        if not uv:
-            continue
-        last = 0
-        while True:
+        if r.select(name, readonly=False)!=uv:
+            raise RuntimeError("UIDVALIDITY cambiata")
+        for start in range(0,len(uids),25):
             ctx.check_cancel()
             with db.conn() as c:
                 rows = c.execute("""SELECT DISTINCT l.uid,e.id,e.raw_sha256 FROM email_locations l
                     JOIN emails e ON e.id=l.email_id WHERE l.account_id=%s AND l.folder=%s
-                    AND l.uidvalidity=%s AND l.uid>%s AND l.internal_date<%s
-                    AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL ORDER BY l.uid LIMIT 25""",
-                    (acc["id"],name,uv,last,limit)).fetchall()
+                    AND l.uidvalidity=%s AND l.uid=ANY(%s) AND l.internal_date<%s
+                    AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL ORDER BY l.uid""",
+                    (acc["id"],name,uv,uids[start:start+25],limit)).fetchall()
             if not rows:
-                break
+                continue
             if count+len(rows)>maximum:
                 raise ValueError(f"soglia {maximum} raggiunta, email già tolte: {count}. "
                                  "Per procedere alza «Massimo email da cancellare per volta» in Account IMAP")
-            last = rows[-1]["uid"]
             fields="(UID INTERNALDATE BODY.PEEK[] X-GM-MSGID)" if r.is_gmail else "(UID INTERNALDATE BODY.PEEK[])"
             responses={}
             for item in r.fetch([row["uid"] for row in rows],fields):
@@ -785,16 +814,32 @@ def retain(ctx, r, acc, targets, trash):
                 uid = row["uid"]
                 got = responses.get(uid,[])
                 if len(got)!=1 or got[0]["uid"]!=uid or not got[0]["body"] or not got[0]["internal_date"]:
+                    skip("il server non ha restituito il messaggio",row["id"])
                     continue
-                if got[0]["internal_date"] >= limit or hashlib.sha256(got[0]["body"]).hexdigest()!=row["raw_sha256"]:
+                if got[0]["internal_date"] >= limit:
+                    skip("più recenti secondo il server",row["id"])
                     continue
+                digest=hashlib.sha256(got[0]["body"]).hexdigest()
+                if digest!=row["raw_sha256"]:
+                    # A Takeout copy is never enough: commit the exact original before deleting it.
+                    with db.conn() as c,c.cursor() as cur:
+                        exact=adopt_original(cur,row["id"],got[0]["body"])
+                        if exact:
+                            c.commit()
+                        else:
+                            c.rollback()
+                    if not exact:
+                        skip("contenuto diverso dalla copia in archivio",row["id"])
+                        continue
+                    adopted.append(row["id"])
                 with db.conn() as c,c.cursor() as cur:
                     if not cur.execute("""SELECT id FROM accounts WHERE id=%s AND retention_scope=%s AND enabled AND host=%s AND port=%s AND username=%s AND (%s OR sync_minutes>0)
                         AND retention_days=%s AND retention_mode=%s FOR SHARE""",
                         (acc["id"],acc["retention_scope"],acc["host"],acc["port"],acc["username"],not ctx.params.get("scheduled"),acc["retention_days"],acc["retention_mode"])).fetchone():
                         return count, skipped
-                    cur.execute("SELECT id FROM emails WHERE id=%s FOR UPDATE",(row["id"],))
-                    if not verify_email(cur,row["id"]):
+                    cur.execute("SELECT id FROM emails WHERE id=%s AND raw_sha256=%s FOR UPDATE",(row["id"],digest))
+                    if not cur.fetchone() or not verify_email(cur,row["id"]):
+                        skip("copia in archivio non integra",row["id"])
                         continue
                     def command(*args):
                         if r.M.uid(*args)[0]!="OK":
@@ -802,6 +847,7 @@ def retain(ctx, r, acc, targets, trash):
                     if r.is_gmail and not move:
                         gm=got[0]["gm_msgid"]
                         if not gm:
+                            skip("identificativo Gmail mancante",row["id"])
                             continue
                         command("MOVE",str(uid),imap_quote(trash["raw"]))
                         r.select(trash["raw"],readonly=False)

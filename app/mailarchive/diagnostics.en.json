@@ -268,9 +268,16 @@
   "Pulizia IMAP interrotta: {}": "IMAP cleanup interrupted: {}",
   "STOP · {} email da cancellare con i filtri, soglia {}. Controlla con Applica filtri oppure alza la soglia in Account IMAP": "STOP · {} messages to delete through filters, limit {}. Review with Apply filters or raise the limit in IMAP accounts",
   "Pulizia IMAP: {} email più vecchie di {} giorni da controllare": "IMAP cleanup: {} messages older than {} days to check",
-  "Pulizia IMAP: {}/{} email controllate, {} tolte dal server": "IMAP cleanup: {}/{} messages checked, {} removed from server",
+  "Pulizia IMAP: {}/{} email controllate, {} tolte dal server, {} saltate": "IMAP cleanup: {}/{} messages checked, {} removed from server, {} skipped",
   "Cartella {}/{}: ricerca delle email sul server": "Folder {}/{}: finding messages on the server",
   "Cartella {}/{}: {}/{} email confrontate con l’archivio": "Folder {}/{}: {}/{} messages compared with the archive",
   "Cartella {}/{}: {}/{} email tolte dal server": "Folder {}/{}: {}/{} messages removed from server",
-  "Cartella {}/{}: {}/{} email eliminate dal cestino": "Folder {}/{}: {}/{} messages deleted from Trash"
+  "Cartella {}/{}: {}/{} email eliminate dal cestino": "Folder {}/{}: {}/{} messages deleted from Trash",
+  "Pulizia IMAP: {} email archiviate non visibili sul server, ignorate": "IMAP cleanup: {} archived messages not visible on the server, ignored",
+  "Pulizia IMAP: {} saltate, il server non ha restituito il messaggio. ID archivio: {}": "IMAP cleanup: {} skipped, the server did not return the message. Archive IDs: {}",
+  "Pulizia IMAP: {} saltate, più recenti secondo il server. ID archivio: {}": "IMAP cleanup: {} skipped, newer according to the server. Archive IDs: {}",
+  "Pulizia IMAP: {} saltate, contenuto diverso dalla copia in archivio. ID archivio: {}": "IMAP cleanup: {} skipped, content differs from the archived copy. Archive IDs: {}",
+  "Pulizia IMAP: {} saltate, copia in archivio non integra. ID archivio: {}": "IMAP cleanup: {} skipped, archived copy failed verification. Archive IDs: {}",
+  "Pulizia IMAP: {} saltate, identificativo Gmail mancante. ID archivio: {}": "IMAP cleanup: {} skipped, missing Gmail identifier. Archive IDs: {}",
+  "Pulizia IMAP: {} copie Takeout sostituite in archivio con l’originale del server": "IMAP cleanup: {} archived Takeout copies replaced with the server original"
 }
