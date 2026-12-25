@@ -69,6 +69,14 @@ class JobCtx:
         self._logbuf.append(time.strftime("%Y-%m-%d %H:%M:%S ") + line)
         self.flush(force=len(self._logbuf) > 50)
 
+    def note(self, line: str):
+        """Queue a line for the next flush. Never raises, so it is safe while cancelling."""
+        self._logbuf.append(time.strftime("%Y-%m-%d %H:%M:%S ") + line)
+
+    def unsaved(self) -> str:
+        """Lines not flushed yet, to append when the job ends early."""
+        return "".join(line+"\n" for line in self._logbuf)
+
     def update(self, progress=None, total=None, message=None, force=False):
         if progress is not None:
             self.progress = progress

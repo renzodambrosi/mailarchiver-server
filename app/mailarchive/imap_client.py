@@ -718,16 +718,30 @@ def _do_delete(r, f, trash, matches, mode, ctx, expected_uv, step=""):
 
 
 def retain(ctx, r, acc, targets, trash):
-    """Clean up and always log why messages were left on the server, even if interrupted."""
+    """Clean up and log why messages are left on the server: as it happens, then totals even if interrupted."""
     reasons={}
     adopted=[]
+
+    def explain(why):
+        ids=reasons[why]
+        ctx.note(f"Pulizia IMAP: {len(ids)} saltate, {why}. ID archivio: {', '.join(map(str,ids[:5]))}")
+
+    def milestone(n):
+        return str(n).strip("0")=="1"  # 1, 10, 100...
+
+    def skip(why,mid):
+        reasons.setdefault(why,[]).append(mid)
+        if milestone(len(reasons[why])):
+            explain(why)
+
     try:
-        return _retain(ctx,r,acc,targets,trash,lambda why,mid:reasons.setdefault(why,[]).append(mid),adopted)
+        return _retain(ctx,r,acc,targets,trash,skip,adopted)
     finally:
         if adopted:
-            ctx.log(f"Pulizia IMAP: {len(adopted)} copie Takeout sostituite in archivio con l’originale del server")
+            ctx.note(f"Pulizia IMAP: {len(adopted)} copie Takeout sostituite in archivio con l’originale del server")
         for why,ids in reasons.items():
-            ctx.log(f"Pulizia IMAP: {len(ids)} saltate, {why}. ID archivio: {', '.join(map(str,ids[:5]))}")
+            if not milestone(len(ids)):
+                explain(why)
 
 
 def _retain(ctx, r, acc, targets, trash, skip, adopted):

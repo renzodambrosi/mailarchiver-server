@@ -77,3 +77,18 @@ def test_deletion_progress_in_english():
         assert d.tr("Cartella 1/2: ricerca delle email sul server")=="Folder 1/2: finding messages on the server"
     finally:
         d._en.reset(token)
+
+
+def test_skip_reasons_survive_cancel(monkeypatch):
+    from mailarchive import imap_client as im
+    from mailarchive.jobs import Cancelled, JobCtx
+    ctx=JobCtx(dict(id=1,params={}))
+    def cancelled(ctx,r,acc,targets,trash,skip,adopted):
+        for mid in range(1,13):
+            skip("contenuto diverso dalla copia in archivio",mid)
+        assert ctx.unsaved().count("saltate")==2  # already logged at 1 and 10
+        raise Cancelled
+    monkeypatch.setattr(im,"_retain",cancelled)
+    with pytest.raises(Cancelled):
+        im.retain(ctx,None,None,None,None)
+    assert "12 saltate, contenuto diverso dalla copia in archivio. ID archivio: 1, 2, 3, 4, 5\n" in ctx.unsaved()

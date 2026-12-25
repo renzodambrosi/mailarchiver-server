@@ -65,7 +65,7 @@ def quiet_sync(job,result):
 def job_loop():
     handlers = _handlers()
     while True:
-        job = None
+        job = ctx = None
         try:
             job = jobs.claim()
             if not job:
@@ -93,11 +93,11 @@ def job_loop():
                 continue
             jobs.finish(job["id"], "done", message, result)
         except jobs.Cancelled:
-            jobs.finish(job["id"], "cancelled", "annullato dall'utente")
+            jobs.finish(job["id"], "cancelled", "annullato dall'utente", log_tail=ctx.unsaved())
         except Exception as e:  # noqa: BLE001
             log.exception("Job failed")
             if job:
-                jobs.finish(job["id"], "error", str(e), log_tail=traceback.format_exc()[-4000:])
+                jobs.finish(job["id"], "error", str(e), log_tail=(ctx.unsaved() if ctx else "")+traceback.format_exc()[-4000:])
             else:
                 time.sleep(5)
 

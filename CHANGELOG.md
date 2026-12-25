@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.16.5
+
+- Il registro spiega perché la pulizia IMAP salta un’email già mentre lavora, e i totali restano anche se annulli l’attività.
+- The job log explains why IMAP cleanup skips a message while it is still running, and the totals are kept even if you cancel.
+
 ## 1.16.4
 
 - La pulizia IMAP funziona anche per le email importate prima da Google Takeout: se differiscono solo per le modifiche di Takeout, l’archivio salva l’originale esatto del server e poi lo cancella.
