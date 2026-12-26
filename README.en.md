@@ -200,6 +200,8 @@ If the archived copy comes from Google Takeout and differs from the server copy 
 
 For safety cleanup stops if the messages to remove exceed **Maximum messages deleted at a time** (100 by default), in IMAP accounts below the account list. The job log shows how many there are: raise the value to proceed, then lower it again. The limit applies to all accounts and to automatic filters that delete. The preliminary count can include messages that would later be excluded.
 
+If the server refuses a command or closes the connection during a sync or a cleanup, the job waits and resumes by itself where it was: after 5 seconds, then 1, 5, 15 and 30 minutes, then every hour for about a day. It can be cancelled while waiting. To prevent interruptions the connection is renewed every 30 minutes: change the value with `IMAP_RECONNECT_MINUTES` in `.env` (0 to never renew it) and run `docker compose up -d`.
+
 ## Import
 
 - Import EML, EMLX, MSG, mbox, Takeout, PST/OST, ZIP and TAR, recursively. Extensionless mbox files, Maildir `cur` and `new` folders and single message files are also read.

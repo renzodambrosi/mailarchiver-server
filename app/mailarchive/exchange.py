@@ -1,4 +1,5 @@
 """Recognize Exchange conversion notices. Never discard an existing local copy."""
+import imaplib
 from email import policy
 from email.parser import BytesHeaderParser
 from . import db
@@ -26,7 +27,7 @@ def recover(remote,item):
     for fields in ("(UID BODY.PEEK[])","(UID RFC822)"):
         try:
             rows=remote.fetch([item["uid"]],fields)
-        except RuntimeError:
+        except (RuntimeError,imaplib.IMAP4.error,OSError):
             continue
         for row in rows:
             if row["uid"]==item["uid"] and row["body"] and not placeholder(row["body"]):

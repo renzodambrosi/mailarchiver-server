@@ -279,5 +279,19 @@
   "Pulizia IMAP: {} saltate, contenuto diverso dalla copia in archivio. ID archivio: {}": "IMAP cleanup: {} skipped, content differs from the archived copy. Archive IDs: {}",
   "Pulizia IMAP: {} saltate, copia in archivio non integra. ID archivio: {}": "IMAP cleanup: {} skipped, archived copy failed verification. Archive IDs: {}",
   "Pulizia IMAP: {} saltate, identificativo Gmail mancante. ID archivio: {}": "IMAP cleanup: {} skipped, missing Gmail identifier. Archive IDs: {}",
-  "Pulizia IMAP: {} copie Takeout sostituite in archivio con l’originale del server": "IMAP cleanup: {} archived Takeout copies replaced with the server original"
+  "Pulizia IMAP: {} copie Takeout sostituite in archivio con l’originale del server": "IMAP cleanup: {} archived Takeout copies replaced with the server original",
+  "Pulizia IMAP: {} saltate, il server rifiuta la rimozione. ID archivio: {}": "IMAP cleanup: {} skipped, the server refuses to remove them. Archive IDs: {}",
+  "Pulizia IMAP: {}. Nuovo tentativo tra {} secondi": "IMAP cleanup: {}. Next attempt in {} seconds",
+  "Pulizia IMAP: {}. Nuovo tentativo tra {} minuti": "IMAP cleanup: {}. Next attempt in {} minutes",
+  "Pulizia IMAP: {}/{} email controllate, in attesa del server, nuovo tentativo tra {} secondi": "IMAP cleanup: {}/{} messages checked, waiting for the server, next attempt in {} seconds",
+  "Pulizia IMAP: {}/{} email controllate, in attesa del server, nuovo tentativo tra {} minuti": "IMAP cleanup: {}/{} messages checked, waiting for the server, next attempt in {} minutes",
+  "Pulizia IMAP: collegamento ripristinato": "IMAP cleanup: connection restored",
+  "Sincronizzazione: {}. Nuovo tentativo tra {} secondi": "Sync: {}. Next attempt in {} seconds",
+  "nuove {}, già presenti {}, errori {}, in attesa del server, nuovo tentativo tra {} secondi": "new {}, already archived {}, errors {}, waiting for the server, next attempt in {} seconds",
+  "Sincronizzazione: {}. Nuovo tentativo tra {} minuti": "Sync: {}. Next attempt in {} minutes",
+  "nuove {}, già presenti {}, errori {}, in attesa del server, nuovo tentativo tra {} minuti": "new {}, already archived {}, errors {}, waiting for the server, next attempt in {} minutes",
+  "Sincronizzazione: collegamento ripristinato": "Sync: connection restored",
+  "Pulizia IMAP: regole cambiate, email {} lasciata nel cestino del server": "IMAP cleanup: rules changed, message {} left in the server trash",
+  "Sincronizzazione: rinnovo periodico della connessione IMAP": "Sync: periodic renewal of the IMAP connection",
+  "Pulizia IMAP: rinnovo periodico della connessione IMAP": "IMAP cleanup: periodic renewal of the IMAP connection"
 }

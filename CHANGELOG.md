@@ -1,5 +1,14 @@
 # Mail Archiver Server
 
+## 1.16.7
+
+- Sincronizzazione e pulizia IMAP riprendono da sole se il server rifiuta un comando o chiude la connessione, con attese crescenti e per circa un giorno. Il registro riporta la risposta del server.
+- IMAP sync and cleanup resume by themselves if the server refuses a command or closes the connection, with increasing waits and for about a day. The job log shows the server response.
+- La connessione IMAP viene rinnovata ogni 30 minuti per evitare interruzioni. Il valore si cambia con `IMAP_RECONNECT_MINUTES`.
+- The IMAP connection is renewed every 30 minutes to avoid interruptions. Change the value with `IMAP_RECONNECT_MINUTES`.
+- Eliminazione definitiva su Gmail: se la connessione cade dopo lo spostamento nel cestino, l’eliminazione viene completata alla ripresa.
+- Permanent deletion on Gmail: if the connection drops after the move to trash, deletion is completed on resume.
+
 ## 1.16.6
 
 - La pulizia IMAP recupera dal server le lettere accentate che Google Takeout ha sostituito con � nelle vecchie email: prima salva l’originale e aggiorna testo e ricerca, poi cancella. Finora queste email venivano saltate.

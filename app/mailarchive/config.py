@@ -82,6 +82,7 @@ class Settings:
         # Deve coincidere con un Redirect URI registrato nell'app Entra (piattaforma "Mobile and desktop")
         self.ms_redirect_uri = e("MS_REDIRECT_URI", "") or \
             PUBLIC + "/api/oauth/ms/callback"
+        self.imap_reconnect_minutes = max(0, _int("IMAP_RECONNECT_MINUTES", 30))  # 0 = never
         self.imap_exclude_folders = [x.strip() for x in e("IMAP_EXCLUDE_FOLDERS", "\\Trash,\\Junk").split(",") if x.strip()]
 
         secret = e("SECRET_KEY", "") or "insecure-default-change-me"

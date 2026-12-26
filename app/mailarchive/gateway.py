@@ -121,7 +121,7 @@ def provision(uid):
     sock.mkdir(mode=0o700,exist_ok=True)
     os.chown(sock,user,user)
     (sock/"api").unlink(missing_ok=True)
-    config={k:v for k,v in os.environ.items() if k.startswith(("OCR_","MS_","EXTRACT_","TIKA_","IMAP_EXCLUDE_","MAX_","PDF_"))
+    config={k:v for k,v in os.environ.items() if k.startswith(("OCR_","MS_","EXTRACT_","TIKA_","IMAP_EXCLUDE_","IMAP_RECONNECT_","MAX_","PDF_"))
             or k in ("PATH","LANG","TZ","LANG_PRIORITY","IMAGE_DECODE_TIMEOUT","DB_POOL_SIZE","UPLOAD_MAX_GB","DEDUP_MODE","ALLOW_INSECURE_IMAP","SSL_CERT_FILE")}
     config.update(QUOTA_FILE=f"/run/quota-{uid}",DEPOSIT_KEY=derive(uid,"deposit"),HOME=str(home),TMPDIR=str(home/"work"),TENANT_HOME=str(home),
                   EXPORT_DIR_INTERNAL=str(home/"export"),WORK_DIR=str(home/"work"),DATA_DIR=str(home/"data"),

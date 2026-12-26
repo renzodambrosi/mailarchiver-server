@@ -47,6 +47,73 @@ def load_account(account_id: int) -> dict:
     return acc
 
 
+class ImapRefused(RuntimeError):
+    """The server answered NO or BAD: often temporary, as with Gmail during long jobs."""
+
+
+TEMPORARY = (ImapRefused, imaplib.IMAP4.error, OSError)
+RETRY_DELAYS = (5, 60, 300, 900, 1800) + (3600,)*24
+
+
+def server_text(data) -> str:
+    return " ".join(x.decode("utf-8","replace") for x in data or [] if isinstance(x,bytes))[:300]
+
+
+def reason(exc) -> str:
+    detail=exc.args[0] if exc.args else ""
+    return server_text([detail]) if isinstance(detail,bytes) else str(exc) or type(exc).__name__
+
+
+class Patience:
+    """Repeat an operation when the server refuses it or drops the connection, waiting longer each time."""
+    def __init__(self, ctx, r, label, status):
+        self.ctx, self.r, self.label, self.status = ctx, r, label, status
+        self.failures = 0  # consecutive: reset it when work really advances
+
+    def reconnect(self, exc, where=None):
+        """Wait, connect again and reopen where=(folder, uidvalidity, readonly)."""
+        while True:
+            if self.failures>=len(RETRY_DELAYS):
+                raise RuntimeError(reason(exc)) from exc
+            delay=RETRY_DELAYS[self.failures]
+            self.failures+=1
+            when=f"{delay} secondi" if delay<60 else f"{delay//60} minuti"
+            self.ctx.log(f"{self.label}: {reason(exc)}. Nuovo tentativo tra {when}")
+            self.ctx.update(message=f"{self.status()}, in attesa del server, nuovo tentativo tra {when}",force=True)
+            mark=time.monotonic()
+            try:
+                while time.monotonic()-mark<delay:
+                    self.ctx.check_cancel()
+                    time.sleep(min(1,delay))
+                self.r.selected=where
+                self.r.resume()
+                self.ctx.log(f"{self.label}: collegamento ripristinato")
+                return
+            except TEMPORARY as again:
+                exc=again
+            finally:
+                self.ctx.started+=time.monotonic()-mark
+
+    def refresh(self, where):
+        """Renew a long-lived connection before the server drops it."""
+        if self.r.stale():
+            self.ctx.log(f"{self.label}: rinnovo periodico della connessione IMAP")
+            self.r.selected=where
+            self(self.r.resume,where)
+
+    def __call__(self, op, where=None, refusals=None):
+        """With refusals, give up when a working connection keeps refusing the same operation."""
+        refused=0
+        while True:
+            try:
+                return op()
+            except TEMPORARY as exc:
+                refused+=isinstance(exc,ImapRefused)
+                if refusals and refused>=refusals:
+                    raise
+                self.reconnect(exc,where)
+
+
 class Remote:
     def __init__(self, acc: dict):
         self.acc = acc
@@ -87,6 +154,7 @@ class Remote:
         else:
             M.login(a["username"], a["secret"].get("password", ""))
         self.M = M
+        self.connected = time.monotonic()
         typ, dat = M.capability()
         self.caps = set(dat[0].decode().upper().split()) if dat and dat[0] else set(M.capabilities)
         return self
@@ -102,6 +170,12 @@ class Remote:
                 c.commit()
             self.acc["oauth"] = tok
         return tok["access_token"]
+
+    def stale(self) -> bool:
+        from .config import settings
+
+        limit = settings.imap_reconnect_minutes*60
+        return limit>0 and time.monotonic()-self.connected>=limit
 
     def resume(self):
         self.close()
@@ -151,7 +225,7 @@ class Remote:
     def select(self, folder_raw: str, readonly=True) -> int:
         typ, data = self.M.select(imap_quote(folder_raw), readonly=readonly)
         if typ != "OK":
-            raise RuntimeError(f"SELECT {folder_raw} fallita: {data}")
+            raise ImapRefused(f"SELECT {folder_raw} fallita: {server_text(data)}")
         uv = self.M.untagged_responses.get("UIDVALIDITY", [b"0"])
         try:
             value=int(uv[-1])
@@ -163,7 +237,7 @@ class Remote:
     def uid_search(self, *criteria) -> list[int]:
         typ, data = self.M.uid("SEARCH", *criteria)
         if typ != "OK":
-            raise RuntimeError(f"SEARCH fallita: {data}")
+            raise ImapRefused(f"SEARCH fallita: {server_text(data)}")
         return [int(x) for x in b" ".join(d for d in data if d).split()]
 
     def fetch(self, uids: list[int], items: str) -> list[dict]:
@@ -171,7 +245,7 @@ class Remote:
             return []
         typ, data = self.M.uid("FETCH", ",".join(map(str, uids)), items)
         if typ != "OK":
-            raise RuntimeError(f"FETCH fallita: {data}")
+            raise ImapRefused(f"FETCH fallita: {server_text(data)}")
         res: list[dict] = []
         for part in data or []:
             if isinstance(part, tuple):
@@ -337,7 +411,8 @@ def sync_job(ctx: JobCtx):
     processed = 0
     cleaned = skipped = failed_exchange = 0
     warning=detail=""
-    ctx.on_resume=r.resume
+    again=Patience(ctx,r,"Sincronizzazione",lambda: f"nuove {new}, già presenti {dup}, errori {err}")
+    ctx.on_resume=lambda: again(r.resume,getattr(r,"selected",None))
     try:
         if ctx.params.get("reconcile"):
             from .reconcile import run
@@ -356,11 +431,13 @@ def sync_job(ctx: JobCtx):
         total = 0
         for f in targets:
             ctx.check_cancel()
-            uv = r.select(f["raw"], readonly=True)
+            def look():
+                uv = r.select(f["raw"], readonly=True)
+                return uv, set(r.uid_search(None, *_range_criteria(dt_from, dt_to)))
             # Si scaricano tutti gli UID presenti sul server ma non ancora noti all'archivio: così
             # un'email eliminata completamente dall'archivio viene riscaricata, mentre una nel
             # cestino locale (che conserva la posizione cartella/UID) non viene riscaricata.
-            server_uids = set(r.uid_search(None, *_range_criteria(dt_from, dt_to)))
+            uv, server_uids = again(look,refusals=3)
             with db.conn() as c:
                 if ranged:
                     known = {row["uid"] for row in c.execute(
@@ -376,7 +453,8 @@ def sync_job(ctx: JobCtx):
                 keep = []
                 for i in range(0, len(uids), 500):
                     ctx.check_cancel()
-                    for it in r.fetch(uids[i:i + 500], "(UID INTERNALDATE)"):
+                    again.refresh((f["raw"],uv,True))
+                    for it in again(lambda: r.fetch(uids[i:i + 500], "(UID INTERNALDATE)"),(f["raw"],uv,True),6):
                         d = it["internal_date"]
                         if d and (not dt_from or d >= dt_from) and (not dt_to or d <= dt_to):
                             keep.append(it["uid"])
@@ -386,14 +464,15 @@ def sync_job(ctx: JobCtx):
         ctx.update(total=total, progress=0, message=f"{total} messaggi da scaricare", force=True)
 
         for f, uv, uids in plan:
-            if not uv or r.select(f["raw"], readonly=True)!=uv:
+            if not uv or again(lambda: r.select(f["raw"], readonly=True),refusals=3)!=uv:
                 raise RuntimeError("UIDVALIDITY cambiata")
             ctx.log(f"cartella {f['name']}: {len(uids)} nuovi")
             items = "(UID FLAGS INTERNALDATE BODY.PEEK[]" + (" X-GM-LABELS X-GM-MSGID)" if r.is_gmail else ")")
             for i in range(0, len(uids), 25):
                 ctx.check_cancel()
+                again.refresh((f["raw"],uv,True))
                 chunk = uids[i:i + 25]
-                fetched = r.fetch(chunk, items)
+                fetched = again(lambda: r.fetch(chunk, items),(f["raw"],uv,True),6)
                 if set(chunk) != {it["uid"] for it in fetched if it["body"] is not None}:
                     err += 1
                     ctx.log("Risposta IMAP incompleta, pulizia sospesa")
@@ -438,6 +517,7 @@ def sync_job(ctx: JobCtx):
                     c.commit()
                 ctx.bytes+=sum(len(it["body"] or b"") for it in fetched)
                 processed += len(chunk)
+                again.failures=0
                 ctx.messages=processed
                 ctx.update(progress=processed, message=f"nuove {new}, già presenti {dup}, errori {err}")
         scope="automatic" if ctx.params.get("scheduled") else "manual"
@@ -761,10 +841,11 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted):
         maximum=options(c)["limit"]
     # Archived positions can be stale: ask the server which messages it still has.
     pending=[]
-    gone=0
+    gone=candidates=count=skipped=done=0
+    again=Patience(ctx,r,"Pulizia IMAP",lambda: f"Pulizia IMAP: {done}/{candidates} email controllate")
     for folder in targets:
         ctx.check_cancel()
-        uv=r.select(folder["raw"],readonly=True)
+        uv=again(lambda: r.select(folder["raw"],readonly=True),refusals=3)
         if not uv:
             continue
         with db.conn() as c:
@@ -775,7 +856,8 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted):
         if not known:
             continue
         # Two days of margin: SEARCH compares whole days in the server time zone.
-        live=set(r.uid_search(None,"BEFORE",_imap_date((limit+timedelta(days=2)).date())))
+        live=set(again(lambda: r.uid_search(None,"BEFORE",_imap_date((limit+timedelta(days=2)).date())),
+                       (folder["raw"],uv,True),refusals=3))
         uids=[uid for uid in known if uid in live]
         gone+=len(known)-len(uids)
         pending.append((folder["raw"],uv,uids))
@@ -785,12 +867,69 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted):
     if candidates>maximum:
         raise ValueError(f"{candidates} email più vecchie di {acc['retention_days']} giorni da togliere, soglia {maximum}. Nessuna tolta. "
                          "Per procedere alza «Massimo email da cancellare per volta» in Account IMAP")
-    count = skipped = done = 0
 
     def report(force=False):
         ctx.messages=done
         ctx.update(total=candidates,progress=min(done,candidates),force=force,
                    message=f"Pulizia IMAP: {done}/{candidates} email controllate, {count} tolte dal server, {skipped} saltate")
+
+    def command(*args):
+        typ,data=r.M.uid(*args)
+        if typ!="OK":
+            raise ImapRefused(f"Errore IMAP {args[0]} {server_text(data)}".rstrip())
+
+    def allowed(cur):
+        """The account and its cleanup rules are still those of this job."""
+        return cur.execute("""SELECT id FROM accounts WHERE id=%s AND retention_scope=%s AND enabled AND host=%s AND port=%s AND username=%s AND (%s OR sync_minutes>0)
+                AND retention_days=%s AND retention_mode=%s FOR SHARE""",
+                (acc["id"],acc["retention_scope"],acc["host"],acc["port"],acc["username"],not ctx.params.get("scheduled"),acc["retention_days"],acc["retention_mode"])).fetchone()
+
+    def purge(name,uv,item,repeated=False):
+        """Delete from the Gmail trash the copy of a message just moved there."""
+        r.select(trash["raw"],readonly=False)
+        mapped=r.uid_search(None,"X-GM-MSGID",str(item["gm_msgid"]))
+        if mapped or not repeated:
+            if len(mapped)!=1:
+                raise RuntimeError("Copia nel cestino Gmail non identificabile")
+            check=r.fetch(mapped,"(UID X-GM-MSGID BODY.PEEK[])")
+            if (len(check)!=1 or check[0]["uid"]!=mapped[0] or check[0]["gm_msgid"]!=item["gm_msgid"]
+                    or check[0]["body"]!=item["body"]):
+                raise RuntimeError("Verifica cestino Gmail fallita")
+            command("STORE",str(mapped[0]),"+FLAGS.SILENT",r"(\Deleted)")
+            command("EXPUNGE",str(mapped[0]))
+        if r.select(name,readonly=False)!=uv:
+            raise RuntimeError("UIDVALIDITY cambiata")
+
+    def remove(name,uv,row,item,digest):
+        """Delete one verified message. True when removed, False when skipped, "stop" if the rules changed."""
+        uid=row["uid"]
+        got=[item]
+        with db.conn() as c,c.cursor() as cur:
+            if not allowed(cur):
+                return "stop"
+            cur.execute("SELECT id FROM emails WHERE id=%s AND raw_sha256=%s FOR UPDATE",(row["id"],digest))
+            if not cur.fetchone() or not verify_email(cur,row["id"]):
+                skip("copia in archivio non integra",row["id"])
+                return False
+            if r.is_gmail and not move:
+                gm=got[0]["gm_msgid"]
+                if not gm:
+                    skip("identificativo Gmail mancante",row["id"])
+                    return False
+                command("MOVE",str(uid),imap_quote(trash["raw"]))
+                purge(name,uv,got[0])
+            elif move:
+                command("MOVE",str(uid),imap_quote(trash["raw"]))
+            else:
+                command("STORE",str(uid),"+FLAGS.SILENT",r"(\Deleted)")
+                command("EXPUNGE",str(uid))
+        return True
+
+    def record(name,uv,uid):
+        with db.conn() as c:
+            c.execute("""UPDATE email_locations SET remote_deleted_at=now() WHERE account_id=%s
+                AND folder=%s AND uidvalidity=%s AND uid=%s""",(acc["id"],name,uv,uid))
+            c.commit()
 
     if candidates:
         # New phase: rates and remaining time must not include the sync.
@@ -801,10 +940,12 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted):
     for name,uv,uids in pending:
         if not uids:
             continue
-        if r.select(name, readonly=False)!=uv:
+        where=(name,uv,False)
+        if again(lambda: r.select(name, readonly=False),where)!=uv:
             raise RuntimeError("UIDVALIDITY cambiata")
         for start in range(0,len(uids),25):
             ctx.check_cancel()
+            again.refresh(where)
             with db.conn() as c:
                 rows = c.execute("""SELECT DISTINCT l.uid,e.id,e.raw_sha256 FROM email_locations l
                     JOIN emails e ON e.id=l.email_id WHERE l.account_id=%s AND l.folder=%s
@@ -818,7 +959,7 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted):
                                  "Per procedere alza «Massimo email da cancellare per volta» in Account IMAP")
             fields="(UID INTERNALDATE BODY.PEEK[] X-GM-MSGID)" if r.is_gmail else "(UID INTERNALDATE BODY.PEEK[])"
             responses={}
-            for item in r.fetch([row["uid"] for row in rows],fields):
+            for item in again(lambda: r.fetch([row["uid"] for row in rows],fields),where):
                 responses.setdefault(item["uid"],[]).append(item)
                 ctx.bytes+=len(item["body"] or b"")
             for row in rows:
@@ -846,47 +987,37 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted):
                         skip("contenuto diverso dalla copia in archivio",row["id"])
                         continue
                     adopted.append(row["id"])
-                with db.conn() as c,c.cursor() as cur:
-                    if not cur.execute("""SELECT id FROM accounts WHERE id=%s AND retention_scope=%s AND enabled AND host=%s AND port=%s AND username=%s AND (%s OR sync_minutes>0)
-                        AND retention_days=%s AND retention_mode=%s FOR SHARE""",
-                        (acc["id"],acc["retention_scope"],acc["host"],acc["port"],acc["username"],not ctx.params.get("scheduled"),acc["retention_days"],acc["retention_mode"])).fetchone():
+                refused=0
+                while True:
+                    try:
+                        outcome=remove(name,uv,row,got[0],digest)
+                    except TEMPORARY as exc:
+                        again.reconnect(exc,where)
+                        # The server may have carried out the command before failing.
+                        if not again(lambda: r.uid_search(None,"UID",str(uid)),where):
+                            outcome=True
+                            if r.is_gmail and not move:
+                                with db.conn() as c:
+                                    unchanged=allowed(c)
+                                if unchanged:
+                                    again(lambda: purge(name,uv,got[0],True),where)
+                                else:
+                                    ctx.note(f"Pulizia IMAP: regole cambiate, email {row['id']} lasciata nel cestino del server")
+                        else:
+                            refused+=1
+                            if refused<3:
+                                continue
+                            skip("il server rifiuta la rimozione",row["id"])
+                            break
+                    if outcome=="stop":
                         return count, skipped
-                    cur.execute("SELECT id FROM emails WHERE id=%s AND raw_sha256=%s FOR UPDATE",(row["id"],digest))
-                    if not cur.fetchone() or not verify_email(cur,row["id"]):
-                        skip("copia in archivio non integra",row["id"])
-                        continue
-                    def command(*args):
-                        if r.M.uid(*args)[0]!="OK":
-                            raise RuntimeError("Errore IMAP "+args[0])
-                    if r.is_gmail and not move:
-                        gm=got[0]["gm_msgid"]
-                        if not gm:
-                            skip("identificativo Gmail mancante",row["id"])
-                            continue
-                        command("MOVE",str(uid),imap_quote(trash["raw"]))
-                        r.select(trash["raw"],readonly=False)
-                        mapped=r.uid_search(None,"X-GM-MSGID",str(gm))
-                        if len(mapped)!=1:
-                            raise RuntimeError("Copia nel cestino Gmail non identificabile")
-                        check=r.fetch(mapped,"(UID X-GM-MSGID BODY.PEEK[])")
-                        if (len(check)!=1 or check[0]["uid"]!=mapped[0] or check[0]["gm_msgid"]!=gm
-                                or check[0]["body"]!=got[0]["body"]):
-                            raise RuntimeError("Verifica cestino Gmail fallita")
-                        command("STORE",str(mapped[0]),"+FLAGS.SILENT",r"(\Deleted)")
-                        command("EXPUNGE",str(mapped[0]))
-                        if r.select(name,readonly=False)!=uv:
-                            raise RuntimeError("UIDVALIDITY cambiata")
-                    elif move:
-                        command("MOVE",str(uid),imap_quote(trash["raw"]))
-                    else:
-                        command("STORE",str(uid),"+FLAGS.SILENT",r"(\Deleted)")
-                        command("EXPUNGE",str(uid))
-                    cur.execute("""UPDATE email_locations SET remote_deleted_at=now() WHERE account_id=%s
-                        AND folder=%s AND uidvalidity=%s AND uid=%s""",(acc["id"],name,uv,uid))
-                    c.commit()
-                    count+=1
-                    skipped-=1
-                    ctx.retained=(count,skipped)
+                    if outcome:
+                        record(name,uv,uid)
+                        again.failures=0
+                        count+=1
+                        skipped-=1
+                        ctx.retained=(count,skipped)
+                    break
     if candidates:
         report(True)
         ctx.update(progress=candidates,force=True)

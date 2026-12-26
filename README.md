@@ -200,6 +200,8 @@ Se la copia in archivio arriva da Google Takeout e differisce da quella sul serv
 
 Per sicurezza la pulizia si ferma se le email da togliere superano **Massimo email da cancellare per volta** (100 iniziali), in Account IMAP sotto l’elenco degli account. Il registro dell’attività indica quante sono: per procedere alza il valore e poi riportalo basso. Il limite vale per tutti gli account e per i filtri automatici che cancellano. Il conteggio preventivo può includere messaggi poi esclusi.
 
+Se il server rifiuta un comando o chiude la connessione durante una sincronizzazione o una pulizia, l’attività aspetta e riprende da sola dal punto in cui era: dopo 5 secondi, poi 1, 5, 15 e 30 minuti, infine ogni ora per circa un giorno. Si può annullare anche durante l’attesa. Per prevenire le interruzioni la connessione viene rinnovata ogni 30 minuti: cambia il valore con `IMAP_RECONNECT_MINUTES` in `.env` (0 per non rinnovarla) ed esegui `docker compose up -d`.
+
 ## Importazione
 
 - Importa EML, EMLX, MSG, mbox, Takeout, PST/OST, ZIP e TAR anche ricorsivamente. Sono letti anche mbox senza estensione e file di posta nelle cartelle Maildir `cur` e `new`, o un singolo file.

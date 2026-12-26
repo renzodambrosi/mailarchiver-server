@@ -181,3 +181,28 @@ def test_pre_boolean_rules():
     assert {"a & b","c | d"}<=set(args.values())
     _,args=build_where(rule,None)
     assert {"a","b","c","d"}<=set(args.values())
+
+
+def test_imap_patience(monkeypatch):
+    from unittest.mock import Mock
+    from mailarchive import imap_client as im
+    from mailarchive.jobs import Cancelled
+    monkeypatch.setattr(im,"RETRY_DELAYS",(0,)*4)
+    remote,ctx=Mock(),Mock(started=0)
+    again=im.Patience(ctx,remote,"Sincronizzazione",lambda: "")
+    where=("INBOX",7,True)
+    assert again(Mock(side_effect=[im.imaplib.IMAP4.abort("EOF"),im.ImapRefused("NO"),5]),where)==5
+    assert remote.selected==where and remote.resume.call_count==2
+    again.failures=0
+    with pytest.raises(im.ImapRefused):
+        again(Mock(side_effect=im.ImapRefused("NO")),refusals=3)
+    again.failures=0
+    remote.resume.side_effect=OSError("down")
+    with pytest.raises(RuntimeError,match="down"):
+        again(Mock(side_effect=OSError("down")))
+    again.failures=0
+    remote.resume.side_effect=Cancelled()
+    with pytest.raises(Cancelled):
+        again(Mock(side_effect=OSError("down")))
+    with pytest.raises(ValueError):
+        again(Mock(side_effect=ValueError("bug")))
