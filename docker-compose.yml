@@ -2,7 +2,7 @@ name: mailarchiver-server
 services:
   db:
     image: postgres:17-alpine
-    restart: unless-stopped
+    restart: "${RESTART_POLICY:-unless-stopped}"
     environment:
       POSTGRES_DB: registry
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?esegui ./setup.sh}
@@ -22,12 +22,12 @@ services:
     networks: [private]
   tika:
     image: apache/tika:latest
-    restart: unless-stopped
+    restart: "${RESTART_POLICY:-unless-stopped}"
     networks: [private]
     mem_limit: 2g
     security_opt: ["no-new-privileges:true"]
   renderer:
-    image: mailarchiver-renderer:1.16.7
+    image: mailarchiver-renderer:1.16.8
     build: ./app
     command: ["python","-m","uvicorn","mailarchive.preview:app","--uds","/renderer/render.sock","--no-access-log"]
     environment:
@@ -37,7 +37,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    restart: unless-stopped
+    restart: "${RESTART_POLICY:-unless-stopped}"
     mem_limit: 1g
     pids_limit: 128
     tmpfs:
@@ -45,9 +45,9 @@ services:
     volumes:
       - render-socket:/renderer
   server:
-    image: mailarchiver-server:1.16.7
+    image: mailarchiver-server:1.16.8
     build: ./app
-    restart: unless-stopped
+    restart: "${RESTART_POLICY:-unless-stopped}"
     stop_grace_period: 45s
     security_opt: ["no-new-privileges:true"]
     env_file: .env

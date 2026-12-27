@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.16.8
+
+- La restart policy dei container si imposta con `RESTART_POLICY` nel `.env`. Senza la variabile resta `unless-stopped`.
+- The container restart policy is set with `RESTART_POLICY` in `.env`. Without the variable it stays `unless-stopped`.
+
 ## 1.16.7
 
 - Sincronizzazione e pulizia IMAP riprendono da sole se il server rifiuta un comando o chiude la connessione, con attese crescenti e per circa un giorno. Il registro riporta la risposta del server.

@@ -34,6 +34,8 @@ docker compose logs -f server
 
 Open http://localhost:8080 with user `admin` and the password printed by setup. The first start may take a few seconds after signing in. Click the username to change the password. Initial credentials in `.env` apply only when the registry is created, and the script never overwrites an existing file. The default bind address is loopback.
 
+**Container restart** — `RESTART_POLICY` in `.env` applies to all containers: `unless-stopped` (default), `always`, `on-failure` or `no`. After changing it run `docker compose up -d`.
+
 - `/` chooses a layout by device. `/desktop` offers full management, `/mobile` search, folders, reading and attachments, `/admin` user management.
 - Local sessions last up to 12 hours. Cookies are HttpOnly and become Secure with an HTTPS PUBLIC_URL. Password changes revoke the user’s sessions.
 - Each user has `import`, `export`, `work` and `data` under `storage/<id>/`. To copy files from the host, use the ID shown in Users and give the files UID and GID 20000 plus the ID (20001 for the first admin on Linux Docker without remapping). Never publish these directories.

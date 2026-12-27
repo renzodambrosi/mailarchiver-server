@@ -1,7 +1,7 @@
 services:
   remote-backup:
     image: rclone/rclone:1.70.3
-    restart: unless-stopped
+    restart: "${RESTART_POLICY:-unless-stopped}"
     read_only: true
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
