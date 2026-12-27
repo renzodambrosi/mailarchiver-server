@@ -34,13 +34,14 @@ async function api(url,body){
 }
 function el(tag,text){const node=document.createElement(tag);node.textContent=text;return node}
 const fields=[["from", "Da"], ["to", "A"], ["cc", "CC"], ["bcc", "CCN"], ["subject", "Oggetto"], ["text", "Testo"], ["message_min",document.documentElement.lang==="en"?"Message min (KiB)":"Email min (KiB)"], ["message_max",document.documentElement.lang==="en"?"Message max (KiB)":"Email max (KiB)"], ["part_min",document.documentElement.lang==="en"?"Attachment min (KiB)":"Allegato min (KiB)"], ["part_max",document.documentElement.lang==="en"?"Attachment max (KiB)":"Allegato max (KiB)"], ["duplicate_of",document.documentElement.lang==="en"?"Copies of ID":"Copie ID"], ["thread",document.documentElement.lang==="en"?"Thread ID":"Conversazione ID"], ["extension",document.documentElement.lang==="en"?"Extension (pdf)":"Estensione (pdf)"], ["mime",document.documentElement.lang==="en"?"MIME type (image/jpeg)":"Tipo MIME (image/jpeg)"], ["attachments", "Allegati (nome e contenuto)"], ["folder", "Cartella"], ["all","Email esatta"], ["sender","Mittente esatto"], ["recipient","Destinatario esatto"], ["all_domain","Dominio esatto"], ["sender_domain","Dominio mittente"], ["recipient_domain","Dominio destinatario"]];
+const EN=document.documentElement.lang==="en",words={AND:EN?"AND":"E",OR:EN?"OR":"O",NOT:EN?"NOT":"non"};
 for(const [field,title] of fields){
   const line=el("div","");line.className="rule";line.dataset.field=field;
-  const op=document.createElement("select");op.setAttribute("aria-label","AND / OR · "+title);
-  for(const key of ["AND","OR"])op.add(new Option(key,key));
+  const op=document.createElement("select");op.setAttribute("aria-label",words.AND+" / "+words.OR+" · "+title);
+  for(const key of ["AND","OR"])op.add(new Option(words[key],key));
   const value=document.createElement("input");value.placeholder=title;value.setAttribute("aria-label",title);
   const inverse=document.createElement("input");inverse.type="checkbox";
-  const label=el("label","");label.append(inverse," NOT");
+  const label=el("label","");label.append(inverse," "+words.NOT);
   line.append(op,value,label);$("#conditions").append(line);
 }
 function criteria(){

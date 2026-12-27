@@ -25,12 +25,14 @@ dialog{margin:auto;max-width:min(95vw,500px);width:100%}dialog::backdrop{backgro
 .account small{display:block}
 #search{background:var(--paper);padding:12px;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:1}
 #search input{flex:1;margin:0}#search select{margin-top:10px}
-.phone{max-width:740px;margin:auto;background:var(--paper);min-height:100dvh}
-.phone header{padding:12px}.phone main{padding:0}.phone nav{justify-content:center;padding:18px}
-.item{border:0;border-bottom:1px solid var(--line);border-radius:0;display:block;width:100%;text-align:left;padding:14px 16px;font-weight:400;color:inherit}
-.item b,.item span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.item time{float:right;color:var(--hint);font-size:.8rem;margin-left:10px}
-.item small{font-weight:400}
+.phone{background:var(--paper);min-height:100dvh}
+.phone header{padding:12px}.phone main{width:100%;padding:0}.phone nav{justify-content:center;padding:10px}
+.item{border:0;border-bottom:1px solid var(--line);border-radius:0;display:grid;grid-template:"from time" "subject files"/minmax(0,1fr) auto;column-gap:10px;align-items:baseline;width:100%;text-align:left;padding:6px 14px;line-height:1.35;font-weight:400;color:inherit}
+.item b,.item span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item b{grid-area:from}.item span{grid-area:subject}
+.item time{grid-area:time;color:var(--hint);font-size:.8rem}
+.item small{grid-area:files;justify-self:end;font-weight:400;font-size:.8rem}
+.item:hover{background:var(--soft);text-decoration:none}
 #read{position:fixed;inset:0;background:var(--paper);z-index:2;overflow:auto;padding:14px}
 #read iframe{width:100%;border:0;background:white;min-height:72dvh}
 #read h2{overflow-wrap:anywhere;margin-top:16px}
@@ -45,7 +47,7 @@ dialog{margin:auto;max-width:min(95vw,500px);width:100%}dialog::backdrop{backgro
 #search .dates{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 #search .dates label{min-width:0}
 #search .rule{display:grid;grid-template-columns:70px minmax(0,1fr) auto;align-items:center;gap:6px;margin:6px 0}
-#search .rule select{margin:0}
+#search .rule select{margin:0;padding:10px 4px}
 #search .rule input[type=checkbox],#search input[type=checkbox]{accent-color:var(--accent);vertical-align:middle;width:18px;height:18px}
 #search .rule label{white-space:nowrap;margin:0}
 #search .options{display:flex;flex-wrap:wrap;gap:8px 14px}
@@ -66,3 +68,14 @@ dialog{margin:auto;max-width:min(95vw,500px);width:100%}dialog::backdrop{backgro
 .phone header .preferences button:last-child svg{width:16px;height:16px}
 @media(max-width:350px){.phone header small{display:block}}
 @media(max-width:290px){.phone header strong{white-space:normal}}
+
+@media(min-width:800px){
+  .phone .item{grid-template:"from subject files time"/minmax(170px,22%) minmax(0,1fr) auto 125px;column-gap:16px}
+  .phone .item time{text-align:right}
+  .phone #search{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px}
+  .phone #search>.line{flex:1 1 300px}
+  .phone #search>select{flex:0 1 210px;width:auto;margin:0}
+  .phone #search>details{flex-basis:100%;margin:4px 0 0;padding:0}
+  .phone #conditions{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:0 20px}
+  .phone #read{padding:14px 20px}
+}

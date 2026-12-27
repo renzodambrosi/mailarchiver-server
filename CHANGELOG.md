@@ -1,5 +1,12 @@
 # Mail Archiver Server
 
+## 1.16.9
+
+- L’interfaccia mobile usa tutta la larghezza dello schermo. Su PC e tablet ogni email occupa una riga; sul telefono l’elenco è più compatto.
+- The mobile interface uses the full screen width. On PCs and tablets each message takes one row; on phones the list is more compact.
+- Nell’interfaccia mobile in italiano gli operatori della ricerca avanzata sono E, O e non, come su desktop.
+- In the Italian mobile interface the advanced search operators are now in Italian, as on desktop.
+
 ## 1.16.8
 
 - La restart policy dei container si imposta con `RESTART_POLICY` nel `.env`. Senza la variabile resta `unless-stopped`.
