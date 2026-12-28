@@ -175,6 +175,15 @@ Known Microsoft 365 calendar roots and their subfolders are skipped before sync.
 
 For Gmail use an [app password](https://myaccount.google.com/apppasswords).
 
+**Takeout or direct sync?**
+
+- **You want the program to remove old messages from Gmail:** start with a direct sync. Cleanup deletes a message only after downloading it from Gmail and comparing it with the archived copy, so Takeout does not avoid the download.
+- **You only want a copy of your mail, or to browse it as soon as possible:** use Takeout. It fills the archive without Gmail’s IMAP traffic limits, but Google alters some messages, for example certain accented letters; a direct sync keeps the exact original.
+- **The account is about to be closed or IMAP access is not available:** use Takeout.
+- **You already imported a Takeout and want to enable cleanup:** do not delete or reimport anything. Run **Sync** once with **All**: it links the messages already in the archive to Gmail, without creating duplicates, and downloads the missing ones. After that normal syncs are enough, with no further Takeout.
+
+The first full sync of a large mailbox can take several days. If it stops, run **All** again: messages already linked are not downloaded again.
+
 To resume Gmail sync after Google Takeout:
 
 1. Create a **Gmail** account and leave scheduled sync off for the first import.

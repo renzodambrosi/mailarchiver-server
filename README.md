@@ -175,6 +175,15 @@ Le radici calendario conosciute di Microsoft 365 e le loro sottocartelle sono es
 
 Per Gmail usa una [password per le app](https://myaccount.google.com/apppasswords).
 
+**Takeout o sincronizzazione diretta?**
+
+- **Vuoi che il programma tolga le email vecchie da Gmail:** parti dalla sincronizzazione diretta. La pulizia elimina un’email solo dopo averla scaricata da Gmail e confrontata con la copia in archivio, quindi il Takeout non evita di scaricarla.
+- **Vuoi solo una copia della posta, o consultarla prima possibile:** usa il Takeout. Riempie l’archivio senza i limiti di traffico IMAP di Gmail, ma Google altera alcune email, per esempio certe lettere accentate; la sincronizzazione diretta conserva invece l’originale esatto.
+- **L’account sta per essere chiuso o l’accesso IMAP non è disponibile:** usa il Takeout.
+- **Hai già importato un Takeout e vuoi attivare la pulizia:** non cancellare né reimportare nulla. Avvia una volta **Sincronizza** con **Tutto**: collega a Gmail le email già in archivio, senza creare doppioni, e scarica quelle mancanti. Poi bastano le sincronizzazioni normali, senza altri Takeout.
+
+La prima sincronizzazione completa di una casella grande può durare più giorni. Se si interrompe, rilancia **Tutto**: le email già collegate non si riscaricano.
+
 Per riprendere la sincronizzazione dopo Google Takeout:
 
 1. Crea l’account scegliendo **Gmail** e lascia disattivata la sincronizzazione automatica per la prima importazione.

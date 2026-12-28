@@ -103,6 +103,12 @@
 {\pard\sa100\fs22 Known Microsoft 365 calendar roots and their subfolders are skipped before sync. Exclude a custom root with Company calendar/* in Excluded folders; +Calendar turns detection off for that account. Exchange placeholder messages \u8220?Retrieval using the IMAP4 protocol failed\u8221? are not archived.\par}
 {\pard\sa100\keepn\sb200\b\cf0\fs27 Gmail and Google Takeout\par}
 {\pard\sa100\fs22 For Gmail use an app password (https://myaccount.google.com/apppasswords).\par}
+{\pard\sa100\fs22 Takeout or direct sync?\par}
+{\pard\sa100\fs22 - You want the program to remove old messages from Gmail: start with a direct sync. Cleanup deletes a message only after downloading it from Gmail and comparing it with the archived copy, so Takeout does not avoid the download.\par}
+{\pard\sa100\fs22 - You only want a copy of your mail, or to browse it as soon as possible: use Takeout. It fills the archive without Gmail\u8217?s IMAP traffic limits, but Google alters some messages, for example certain accented letters; a direct sync keeps the exact original.\par}
+{\pard\sa100\fs22 - The account is about to be closed or IMAP access is not available: use Takeout.\par}
+{\pard\sa100\fs22 - You already imported a Takeout and want to enable cleanup: do not delete or reimport anything. Run Sync once with All: it links the messages already in the archive to Gmail, without creating duplicates, and downloads the missing ones. After that normal syncs are enough, with no further Takeout.\par}
+{\pard\sa100\fs22 The first full sync of a large mailbox can take several days. If it stops, run All again: messages already linked are not downloaded again.\par}
 {\pard\sa100\fs22 To resume Gmail sync after Google Takeout:\par}
 {\pard\sa100\fs22 1. Create a Gmail account and leave scheduled sync off for the first import.\par}
 {\pard\sa100\fs22 2. Under Import, select the account in Google Takeout and confirm only if the export covers the entire mailbox. Put all volumes in one dedicated folder and import it in a single job. For partial exports, leave the account unlinked.\par}

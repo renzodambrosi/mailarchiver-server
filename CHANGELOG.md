@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## Non ancora rilasciato / Unreleased
+
+- I manuali spiegano quando conviene Google Takeout e quando la sincronizzazione diretta con Gmail, e come attivare la pulizia dopo un Takeout.
+- The manuals explain when to use Google Takeout or a direct Gmail sync, and how to enable cleanup after a Takeout.
+
 ## 1.16.10
 
 - La pulizia IMAP non scarica più una seconda volta le email che la sincronizzazione ha già confrontato con l’archivio e le toglie a gruppi. Prima ricontrolla la copia locale, la data sul server e le regole.
