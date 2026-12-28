@@ -1,5 +1,14 @@
 # Mail Archiver Server
 
+## 1.16.10
+
+- La pulizia IMAP non scarica più una seconda volta le email che la sincronizzazione ha già confrontato con l’archivio e le toglie a gruppi. Prima ricontrolla la copia locale, la data sul server e le regole.
+- IMAP cleanup no longer downloads a second time the messages the sync already compared with the archive, and removes them in groups. It first rechecks the local copy, the server date and the rules.
+- La sincronizzazione sostituisce subito le copie Google Takeout più vecchie del limite di conservazione con l’originale del server, quando differiscono solo per ciò che Takeout altera.
+- Sync immediately replaces Google Takeout copies older than the retention limit with the server original, when they differ only by what Takeout alters.
+- La pulizia IMAP avvisa se sul server restano email vecchie non collegate all’archivio, per esempio importate solo da Google Takeout, e indica come collegarle.
+- IMAP cleanup warns when old messages not linked to the archive remain on the server, for example those only imported from Google Takeout, and explains how to link them.
+
 ## 1.16.9
 
 - L’interfaccia mobile usa tutta la larghezza dello schermo. Su PC e tablet ogni email occupa una riga; sul telefono l’elenco è più compatto.

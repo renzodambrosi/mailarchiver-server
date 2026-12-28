@@ -197,6 +197,8 @@ CREATE TABLE IF NOT EXISTS folders (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE email_locations ADD COLUMN IF NOT EXISTS hidden boolean NOT NULL DEFAULT false;
+-- SHA-256 of the server message, when the archived copy was identical to it. UID contents never change.
+ALTER TABLE email_locations ADD COLUMN IF NOT EXISTS verified_sha text;
 CREATE INDEX IF NOT EXISTS locations_visible_idx ON email_locations (vfolder, email_id) WHERE NOT hidden;
 
 -- Cartelle spostate/rinominate: le email che arrivano dopo (sincronizzazioni, import) con il vecchio

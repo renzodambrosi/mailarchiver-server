@@ -293,5 +293,8 @@
   "Sincronizzazione: collegamento ripristinato": "Sync: connection restored",
   "Pulizia IMAP: regole cambiate, email {} lasciata nel cestino del server": "IMAP cleanup: rules changed, message {} left in the server trash",
   "Sincronizzazione: rinnovo periodico della connessione IMAP": "Sync: periodic renewal of the IMAP connection",
-  "Pulizia IMAP: rinnovo periodico della connessione IMAP": "IMAP cleanup: periodic renewal of the IMAP connection"
+  "Pulizia IMAP: rinnovo periodico della connessione IMAP": "IMAP cleanup: periodic renewal of the IMAP connection",
+  "Sincronizzazione: {} copie Takeout sostituite in archivio con l’originale del server": "Sync: {} archived Takeout copies replaced with the server original",
+  "Pulizia IMAP: {} email vecchie sul server non collegate all’archivio, ignorate. Per collegarle avvia una sincronizzazione con «Tutto»": "IMAP cleanup: {} old messages on the server not linked to the archive, ignored. To link them start a sync with “All”",
+  "{} email vecchie sul server non collegate all’archivio, avvia una sincronizzazione con «Tutto»": "{} old messages on the server not linked to the archive, start a sync with “All”"
 }
