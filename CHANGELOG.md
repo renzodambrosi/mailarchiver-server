@@ -1,7 +1,11 @@
 # Mail Archiver Server
 
-## Non ancora rilasciato / Unreleased
+## 1.16.11
 
+- La pulizia IMAP toglie a gruppi anche le email non ancora confrontate con l’archivio, per esempio dopo una sincronizzazione eseguita con una versione precedente o con la conservazione disattivata.
+- IMAP cleanup also removes in groups the messages not yet compared with the archive, for example after a sync run with an earlier version or with retention turned off.
+- La sincronizzazione sostituisce le copie Google Takeout con l’originale del server anche se la conservazione è disattivata.
+- Sync replaces Google Takeout copies with the server original even when retention is turned off.
 - I manuali spiegano quando conviene Google Takeout e quando la sincronizzazione diretta con Gmail, e come attivare la pulizia dopo un Takeout.
 - The manuals explain when to use Google Takeout or a direct Gmail sync, and how to enable cleanup after a Takeout.
 

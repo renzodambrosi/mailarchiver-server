@@ -385,26 +385,26 @@ def sync_window(acc,params,cursor,tz):
     return dt_from,dt_to
 
 
-def mark_exact(c, mid, digest, raw, place, replace):
+def mark_exact(c, mid, digest, raw, place):
     """Remember that the archive holds the server's exact bytes, so that cleanup need not download them again.
-    With replace, a Takeout copy is first replaced with the original. True when that happened."""
+    A Takeout copy is first replaced with the original. True when that happened, None if the contents differ."""
     adopted=False
     try:
         with c.transaction(),c.cursor() as cur:
             row=cur.execute("SELECT raw_sha256 FROM emails WHERE id=%s AND purged_at IS NULL",(mid,)).fetchone()
             if not row:
-                return False
+                return None
             if row["raw_sha256"]!=digest:
-                if not replace or not adopt_original(cur,mid,raw):
+                if not adopt_original(cur,mid,raw):
                     raise LookupError
                 adopted=True
             cur.execute("""UPDATE email_locations SET verified_sha=%s WHERE email_id=%s AND account_id=%s
                 AND folder=%s AND uidvalidity=%s AND uid=%s""",(digest,mid,*place))
     except LookupError:
-        return False  # different content: cleanup will check it and say why
+        return None  # different content: cleanup will check it and say why
     except Exception:  # noqa: BLE001
         log.exception("Comparing message %s with the server",mid)
-        return False
+        return None
     return adopted
 
 
@@ -433,7 +433,6 @@ def sync_job(ctx: JobCtx):
     new = dup = err = 0
     processed = 0
     cleaned = skipped = failed_exchange = replaced = 0
-    expired = sync_start-timedelta(days=acc["retention_days"]) if acc["enabled"] and acc["retention_days"] else None
     warning=detail=""
     again=Patience(ctx,r,"Sincronizzazione",lambda: f"nuove {new}, già presenti {dup}, errori {err}")
     ctx.on_resume=lambda: again(r.resume,getattr(r,"selected",None))
@@ -528,9 +527,8 @@ def sync_job(ctx: JobCtx):
                                     cur.execute('UPDATE emails SET intake=%s WHERE id=%s',(ctx.id,mid))
                             new += is_new
                             dup += not is_new
-                            old = bool(expired and it["internal_date"] and it["internal_date"]<expired)
-                            replaced += mark_exact(c,mid,hashlib.sha256(it["body"]).hexdigest(),it["body"],
-                                                   (acc["id"],f["raw"],uv,it["uid"]),old)
+                            replaced += bool(mark_exact(c,mid,hashlib.sha256(it["body"]).hexdigest(),it["body"],
+                                                        (acc["id"],f["raw"],uv,it["uid"])))
                         except Exception as e:  # noqa: BLE001
                             err += 1
                             ctx.log(f"ERRORE uid {it['uid']} in {f['name']}: {e}")
@@ -972,6 +970,39 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted):
                 AND folder=%s AND uidvalidity=%s AND uid=ANY(%s)""",(acc["id"],name,uv,uids))
             c.commit()
 
+    def compare(name,uv,rows):
+        """Download the messages not yet compared with the archive and mark the identical ones.
+        Returns those that can be removed together and those left to handle one at a time."""
+        nonlocal done,skipped
+        ready,rest=[],[]
+        for part in range(0,len(rows),25):
+            ctx.check_cancel()
+            chunk=rows[part:part+25]
+            found={}
+            for item in again(lambda: r.fetch([row["uid"] for row in chunk],"(UID INTERNALDATE BODY.PEEK[])"),where):
+                found.setdefault(item["uid"],[]).append(item)
+                ctx.bytes+=len(item["body"] or b"")
+            for row in chunk:
+                got=found.get(row["uid"],[])
+                if len(got)!=1 or not got[0]["body"] or not got[0]["internal_date"] or got[0]["internal_date"]>=limit:
+                    rest.append(row)
+                    continue
+                digest=hashlib.sha256(got[0]["body"]).hexdigest()
+                with db.conn() as c:
+                    outcome=mark_exact(c,row["id"],digest,got[0]["body"],(acc["id"],name,uv,row["uid"]))
+                    c.commit()
+                if outcome is None:
+                    done+=1
+                    skipped+=1
+                    skip("contenuto diverso dalla copia in archivio",row["id"])
+                    ctx.retained=(count,skipped)
+                    report()
+                    continue
+                if outcome:
+                    adopted.append(row["id"])
+                ready.append(dict(row,raw_sha256=digest))
+        return ready,rest
+
     def together(name,uv,rows):
         """Remove at once the messages the sync already compared with the archive.
         Returns those left to handle one at a time, or "stop" if the rules changed."""
@@ -1052,10 +1083,15 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted):
             if count+len(rows)>maximum:
                 raise ValueError(f"soglia {maximum} raggiunta, email già tolte: {count}. "
                                  "Per procedere alza «Massimo email da cancellare per volta» in Account IMAP")
-            left=together(name,uv,[row for row in rows if row.get("verified")])
-            if left=="stop":
+            ready=[row for row in rows if row.get("verified")]
+            left=[row for row in rows if not row.get("verified")]
+            if move or not r.is_gmail:
+                checked,left=compare(name,uv,left)
+                ready+=checked
+            rest=together(name,uv,ready)
+            if rest=="stop":
                 return count, skipped
-            left+=[row for row in rows if not row.get("verified")]
+            left+=rest
             for part in range(0,len(left),25):
                 if part:
                     ctx.check_cancel()
