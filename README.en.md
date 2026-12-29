@@ -211,7 +211,9 @@ Sync compares every message it downloads with the archived copy and remembers th
 
 Cleanup only acts on messages that a sync has linked to the server. Those only imported from Google Takeout are not linked, even though they are in the archive: the job log gives their number and the account shows a warning. To link them press **Sync** next to the account and choose **All**. Messages are downloaded once, without creating duplicates; if you interrupt it, those already linked are not downloaded again.
 
-If the archived copy comes from Google Takeout and differs from the server copy only in line endings, the X-GM-THRID and X-Gmail-Labels headers and mbox quoting, or because Takeout replaced non-UTF-8 characters with � (for example accented letters in old messages), it is replaced with the exact server original before deletion; extracted text, OCR and folders are kept. With any other difference the message stays on the server.
+If the archived copy comes from Google Takeout and differs from the server copy only in line endings, the X-GM-THRID and X-Gmail-Labels headers and mbox quoting, or because Takeout replaced non-UTF-8 characters with � (for example accented letters in old messages), it is replaced with the exact server original before deletion; extracted text, OCR and folders are kept.
+
+The server can hold several messages with the same Message-ID but different content, for example copied from another mail program. Sync keeps only one. Before removing a version missing from the archive, cleanup stores it as a separate message in the same folders and verifies it; the job log gives their number. Automatic filters are not applied to these copies. If it cannot be stored, for example because you deleted it from the archive, the message stays on the server.
 
 For safety cleanup stops if the messages to remove exceed **Maximum messages deleted at a time** (100 by default), in IMAP accounts below the account list. The job log shows how many there are: raise the value to proceed, then lower it again. The limit applies to all accounts and to automatic filters that delete. The preliminary count can include messages that would later be excluded.
 

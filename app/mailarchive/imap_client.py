@@ -401,11 +401,40 @@ def mark_exact(c, mid, digest, raw, place):
             cur.execute("""UPDATE email_locations SET verified_sha=%s WHERE email_id=%s AND account_id=%s
                 AND folder=%s AND uidvalidity=%s AND uid=%s""",(digest,mid,*place))
     except LookupError:
-        return None  # different content: cleanup will check it and say why
+        return None  # different content: cleanup archives it separately before removing it
     except Exception:  # noqa: BLE001
         log.exception("Comparing message %s with the server",mid)
         return None
     return adopted
+
+
+def archive_variant(c, mid, digest, raw, place, stamp):
+    """Archive separately a server message that shares the Message-ID of an archived one but not its content.
+    Its server position moves to the new message, already verified. Returns its id, or None when impossible."""
+    try:
+        with c.transaction(),c.cursor() as cur:
+            old=cur.execute("SELECT seen,flagged FROM emails WHERE id=%s AND purged_at IS NULL FOR UPDATE",(mid,)).fetchone()
+            if not old:
+                return None
+            other,new=store_message(cur,raw,[],internal_date=stamp,flags=dict(old),by_hash=True)
+            row=cur.execute("SELECT raw_sha256 FROM emails WHERE id=%s AND purged_at IS NULL",(other,)).fetchone()
+            if other==mid or not row or row["raw_sha256"]!=digest or not verify_email(cur,other):
+                raise LookupError  # deleted from the archive or stored without its attachments
+            if new:
+                cur.execute("UPDATE emails SET filters_applied=true WHERE id=%s",(other,))
+            # The message already archived never disappears from its folders.
+            cur.execute("""INSERT INTO email_locations(email_id,vfolder,source_type,source_path,hidden)
+                SELECT DISTINCT email_id,vfolder,source_type,source_path,hidden FROM email_locations WHERE email_id=%s
+                AND NOT EXISTS (SELECT 1 FROM email_locations WHERE email_id=%s AND NOT hidden
+                    AND (account_id,folder,uidvalidity,uid) IS DISTINCT FROM (%s,%s,%s,%s))""",(mid,mid,*place))
+            cur.execute("""UPDATE email_locations SET email_id=%s,verified_sha=%s WHERE email_id=%s AND account_id=%s
+                AND folder=%s AND uidvalidity=%s AND uid=%s""",(other,digest,mid,*place))
+        return other
+    except LookupError:
+        return None
+    except Exception:  # noqa: BLE001
+        log.exception("Archiving another version of message %s",mid)
+        return None
 
 
 def sync_job(ctx: JobCtx):
@@ -830,6 +859,7 @@ def retain(ctx, r, acc, targets, trash):
     """Clean up and log why messages are left on the server: as it happens, then totals even if interrupted."""
     reasons={}
     adopted=[]
+    variants=[]
 
     def explain(why):
         ids=reasons[why]
@@ -844,8 +874,10 @@ def retain(ctx, r, acc, targets, trash):
             explain(why)
 
     try:
-        return _retain(ctx,r,acc,targets,trash,skip,adopted)
+        return _retain(ctx,r,acc,targets,trash,skip,adopted,variants)
     finally:
+        if variants:
+            ctx.note(f"Pulizia IMAP: {len(set(variants))} versioni diverse di email già presenti archiviate a parte")
         if adopted:
             ctx.note(f"Pulizia IMAP: {len(adopted)} copie Takeout sostituite in archivio con l’originale del server")
         for why,ids in reasons.items():
@@ -853,7 +885,7 @@ def retain(ctx, r, acc, targets, trash):
                 explain(why)
 
 
-def _retain(ctx, r, acc, targets, trash, skip, adopted):
+def _retain(ctx, r, acc, targets, trash, skip, adopted, variants):
     """Only act on a matching UID, server age and two identical verified message bodies."""
     move = acc["retention_mode"] == "trash"
     if (move or r.is_gmail) and (not trash or "MOVE" not in r.caps):
@@ -970,6 +1002,23 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted):
                 AND folder=%s AND uidvalidity=%s AND uid=ANY(%s)""",(acc["id"],name,uv,uids))
             c.commit()
 
+    def secure(name,uv,row,item,digest):
+        """Make sure the archive holds these exact bytes, then return the row to remove, or None."""
+        place=(acc["id"],name,uv,row["uid"])
+        with db.conn() as c:
+            outcome=mark_exact(c,row["id"],digest,item["body"],place)
+            mid=row["id"]
+            if outcome is None:
+                mid=archive_variant(c,mid,digest,item["body"],place,item["internal_date"])
+            c.commit()
+        if mid is None:
+            return None
+        if outcome:
+            adopted.append(mid)
+        elif outcome is None:
+            variants.append(mid)
+        return dict(row,id=mid,raw_sha256=digest)
+
     def compare(name,uv,rows):
         """Download the messages not yet compared with the archive and mark the identical ones.
         Returns those that can be removed together and those left to handle one at a time."""
@@ -988,19 +1037,15 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted):
                     rest.append(row)
                     continue
                 digest=hashlib.sha256(got[0]["body"]).hexdigest()
-                with db.conn() as c:
-                    outcome=mark_exact(c,row["id"],digest,got[0]["body"],(acc["id"],name,uv,row["uid"]))
-                    c.commit()
-                if outcome is None:
+                exact=secure(name,uv,row,got[0],digest)
+                if not exact:
                     done+=1
                     skipped+=1
                     skip("contenuto diverso dalla copia in archivio",row["id"])
                     ctx.retained=(count,skipped)
                     report()
                     continue
-                if outcome:
-                    adopted.append(row["id"])
-                ready.append(dict(row,raw_sha256=digest))
+                ready.append(exact)
         return ready,rest
 
     def together(name,uv,rows):
@@ -1116,16 +1161,11 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted):
                     digest=hashlib.sha256(got[0]["body"]).hexdigest()
                     if digest!=row["raw_sha256"]:
                         # A Takeout copy is never enough: commit the exact original before deleting it.
-                        with db.conn() as c,c.cursor() as cur:
-                            exact=adopt_original(cur,row["id"],got[0]["body"])
-                            if exact:
-                                c.commit()
-                            else:
-                                c.rollback()
+                        exact=secure(name,uv,row,got[0],digest)
                         if not exact:
                             skip("contenuto diverso dalla copia in archivio",row["id"])
                             continue
-                        adopted.append(row["id"])
+                        row=exact
                     refused=0
                     while True:
                         try:

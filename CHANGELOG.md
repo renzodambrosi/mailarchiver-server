@@ -1,5 +1,10 @@
 # Mail Archiver Server
 
+## 1.16.12
+
+- Se sul server ci sono più email con lo stesso Message-ID ma contenuto diverso, la pulizia IMAP archivia a parte le versioni mancanti e le verifica prima di toglierle. Prima restavano sul server.
+- If the server holds several messages with the same Message-ID but different content, IMAP cleanup archives the missing versions separately and verifies them before removing them. Previously they stayed on the server.
+
 ## 1.16.11
 
 - La pulizia IMAP toglie a gruppi anche le email non ancora confrontate con l’archivio, per esempio dopo una sincronizzazione eseguita con una versione precedente o con la conservazione disattivata.

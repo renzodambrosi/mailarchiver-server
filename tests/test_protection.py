@@ -83,7 +83,7 @@ def test_skip_reasons_survive_cancel(monkeypatch):
     from mailarchive import imap_client as im
     from mailarchive.jobs import Cancelled, JobCtx
     ctx=JobCtx(dict(id=1,params={}))
-    def cancelled(ctx,r,acc,targets,trash,skip,adopted):
+    def cancelled(ctx,r,acc,targets,trash,skip,adopted,variants):
         for mid in range(1,13):
             skip("contenuto diverso dalla copia in archivio",mid)
         assert ctx.unsaved().count("saltate")==2  # already logged at 1 and 10
