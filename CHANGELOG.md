@@ -1,5 +1,12 @@
 # Mail Archiver Server
 
+## 1.16.13
+
+- La pulizia IMAP controlla sul server che ogni email sia stata davvero tolta, anche quando il comando risulta riuscito, e riprova se è rimasta.
+- IMAP cleanup checks on the server that every message was actually removed, even when the command succeeded, and retries if it is still there.
+- Le email segnate come tolte ma ancora presenti sul server vengono riprese alla pulizia successiva.
+- Messages marked as removed but still on the server are processed again by the next cleanup.
+
 ## 1.16.12
 
 - Se sul server ci sono più email con lo stesso Message-ID ma contenuto diverso, la pulizia IMAP archivia a parte le versioni mancanti e le verifica prima di toglierle. Prima restavano sul server.

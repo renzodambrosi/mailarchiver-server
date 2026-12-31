@@ -900,6 +900,17 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted, variants):
     from .protection import options
     with db.conn() as c:
         maximum=options(c)["limit"]
+
+    def unmark(name,uv,present):
+        """Forget the removal of messages the server still has at the same position. Returns their UIDs."""
+        with db.conn() as c:
+            back=[row["uid"] for row in c.execute("""UPDATE email_locations l SET remote_deleted_at=NULL FROM emails e
+                WHERE e.id=l.email_id AND e.purged_at IS NULL AND l.account_id=%s AND l.folder=%s AND l.uidvalidity=%s
+                AND l.uid=ANY(%s) AND l.internal_date<%s AND l.remote_deleted_at IS NOT NULL RETURNING l.uid""",
+                (acc["id"],name,uv,sorted(present),limit)).fetchall()]
+            c.commit()
+        return set(back)
+
     # Archived positions can be stale: ask the server which messages it still has.
     pending=[]
     gone=candidates=count=skipped=done=unlinked=0
@@ -909,13 +920,15 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted, variants):
         uv=again(lambda: r.select(folder["raw"],readonly=True),refusals=3)
         if not uv:
             continue
+        # Messages never linked by a sync, such as those only imported from Takeout, cannot be cleaned up.
+        old=set(again(lambda: r.uid_search(None,"BEFORE",_imap_date(limit.date())),(folder["raw"],uv,True),refusals=3))
+        if n:=len(unmark(folder["raw"],uv,old)):
+            ctx.log(f"Pulizia IMAP: {n} email segnate come tolte sono ancora sul server, vengono riprese")
         with db.conn() as c:
             known=[row["uid"] for row in c.execute("""SELECT DISTINCT l.uid FROM email_locations l JOIN emails e ON e.id=l.email_id
                 WHERE l.account_id=%s AND l.folder=%s AND l.uidvalidity=%s AND l.internal_date<%s AND l.uid IS NOT NULL
                 AND l.remote_deleted_at IS NULL AND e.purged_at IS NULL ORDER BY l.uid""",
                 (acc["id"],folder["raw"],uv,limit)).fetchall()]
-        # Messages never linked by a sync, such as those only imported from Takeout, cannot be cleaned up.
-        old=set(again(lambda: r.uid_search(None,"BEFORE",_imap_date(limit.date())),(folder["raw"],uv,True),refusals=3))
         if other:=old.difference(known):
             with db.conn() as c:
                 unlinked+=len(other.difference(row["uid"] for row in c.execute("""SELECT uid FROM email_locations
@@ -1081,7 +1094,12 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted, variants):
                     else:
                         command("STORE",uids,"+FLAGS.SILENT",r"(\Deleted)")
                         command("EXPUNGE",uids)
-                removed,ready=ready,[]
+                # An accepted command is not proof: some servers answer OK without moving anything.
+                uids=",".join(str(row["uid"]) for row in ready)
+                present=set(again(lambda: r.uid_search(None,"UID",uids),where))
+                removed=[row for row in ready if row["uid"] not in present]
+                ready=[row for row in ready if row["uid"] in present]
+                refused=refused+1 if ready else 0
                 again.failures=0
             except TEMPORARY as exc:
                 again.reconnect(exc,where)
@@ -1170,6 +1188,12 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted, variants):
                     while True:
                         try:
                             outcome=remove(name,uv,row,got[0],digest)
+                            if outcome is True and again(lambda: r.uid_search(None,"UID",str(uid)),where):
+                                refused+=1
+                                if refused<3:
+                                    continue
+                                skip("il server rifiuta la rimozione",row["id"])
+                                break
                         except TEMPORARY as exc:
                             again.reconnect(exc,where)
                             # The server may have carried out the command before failing.
@@ -1197,6 +1221,15 @@ def _retain(ctx, r, acc, targets, trash, skip, adopted, variants):
                             skipped-=1
                             ctx.retained=(count,skipped)
                         break
+    for name,uv,uids in pending if count else ():
+        # Last check: whatever the server still has goes back among the messages to remove.
+        if again(lambda: r.select(name,readonly=True),refusals=3)==uv:
+            still=set(again(lambda: r.uid_search(None,"BEFORE",_imap_date((limit+timedelta(days=2)).date())),(name,uv,True),refusals=3))
+            if back:=unmark(name,uv,still.intersection(uids)):
+                count-=len(back)
+                skipped+=len(back)
+                ctx.retained=(count,skipped)
+                ctx.log(f"Pulizia IMAP: {len(back)} email risultano ancora sul server, saranno riprese alla prossima pulizia")
     if candidates:
         report(True)
         ctx.update(progress=candidates,force=True)

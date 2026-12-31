@@ -279,6 +279,8 @@
   "Pulizia IMAP: {} saltate, contenuto diverso dalla copia in archivio. ID archivio: {}": "IMAP cleanup: {} skipped, content differs from the archived copy. Archive IDs: {}",
   "Pulizia IMAP: {} saltate, copia in archivio non integra. ID archivio: {}": "IMAP cleanup: {} skipped, archived copy failed verification. Archive IDs: {}",
   "Pulizia IMAP: {} saltate, identificativo Gmail mancante. ID archivio: {}": "IMAP cleanup: {} skipped, missing Gmail identifier. Archive IDs: {}",
+  "Pulizia IMAP: {} email segnate come tolte sono ancora sul server, vengono riprese": "IMAP cleanup: {} messages marked as removed are still on the server and will be processed again",
+  "Pulizia IMAP: {} email risultano ancora sul server, saranno riprese alla prossima pulizia": "IMAP cleanup: {} messages are still on the server and will be processed by the next cleanup",
   "Pulizia IMAP: {} versioni diverse di email già presenti archiviate a parte": "IMAP cleanup: {} different versions of messages already present archived separately",
   "Pulizia IMAP: {} copie Takeout sostituite in archivio con l’originale del server": "IMAP cleanup: {} archived Takeout copies replaced with the server original",
   "Pulizia IMAP: {} saltate, il server rifiuta la rimozione. ID archivio: {}": "IMAP cleanup: {} skipped, the server refuses to remove them. Archive IDs: {}",
